@@ -12,8 +12,8 @@ beside it:
   (agreement by type, the refit passes, the body-format and head-budget
   experiments, the chunked-serving numbers, the NPU measurement).
 - `cpu-vs-cloud.md`, `cpu-vs-npu-vs-cloud.md` — the fair comparisons that set
-  the routing and the honest NPU verdict.
-- `replacement-analysis.md` — the full analysis (§7.11 is the NPU plan; §5.A the
+  the routing and the NPU verdict.
+- `replacement-analysis.md` — the full analysis (§7.11 the NPU plan, §5.A the
   at-scale calibration refit).
 
 **Status (2026-11-30):** the hybrid route serves real decisions in real
@@ -24,100 +24,117 @@ guessed: the model is wrong (not under-confident) on the types it declines, and
 dependency is still load-bearing for quality; removing it is a training-plus-
 speed program, both now instrumented end to end.
 
+**Provenance.** Unless a row says otherwise, every number below was measured on
+the connected engineering phone — HUAWEI Mate 80 Pro Max (SGT-AL10), Kirin 9030
+Pro (Chipset-8425C), OpenHarmony 7.0.0.125, API 26, engineering build, app
+system-signed — from the run log (`run-log.jsonl`), the spike logs, or host
+runs of the same binary. Numbers marked *doc* come from the earlier measurement
+rounds in this directory (which also used a Mate 70 / Kirin 9010). Targets are
+labelled as targets.
+
 ---
 
 ## 1. What has been achieved
 
 **Model.** [Laya Multilingual](https://huggingface.co/convaiinnovations/laya-multilingual)
-@ `1720e3e3` — mmBERT-base (22 layers, hidden 768, vocab 256k), RLCD-trained for
-GLiClass-style `choice`/`noul` decisions, Apache-2.0. Selected over openJev
+@ `1720e3e3` — mmBERT-base (ModernBertForMaskedLM, 22 layers, hidden 768, 12
+heads, vocab 256 000), fine-tuned with RLCD for the Jev decision task
+(one `choice`/`noul` question per screen decision, options as criteria);
+Apache-2.0 per this repo's pinned-checkpoint reference. Selected over openJev
 because openJev shares Laya's encoder: **FLOPs parity, so a smaller model is a
 bundle-size option, not a speed option** (`replacement-analysis.md` §7.6).
-Quantized to a 216 MB bundle (Candle Q4_0 embeddings + encoder projections, F16
-decision matrices, F32 elsewhere) by `laya-export.py`, with the manifest hashing
-every asset.
+Quantized to a 216 MB bundle — Candle Q4_0 token embeddings and encoder
+projections, F16 decision matrices, other tensors F32 — by `laya-export.py`,
+with the manifest hashing every asset.
 
 **Calibration.** An agreement calibration fitted from a recorded device run —
 global temperature T\*=2.2, min_confidence 0.71 — gates serving through the
 bundle manifest: questions the calibration is not confident about are simply
-absent from the reply and the cloud answers exactly those. In-sample: 18/109
-choice questions served at 94.4% agreement with the cloud. The per-type
+absent from the reply, and the cloud answers exactly those. In-sample (doc):
+18/109 choice questions served at 94.4% agreement with the cloud. The per-type
 extension (`calibration.types`) is designed and its input format defined
 (`runlog-calibrate.py` emits it); the recorded data does not yet support values
-(see §5).
+(§3).
 
 **Deployment, CPU.** The Rust/Candle runner cross-compiles for
 `aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (233 MB with the
-bundle embedded; 284 MB HAP), behind a unified NAPI shared with the local
-selector. System-signed, in-place installs; verified end to end on the
-engineering phone (spike + real generations). Without an archive the same build
-is a 17 MB honest stub that answers nothing and the route falls back to the
-cloud.
+bundle embedded; 284 MB system-signed HAP), behind a unified NAPI shared with
+the local selector. Installed in place on the engineering phone and verified
+end to end (spike + real generations, `installTime` unchanged). Without an
+archive, the same build is a 17 MB stub (doc) that answers nothing and the
+route falls back to the cloud.
 
 **Deployment, NPU.** A HiAI C-API graph for the full 22-layer model
-(`hiai-gen.py --batched 8 --seq 192`, 271 MB git-ignored rawfile; ~555 MB HAP)
-is generated on the host, registered at startup, compiled lazily on first use,
-and serves fitting groups — confirmed by the logit numerics shifting to the
-graph's F16 with identical answers. Speed verdict below.
+(`hiai-gen.py --batched 8 --seq 192`: 271 MB, 4 340 ops, ~6.5 min to generate on
+the host) ships as a git-ignored rawfile; the app registers it at startup
+(`npu bucket registered`), the engine compiles it lazily on first use and
+serves fitting groups — confirmed by the served logits shifting to the graph's
+F16 numerics (`formula -0.763` candle → `-0.812` NPU) with identical answers.
+Speed verdict in §2.
 
 **Pipeline integration.** The composer's `askJev` routes through
 `askJevViaLocal`: the body splits into an easy half (local model) and a hard
 tier (`does.*` code reading, `expr.*`/`show.*` — cloud, per the fair
 measurements); the hard cloud batch runs concurrently with the local forward;
 declined questions fall back per-question with no holes; over-budget bodies
-(>8192 tokens) are split in halves and merged, so big sketches still get local
-answers instead of a silent 0-served bypass. Settings separates the *on-device
-decision model* switch from the *answer source* (TypeSafe Jev / Cloud model /
-On-device selector). Everything routes through the shared `VeraSelector`
-transport with `cloudOnly` for the hybrid's cloud half.
+(the engine caps one call at 8 192 tokens, checked before any inference) are
+split in halves and merged, so big sketches still get local answers instead of
+a silent 0-served bypass. Settings separates the *on-device decision model*
+switch from the *answer source* (TypeSafe Jev / Cloud model / On-device
+selector). The hybrid's cloud half goes through the shared `VeraSelector`
+transport with `cloudOnly`, so it never uses the local selector.
 
 **Data and metrics.** Every local call is a `SelectorCall`: wall time, questions
 asked/answered, per-type served counts, $0 API cost, zero HTTP — in the Metrics
-tab, the stage chart (overlap-aware, so stages sum to the run) and the run log.
-`--ps jevLocalLog 1` (dev, trusted native callers) records each call's body and
-reply with the model's **raw per-option logits** beside the answers the
-selected source gave — including a `local-diagnostic` pass over the hard tier,
-so the refit dataset covers every question of a run. The eval harness
-(`runlog-calibrate.py`, `state-condense.py`, the host fixtures) re-measures
-everything as the model or data changes.
+tab, the overlap-aware stage chart (stages sum to the run's elapsed time), and
+the run log. `--ps jevLocalLog 1` (dev, trusted native callers only) records
+each call's body and reply with the model's **raw per-option logits** beside
+the answers the selected source gave — including a `local-diagnostic` pass over
+the hard tier, so the refit dataset covers every question of a run. The eval
+harness (`runlog-calibrate.py`, `state-condense.py`, the host fixtures)
+re-measures everything as the model or data changes.
 
-## 2. The data (all measured on the engineering phone unless noted)
+## 2. The data
 
-| what | number |
-|---|---|
-| served fraction, easy half (3 runs, 111 questions) | **22%** (24 served) |
-| per type | written 58%, steps 58%, unit 44%, arg 21%, asked/widget/effect/moment/theme/countdown 0% |
-| CPU forward, short bodies | ~5.8–6 s/question (16 q in 93–97 s) |
-| CPU forward, heavy bodies | ~13–16 s/question (56 q in 859 s), ~33 ms/token |
-| model load (once per process) | ~5 s |
-| NPU raw forward | ~4× CPU (doc-measured), ~15–20 GFLOPS effective |
-| NPU end-to-end, one fixed B=8 S=192 bucket | **97.0 s vs 94.1 s candle** — a wash (padding) |
-| chunked serving, 56-question body | 0/56 (budget reject) → **18/56** in 859 s |
-| cloud comparison | the same questions: ~0.15–0.25 s/question, whole-run selector ~3–7 s |
+| what | number | source |
+|---|---|---|
+| served fraction, easy half (3 runs, 111 questions) | **22%** (24 served) | run log |
+| per type | written 58%, steps 58%, unit 44%, arg 21%; asked/widget/effect/moment/theme/countdown 0% | run log |
+| CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
+| CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
+| per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
+| model load | ~5 s once per process | doc + spike timings |
+| NPU raw forward | ~4× CPU; ~15–20 GFLOPS effective at the fixed shape | doc (Kirin 9030-class device) |
+| NPU end-to-end, one fixed B=8 S=192 bucket | **97.0 s vs 94.1 s candle** on the same 16-question body — a wash; only groups ≤192 tokens fit the bucket, the rest ran candle, and every fitting group pads to the fixed shape | run log, this phone |
+| chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
+| cloud, same questions | 0.14–0.25 s/question; whole-run selector 3–7 s | run log |
 
-Refit findings (65 labelled pairs, in-sample, growing with every recorded run):
+Refit findings (65 labelled pairs, in-sample, growing ~15–50 pairs per recorded
+dev run):
 
-- **The declined questions are wrong, not under-confident** — the model's argmax
-  matches the cloud 71% on `asked` (n=21), 55% `widget`, 25% `arg`, **0% `expr`
-  (n=3)**, 100% `show` (n=3, the first hard-type signal). No threshold serves
-  more of these honestly today.
-- Body-format levers are measured out: option prose is already truncated by the
-  capped input policy (0 argmax flips, ~0 token saving from compacting it), and
-  doubling the per-question head budget changes nothing (`expr` 0/3 at head 256
-  *and* 512).
+- **The declined questions are wrong, not under-confident** — the model's
+  argmax matches the cloud 71% on `asked` (n=21), 55% `widget` (n=11), 25%
+  `arg` (n=12), 0% `expr` (n=3), 100% `show` (n=3, the first hard-type signal).
+  No threshold serves more of these honestly today.
+- Body-format levers are measured out: the capped input policy had already
+  truncated the option prose (0 argmax flips, ~0 token saving from compacting
+  it), and doubling the per-question head budget changes nothing (`expr` 0/3 at
+  head 256 *and* 512).
 
 ## 3. Current gaps
 
 1. **Model capability** on `asked`/`widget`/`arg`/`effect`/`theme` (and `expr`
    outright): the argmax is wrong, so the cloud half carries quality. This is
    the gap that matters for "as much on-device as possible".
-2. **Speed**: 6–16 s/question CPU; the NPU is a wash at one fixed shape; a
+2. **Speed**: 6–15 s/question CPU; the NPU is a wash at one fixed shape; a
    56-question body costs ~14 min locally vs ~6 s of cloud.
-3. **Calibration is in-sample** (n≈109 at fit; the recorded set is at 65 pairs
-   and growing); per-type thresholds are unwired pending data.
-4. `selectEdit` is still not behind the hybrid switch (docs' open item).
+3. **Calibration is in-sample** (n≈109 at fit; the recorded set is at 65 pairs);
+   per-type thresholds are unwired pending data.
+4. `selectEdit` calls the selector transport directly (`VeraComposition.ets`),
+   so structural edits are not behind the hybrid switch.
 5. The NPU graph is fixed-shape; bucket bands would need one 271 MB graph per
-   shape.
+   shape, and the graph duplicates the weights the `.so` already embeds (Q4 for
+   CPU, F16 for the NPU), with a further copy in `filesDir` at registration.
 
 ## 4. Future optimizations, in dependency order
 
@@ -133,45 +150,65 @@ Refit findings (65 labelled pairs, in-sample, growing with every recorded run):
 4. **Consistency**: `selectEdit` behind the same route; the decision cache
    (§5.C) for refine flows.
 
-## 5. Expected target after the optimizations
+## 5. Expected target after the optimizations (targets, contingent on 4.1)
 
-- **Served fraction**: 22% → 70–90%+ (the types whose retrained agreement
-  clears 90% per-type), with the hard tier shrinking per type — the cloud half
-  becomes the exception, then the offline fallback.
-- **Latency**: with kernels or dynamic-shape NPU (4–10× forward), 6–16 s/q →
-  **1–2 s/q**; a 20-question body goes from ~2–5 min to **~20–40 s** — usable
-  on-device, still not cloud-parity (cloud answers all questions in ~3–7 s
-  total; parity needs ~0.3 s/q, i.e. a ~20–50× speedup, which likely requires a
-  smaller/distilled decision model rather than kernels alone).
+- **Served fraction**: 22% → 70–90%+ — *contingent on retraining*: the types
+  whose post-training agreement clears 90% per-type. With the hard tier
+  shrinking per type, the cloud half becomes the exception, then the offline
+  fallback.
+- **Latency**: with kernels or dynamic-shape NPU (4–10× forward, doc-derived),
+  6–15 s/q → **1–2 s/q**; a 20-question body goes from ~1.5–5 min to ~20–40 s.
+  Full cloud-speed parity (~0.3 s/q over the whole body) needs a ~20–50×
+  speedup, which likely requires a distilled or smaller-encoder decision model
+  — the encoder is the cost — not kernels alone.
 - **Quality bar**: unchanged — ≥90–94% agreement with the cloud on every served
-  type; anything below produces broken generated apps, which is the whole point
-  of the calibration gate.
-- **Offline**: the composition path works with no cloud Jev at all once the
-  served fraction covers a body; full offline generation additionally needs the
-  on-phone writer model (MODE_LOCAL) — orthogonal, already in the app.
+  type; below that, generated apps break, which is the point of the calibration
+  gate.
+- **Offline**: the composition path needs no cloud Jev once the served fraction
+  covers a body; full offline generation additionally needs the on-phone writer
+  mode (MODE_LOCAL, already in the app, not evaluated here).
 
 ## 6. Requirements for the optimal result
 
-**Model.** Retraining on ≥500–1000 labelled pairs per weak type (the recording
-collects them at ~50–110 per dev run); per-type calibration after each round;
-ideally a decision-specialized head for `theme`/`widget` (they read more
-subjectively than formula questions); distribution matched to the body format
-the pipeline emits. If cloud-parity *speed* is the goal: a distilled or
-smaller-encoder decision model (~4–8× fewer FLOPs) — the current encoder is the
-cost.
+**Model team.**
+- Retraining data: ≥500–1 000 labelled pairs per weak type. The recording
+  collects ~15–50 pairs per dev run (a tip run ~16, a 60-question run ~46), so
+  this is tens of recorded runs per type, or batched/harness collection.
+- Per-type calibration after each training round (`runlog-calibrate.py` output
+  feeds `calibration.types` directly).
+- A decision-specialized head for `theme`/`widget` (they read more subjectively
+  than formula questions) and distribution matched to the body format the
+  pipeline emits.
+- If cloud-parity *speed* is the goal: a distilled / smaller-encoder decision
+  model (~4–8× fewer FLOPs).
 
-**OS (HarmonyOS).** HiAI C-API with dynamic shape support, or cheap per-shape
-graph recompilation (today: fixed shapes only, hence the padding waste);
-`hiaiserver` reachable from the app (works for system-signed builds — the app is
-system-signed); `libhiai.so` dlopen from the app sandbox (works); the NPU
-driver's effective throughput is the ceiling (~15–20 GFLOPS measured).
+**OS team (OpenHarmony, tested on 7.0 / API 26).**
+- HiAI Model Manager: the graphs this work emits are **static-shaped**; what
+  would remove the padding waste is dynamic-dimension support, or cheap
+  per-shape compilation so a length-banded set of buckets is affordable. Please
+  confirm what the C-API supports — this work did not establish it.
+- Access model: the HiAI path was proven from a **system-signed engineering
+  build** (engineering phone). The earlier probes found the *retail* path
+  gated (NNRT SELinux-gated on commercial phones, doc); the production access
+  policy for a normal-signed app needs OS confirmation if this ships beyond
+  engineering devices.
+- The compiled-graph persistence (`HIAI_MR_BuiltModel_SaveToFile`) is already
+  used by the runner; first-use build costs ~2–3 s plus ~4–7 s init (doc).
 
-**Hardware.** Kirin-class NPU with F16 (present on the 9010/9030 engineering
-phones); ~500 MB app footprint for weights + graph (disk and resident memory);
-CPU SIMD headroom for the kernel path (candle's Q4 runs ~4 GFLOPS effective;
-llama.cpp-grade K-quant kernels are the reference for ~4×). Nothing exotic is
-required — the gaps are model training and shape/kernel engineering, not
-missing platform capability.
+**Hardware team.**
+- Kirin-class NPU with F16 (verified working on the Kirin 9030 Pro; the docs'
+  raw measurements are 9030-class). Effective NPU throughput ~15–20 GFLOPS at
+  the fixed shape is the measured ceiling (doc).
+- Footprint: CPU-only build 284 MB HAP. NPU build **569 MB signed HAP** plus a
+  271 MB graph copy in `filesDir` (plus the compiled-graph cache), i.e.
+  ~0.85 GB of device storage in the current packaging — the weights ship twice
+  by design (Q4 in the `.so` for CPU, F16 in the graph for the NPU), and the
+  `filesDir` copy could be elided with a direct rawfile path.
+- CPU SIMD headroom for the kernel path: candle's Q4 runs ~4 GFLOPS effective
+  here; llama.cpp-grade K-quant kernels are the reference for ~4×.
+
+Nothing exotic is required — the gaps are model training and shape/kernel
+engineering, not missing platform capability on the engineering phone.
 
 ## 7. Reproducing everything
 
@@ -201,6 +238,6 @@ python tools/local-jev/eval/runlog-calibrate.py <run-log.jsonl>   # per-type ref
 python tools/local-jev/eval/state-condense.py --body <body.json>  # format levers
 ```
 
-Everything above runs on this machine and the connected SGT-AL10; the branch is
-PR #64 (based on current `main`), whose Metrics tab shows the served fraction
-and cost of every run.
+Everything above runs on this machine and the connected Mate 80 Pro Max; the
+branch is PR #64 (based on current `main`), whose Metrics tab shows the served
+fraction and the cost of every run.
