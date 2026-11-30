@@ -316,7 +316,22 @@ impl Engine {
     }
 }
 
+/// Decision threshold overrides per question type -- the key prefix before its
+/// first dot (`steps.total` -> `steps`). A type present here uses its own
+/// min_confidence; the rest use the global one. Refit at scale
+/// (tools/local-jev/eval/runlog-calibrate.py) decides which types earn a value.
+pub type TypeThresholds = BTreeMap<String, f64>;
+
 pub fn decisions(raw: &Value, temperature: f64, threshold: f64) -> Value {
+    decisions_with_types(raw, temperature, threshold, &BTreeMap::new())
+}
+
+pub fn decisions_with_types(
+    raw: &Value,
+    temperature: f64,
+    threshold: f64,
+    types: &TypeThresholds,
+) -> Value {
     let Some(scores) = raw["scores"].as_object() else {
         return uncertain("invalid_scores");
     };
@@ -325,6 +340,10 @@ pub fn decisions(raw: &Value, temperature: f64, threshold: f64) -> Value {
         let Some(logits) = q["logits"].as_object() else {
             continue;
         };
+        let threshold = types
+            .get(key.split('.').next().unwrap_or(key))
+            .copied()
+            .unwrap_or(threshold);
         let vals: Vec<_> = logits
             .iter()
             .filter_map(|(k, v)| v.as_f64().map(|v| (k, v / temperature)))
@@ -632,4 +651,42 @@ pub unsafe extern "C" fn local_jev_free(value: *mut c_char) {
 #[no_mangle]
 pub extern "C" fn local_jev_abi() -> u32 {
     1
+}
+
+
+#[cfg(test)]
+mod decisions_tests {
+    use super::*;
+
+    fn body() -> Value {
+        json!({"scores": {
+            "steps.total": {"type": "choice", "logits": {"one": 2.0, "more": 0.0}},
+            "theme": {"type": "choice", "logits": {"clean": 2.0, "soft": 0.0}}
+        }})
+    }
+
+    fn answered(reply: &Value) -> Vec<&str> {
+        let answers = reply["answers"].as_object().unwrap();
+        let mut keys: Vec<&str> = answers.keys().map(|k| k.as_str()).collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn per_type_thresholds_gate_only_their_type() {
+        // The shared softmax confidence for a 2.0-vs-0.0 logit gap at T=1 is
+        // ~0.88: above 0.5, below 0.9. A 0.9 threshold for `theme` only keeps
+        // `steps` (which overrides to 0.5) served.
+        let mut types: TypeThresholds = BTreeMap::new();
+        types.insert("theme".to_string(), 0.9);
+        types.insert("steps".to_string(), 0.5);
+        let reply = decisions_with_types(&body(), 1.0, 0.9, &types);
+        assert_eq!(answered(&reply), vec!["steps.total"]);
+        // Without overrides the global 0.9 serves nothing.
+        let reply = decisions(&body(), 1.0, 0.9);
+        assert_eq!(answered(&reply), Vec::<&str>::new());
+        // An unknown type falls back to the global threshold.
+        let reply = decisions_with_types(&body(), 1.0, 0.8, &types);
+        assert_eq!(answered(&reply), vec!["steps.total"]);
+    }
 }

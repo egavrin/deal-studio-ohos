@@ -52,9 +52,14 @@ global temperature T\*=2.2, min_confidence 0.71 — gates serving through the
 bundle manifest: questions the calibration is not confident about are simply
 absent from the reply, and the cloud answers exactly those. In-sample (doc):
 18/109 choice questions served at 94.4% agreement with the cloud. The per-type
-extension (`calibration.types`) is designed and its input format defined
-(`runlog-calibrate.py` emits it); the recorded data does not yet support values
-(§3).
+extension is live: the manifest's `calibration.types` carries per-type
+min_confidence overrides (the key prefix before the first dot), and the first
+value is enabled — **`asked: 0.62`** (13/14 of its served subset agrees with the
+cloud, n=33, in-sample) — lifting the recorded bodies from 42/137 (31%) to
+56/137 (41%) served, and the tip body from 6/16 to 9/16. A type earns a value
+only when its agreement at that threshold holds over enough pairs
+(`runlog-calibrate.py` emits the table; `moment` 4/4 and `widget` 4/4 are
+watched but too small to enable).
 
 **Deployment, CPU.** The Rust/Candle runner cross-compiles for
 `aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (233 MB with the
@@ -129,8 +134,9 @@ dev run):
    the gap that matters for "as much on-device as possible".
 2. **Speed**: 6–15 s/question CPU; the NPU is a wash at one fixed shape; a
    56-question body costs ~14 min locally vs ~6 s of cloud.
-3. **Calibration is in-sample** (n≈109 at fit; the recorded set is at 65 pairs);
-   per-type thresholds are unwired pending data.
+3. **Calibration is in-sample** (the global fit at n≈109; `asked` at n=33);
+   the per-type values must be re-fitted as the recorded set grows, and each
+   enabled threshold is provisional until it holds out-of-sample.
 4. The NPU graph is fixed-shape; bucket bands would need one 271 MB graph per
    shape, and the graph duplicates the weights the `.so` already embeds (Q4 for
    CPU, F16 for the NPU), with a further copy in `filesDir` at registration.
@@ -140,9 +146,9 @@ dev run):
 1. **Train on the recorded pairs** (RLCD continuation / SFT of Laya on the
    labelled easy *and* hard questions the app now records). The only lever that
    fixes the weak types; everything else is instrumentation around it.
-2. **Per-type thresholds** (`calibration.types`) once a type's agreement holds
-   at ≥90% over enough pairs — then route that type locally, and revisit the
-   hard-tier split per type (`show` is the candidate to watch).
+2. **More per-type thresholds** as the recorded set grows (`moment` and
+   `widget` already sit at 4/4 on small n) — and the hard-tier split revisited
+   per type (`show` is the candidate to watch).
 3. **Speed**: dynamic-shape support in the HiAI graph (or cached per-shape
    recompiles) to kill the padding waste, and/or a llama.cpp-grade Q4 kernel
    rewrite of candle's matmuls (~4× headroom on the numbers above).

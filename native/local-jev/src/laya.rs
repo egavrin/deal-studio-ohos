@@ -56,11 +56,17 @@ pub struct Config {
 /// 2026-11-24 device run against the cloud's answers (agreement calibration,
 /// not ground truth -- see tools/local-jev/eval/laya-calibrate.py); `calibrated`
 /// is the gate that turns the Laya predict path on.
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone)]
 pub struct Calibration {
     pub calibrated: bool,
     pub temperature: f64,
     pub min_confidence: f64,
+    /// Per-type min_confidence overrides (key prefix -> threshold). Fitted at
+    /// the same bar as the global one: a type only earns a value when its
+    /// agreement with the selected source holds at that threshold over enough
+    /// recorded pairs (runlog-calibrate.py emits the table).
+    #[serde(default)]
+    pub types: crate::TypeThresholds,
 }
 
 impl Calibration {
@@ -69,6 +75,9 @@ impl Calibration {
             && self.temperature > 0.
             && self.min_confidence.is_finite()
             && (0.5..=1.).contains(&self.min_confidence)
+            && self.types.values().all(|v| {
+                v.is_finite() && (0.5..=1.).contains(v)
+            })
     }
 }
 
@@ -337,7 +346,7 @@ impl Engine {
                 .map(|c| serde_json::from_value(c.clone()))
                 .transpose()
                 .map_err(|_| "invalid_laya_calibration".to_string())?;
-            if calibration.is_some_and(|c| c.calibrated && !c.valid()) {
+            if calibration.as_ref().is_some_and(|c| c.calibrated && !c.valid()) {
                 return Err("invalid_laya_calibration".into());
             }
             let mut tok = Tokenizer::from_bytes(tokenizer).map_err(|e| e.to_string())?;
@@ -962,13 +971,17 @@ groups += 1;
     /// `answers` -- the caller asks the cloud for those. Without a calibration
     /// this stays the diagnostic-only gate (empty answers, cloud fallback).
     pub fn predict(&self, body: &str) -> Value {
-        let Some(calibration) = self.calibration.filter(|c| c.calibrated) else {
+        let Some(calibration) = self.calibration.as_ref().filter(|c| c.calibrated) else {
             return uncertain("laya_not_human_calibrated");
         };
         match self.batched_scores(body, true, None) {
             Ok(raw) => {
-                let mut decided =
-                    crate::decisions(&raw, calibration.temperature, calibration.min_confidence);
+                let mut decided = crate::decisions_with_types(
+                    &raw,
+                    calibration.temperature,
+                    calibration.min_confidence,
+                    &calibration.types,
+                );
                 // The raw per-option logits ride along so a recorded run can be
                 // refitted (temperature, per-type thresholds) without paying a
                 // second forward pass; callers that only read `answers` ignore them.

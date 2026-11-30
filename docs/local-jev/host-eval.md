@@ -158,14 +158,19 @@ first 49 labelled pairs (the declined questions of three runs):
 | effect | 3 | 33% | none | 0 |
 | moment | 3 | 100% | 0.50 (3 served) | +3 |
 
-**The declined questions are wrong, not under-confident.** The model's argmax
-on the questions the calibration declines matches the cloud only 25–60% on
-`arg`/`widget`/`asked`, so lowering thresholds would serve more questions at
-broken accuracy — exactly what the 94.4% bar exists to prevent. Raising the
-served fraction therefore needs the model side (training on the recorded pairs,
-or inputs it can read), not threshold tuning; the per-type table above is the
-shape of the manifest's future `calibration.types` block once the data supports
-values, and the recording is what grows that data.
+**The declined questions are mostly wrong, not under-confident.** The model's
+argmax on the questions the calibration declines matches the cloud only 28–67%
+on `arg`/`widget`/`theme` (2026-11-30, 105 pairs), so a *global* threshold cut
+would serve more questions at broken accuracy — exactly what the 94.4% bar
+exists to prevent. The exception earned the first per-type value: **`asked`**
+argmax agreement rose 71% → 82% as its n grew 21 → 33, and at a 0.62 threshold
+its confident subset holds 13/14 (93%) — wired into the manifest's
+`calibration.types` (host- and device-verified: the tip body serves 6/16 →
+9/16, the three new answers matching the cloud exactly). `moment` (4/4) and
+`widget` (4/4) are next once their n grows; `arg` (28%) and `expr` (0/8)
+confirm the cloud tier for their types. Raising the served fraction further
+still needs the model side (training on the recorded pairs), not threshold
+tuning; the recording is what grows both.
 
 ## The body-format measurement (2026-11-30)
 
