@@ -162,13 +162,14 @@ first 49 labelled pairs (the declined questions of three runs):
 argmax on the questions the calibration declines matches the cloud only 28–67%
 on `arg`/`widget`/`theme` (2026-11-30, 105 pairs), so a *global* threshold cut
 would serve more questions at broken accuracy — exactly what the 94.4% bar
-exists to prevent. The exception earned the first per-type value: **`asked`**
-argmax agreement rose 71% → 82% as its n grew 21 → 33, and at a 0.62 threshold
-its confident subset holds 13/14 (93%) — wired into the manifest's
-`calibration.types` (host- and device-verified: the tip body serves 6/16 →
-9/16, the three new answers matching the cloud exactly). `moment` (4/4) and
-`widget` (4/4) are next once their n grows; `arg` (28%) and `expr` (0/8)
-confirm the cloud tier for their types. Raising the served fraction further
+exists to prevent. Two exceptions earned per-type values: **`asked`**
+argmax agreement rose 71% → 83% as its n grew 21 → 36, and at a 0.62 threshold
+its confident subset holds 13/14 (93%); **`widget`** at 0.55 holds 5/5 (100%,
+n=18) — both wired into the manifest's `calibration.types` (host- and
+device-verified: the tip body serves 6/16 → 9/16 → **10/16**, each newly
+served answer matching the cloud exactly). `moment` (4/4, n=4) waits for n;
+`show` (91% argmax, n=11, but only 1/1 above 0.71) waits behind its hard-tier
+routing; `arg` (28%) and `expr` (0%) confirm the cloud tier for their types. Raising the served fraction further
 still needs the model side (training on the recorded pairs), not threshold
 tuning; the recording is what grows both.
 
