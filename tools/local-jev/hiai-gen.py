@@ -140,6 +140,8 @@ class Graph:
         self.t = weights
         self.seq = seq
         self.ops = []
+        self.op_names = []
+        self.op_inputs = {}
         self.inputs = []
         self.outputs = []
         self.shapes = {}
@@ -157,6 +159,7 @@ class Graph:
         arr = np.ascontiguousarray(arr, dtype=np.int32)
         name = self._cname(prefix)
         desc = tensor_desc(name, 7, list(arr.shape))  # DT_INT32
+        self.op_names.append(name)
         self.ops.append(
             w_bytes(1, name.encode()) + w_bytes(2, b'Const') +
             w_msg(10, attr_entry('value', attr_tensor(tensor_def(desc, arr.tobytes())))) +
@@ -182,6 +185,7 @@ class Graph:
         store = np.ascontiguousarray(arr, dtype='<f2') if f16 else np.ascontiguousarray(arr, np.float32)
         name = self._cname(prefix)
         desc = tensor_desc(name, dtype, list(arr.shape))
+        self.op_names.append(name)
         self.ops.append(
             w_bytes(1, name.encode()) + w_bytes(2, b'Const') +
             w_msg(10, attr_entry('value', attr_tensor(tensor_def(desc, store.tobytes())))) +
@@ -195,6 +199,7 @@ class Graph:
         return name
 
     def data(self, name, dims):
+        self.op_names.append(name)
         self.ops.append(
             w_bytes(1, name.encode()) + w_bytes(2, b'Data') +
             w_vint(20, 1) +
@@ -217,6 +222,8 @@ class Graph:
                for k, i in enumerate(inputs)]
         outs = [tensor_desc('y%d' % i if n_out > 1 else 'y', DT_FLOAT, out)
                 for i in range(n_out)]
+        self.op_names.append(name)
+        self.op_inputs[name] = list(inputs)
         self.ops.append(
             w_bytes(1, name.encode()) + w_bytes(2, typ.encode()) +
             b''.join(w_bytes(5, i.encode()) for i in inputs) +
@@ -775,6 +782,10 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False):
     rows = -1 if dyn_inputs else B * seq
     x = g.data('emb', [rows, DIM])
     pmask = g.data('pmask', [B, -1, -1] if dyn_inputs else [B, seq, seq])
+    # Declared with the other two so every --tap truncation still carries all
+    # three inputs (the engine feeds exactly three buffers); consumed by the
+    # type Add below, or by the tap's zero-consumption when truncated above it.
+    tadd = g.data('tadd', [rows, DIM])
     x = g.layernorm('embnorm', x, t['encoder.embeddings.norm.weight'])
 
     def masked_attention(tag, h, Wqkv_name, Wo_name, local, q_scale):
@@ -840,7 +851,6 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False):
     x = g.layernorm('final', x, t['encoder.final_norm.weight'])
     # The type embedding differs per question kind, so it arrives as a third
     # input [B*seq, DIM] the host broadcasts from the kind's vector.
-    tadd = g.data('tadd', [rows, DIM])
     x = g.add('type', x, tadd)
 
     # The two head layers: no rope, no distance mask; the padding mask still
@@ -1071,6 +1081,9 @@ def main():
     ap.add_argument('--dyn-inputs', action='store_true',
                     help='batched graph: emit the seq dims of the three inputs as -1 '
                          '(the HiAI dynamic-shape build)')
+    ap.add_argument('--tap', default=None,
+                    help='batched graph: make this intermediate op the output '
+                         '(the on-device stage-by-stage bisect)')
     a = ap.parse_args()
 
     model = Model(a.bundle)
@@ -1106,7 +1119,27 @@ def main():
         # LayerNorm gamma/beta and the rope/mask tables; --f32 emits F32
         # weights everywhere (the on-device drift-isolation test).
         g.F16 = not a.f32
-        build_batched(g, a.batched, dyn_inputs=a.dyn_inputs)
+        x = build_batched(g, a.batched, dyn_inputs=a.dyn_inputs)
+        if a.tap:
+            # Truncate AT the tap (the runtime rejects graphs with declared
+            # but unconsumed inputs), then consume any unused input by adding
+            # exactly zero of it: the tapped value is unchanged, the graph
+            # stays buildable.
+            at = g.op_names.index(a.tap)
+            g.ops = g.ops[:at + 1]
+            g.op_names = g.op_names[:at + 1]
+            referenced = set()
+            for opname in g.op_names:
+                for ref in g.op_inputs.get(opname, []):
+                    referenced.add(ref.rsplit(':', 1)[0])
+            for unused in ['tadd', 'pmask']:
+                if unused in [i.rsplit(':', 1)[0] for i in g.inputs] and unused not in referenced:
+                    zero = g.const(np.zeros(g.shapes[unused], np.float32), 'tapz_' + unused, f16=False)
+                    z = g.mul('tapzm_' + unused, unused, zero)
+                    g.outputs = [g.add('tap_out', a.tap, z) + ':0']
+                    break
+            else:
+                g.outputs = [a.tap + ':0']
         buf = model_def('laya_npu', g)
         open(a.out, 'wb').write(buf)
         print('wrote %s (%.1f MB, %d ops) B=%d S=%d' % (a.out, len(buf) / 1e6, len(g.ops), a.batched, S))

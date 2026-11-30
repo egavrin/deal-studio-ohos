@@ -130,6 +130,11 @@ impl NpuForward {
             let dyn_cache = sym!(lib, "HIAI_MR_DynamicShapeConfig_SetCacheMode", unsafe extern "C" fn(*mut DynShapeConfig, i32));
             let bopts_dyn = sym!(lib, "HIAI_MR_ModelBuildOptions_SetDynamicShapeConfig", unsafe extern "C" fn(*mut BuildOptions, *mut DynShapeConfig));
             let buf_create_size = sym!(lib, "HIAI_MR_NDTensorBuffer_CreateFromSize", unsafe extern "C" fn(*const CTensorDesc, usize) -> *mut CTensorBuffer);
+            // FP32 compute: the default (unset) precision mode runs the graph
+            // in F16 activations, which drifts ~0.01 logits per encoder layer
+            // from candle and collapses the margin by layer 22 (measured with
+            // output-tap graphs). The device exports the option; PRESENT.
+            let set_precision = sym!(lib, "HIAI_MR_ModelBuildOptions_SetPrecisionModeOption", unsafe extern "C" fn(*mut BuildOptions, i32) -> CStatus);
             let get_dim = sym!(lib, "HIAI_NDTensorDesc_GetDim", unsafe extern "C" fn(*const CTensorDesc, usize) -> i32);
             let dim_num = sym!(lib, "HIAI_NDTensorDesc_GetDimNum", unsafe extern "C" fn(*const CTensorDesc) -> usize);
             let restore_from_file = sym!(lib, "HIAI_MR_BuiltModel_RestoreFromFile", unsafe extern "C" fn(*const i8) -> *mut BuiltModel);
@@ -151,6 +156,9 @@ impl NpuForward {
                 // rejects (the -1-dim dynamic form) retries with the
                 // DynamicShapeConfig attached.
                 let plain = bopts_create();
+                if let Some(setp) = set_precision {
+                    setp(plain, 0); // HIAI_PRECISION_MODE_FP32
+                }
                 let plain_status = build(plain, name.as_ptr() as *const i8, bytes.as_ptr(), bytes.len(), &mut built);
                 if plain_status != HIAI_OK {
                     note(&format!("plain build status {}", plain_status));

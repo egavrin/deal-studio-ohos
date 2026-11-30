@@ -251,22 +251,30 @@ With the symbol fixed, on this phone (Mate 80 Pro Max, Kirin 9030 Pro):
   status 1, measured with and without the config attached). The options-level
   `SetInputTensorDescs` declaration path is untested — the question for the OS
   team.
-- the **remaining on-device drift, isolated**: after the attn_norm fix the
-  graph matches the reference offline (`max|delta|` 0.015 at 2 layers, 0.206 at
-  22 — F16 rounding), but the device's NPU still drifts from that by ~0.04
-  logits at 2 layers (device `-0.159/-0.207` vs offline `-0.200/-0.187`),
-  compounding to a margin collapse at 22 layers. Two isolation results: the
-  device output is deterministic (bit-identical across runs), and **F32 vs F16
-  weight storage changes nothing on device** (bit-identical logits from the
-  70 MB F16 and 119 MB F32 graphs of the same model) — the NPU casts every
-  Const to its native F16, so the residual drift lives in the F16 *compute*
-  path (activations) or an op-semantics difference, not the weights. The next
-  bisect step is output-tap graphs: emit graphs whose output is an intermediate
-  stage and compare on device stage by stage — the method `graph-bisect.py`
-  proved offline. Note this does not reproduce the 2026-11-27 doc's small
-  `−0.003` confidence drift; that measurement's graph was generated with a
-  warm cache (attn_norm included) but is otherwise unexplained by these
-  results.
+- the **remaining on-device drift, bisected stage by stage with output-tap
+  graphs** (`hiai-gen.py --tap NAME`: truncate the graph at an op, consume
+  unused declared inputs by adding zero of them, run the spike, compare the
+  tapped stage's projected logits against the offline executor):
+
+  | tap | offline | device | drift |
+  |---|---|---|---|
+  | l0_rm (encoder layer 0 out) | 0.323/0.323 | 0.321/0.318 | **0.002 — exact** |
+  | l1_rm (encoder layer 1 out) | 0.319/0.316 | 0.306/0.313 | 0.004–0.012 |
+  | type (final norm + type add) | 0.394/0.393 | 0.370/0.365 | 0.024–0.028 |
+  | h0_rf (head layer 0 out) | −1.085/−1.060 | −1.035/−1.117 | 0.050–0.058 |
+
+  The encoder layers compute essentially exactly on the NPU; the drift
+  concentrates in the tail (final norm → type add → the two head layers,
+  ~0.05 per 2-layer model) and compounds to the margin collapse at 22 layers.
+  Two more isolation results: the device output is deterministic, and **F32 vs
+  F16 weight storage changes nothing on device** (bit-identical logits) — the
+  NPU casts every Const to native F16. Setting
+  `HIAI_MR_ModelBuildOptions_SetPrecisionModeOption(FP32)` on the build
+  changed nothing either (bit-identical logits). The residual drift is
+  therefore in the NPU's F16 compute of the tail ops — a platform limit for
+  the confidence-thresholded serving on this runtime, and the concrete
+  question for the OS team: which graphs/ops honor the FP32 precision mode.
+  This does not reproduce the 2026-11-27 doc's `−0.003` confidence drift.
 
 The pre-fix "97.0 s vs 94.1 s" generation comparison was candle-vs-candle and
 is retracted. The 2026-11-27 doc measurements (raw ~4x forward, ~15–20 GFLOPS)
