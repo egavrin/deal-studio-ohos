@@ -105,3 +105,11 @@ logs before trusting per-type thresholds.
       --graph <batched.pb> --layers 2
     python tools/local-jev/eval/graph-bisect.py <bundle> <body.json> <batched.pb> 2
     ```
+
+12. **`fixture-pairs.py`** — free labelled data for the refit: computes the
+    local model's per-option logits for the compose fixtures offline (the
+    numpy reference matches candle to 0.03-0.1) and pairs them with the
+    fixtures' recorded cloud answers. 43 pairs today, no phone time; merge
+    with `runlog-calibrate.py --fixture-pairs pairs.json`. Note their
+    show/widget argmax rates run below the run-log pairs (69%/22% vs
+    72%/71%), so thresholds are not loosened on their evidence alone.

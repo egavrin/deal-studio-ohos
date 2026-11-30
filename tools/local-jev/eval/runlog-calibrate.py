@@ -27,6 +27,25 @@ import json
 import math
 
 
+def load_fixture_pairs(path, temperature):
+    """Pairs from fixture-pairs.py: per-option logits plus the label index."""
+    pairs = []
+    for item in json.load(open(path, encoding='utf-8')):
+        raw = item['logits']
+        if len(raw) < 2:
+            continue
+        sc = [v / temperature for v in raw]
+        top = max(sc)
+        total = sum(math.exp(v - top) for v in sc)
+        best = sc.index(max(sc))
+        pairs.append({
+            'type': item['type'],
+            'agree': best == item['label'],
+            'confidence': math.exp(sc[best] - top) / total,
+        })
+    return pairs
+
+
 def load_pairs(path, temperature):
     pairs = []
     with open(path, encoding='utf-8') as stream:
@@ -85,10 +104,16 @@ def main():
                         help='agreement the per-type threshold must keep')
     parser.add_argument('--min-n', type=int, default=3,
                         help='report only types with at least this many labelled pairs')
+    parser.add_argument('--fixture-pairs', help='merge pairs from fixture-pairs.py '
+                        '(free labelled data: offline logits + recorded cloud answers)')
     parser.add_argument('--out', help='write the per-type threshold table as JSON')
     args = parser.parse_args()
 
     pairs = load_pairs(args.runlog, args.temperature)
+    if args.fixture_pairs:
+        extra = load_fixture_pairs(args.fixture_pairs, args.temperature)
+        print('merged %d fixture pairs (%d total)' % (len(extra), len(pairs) + len(extra)))
+        pairs += extra
     if not pairs:
         raise SystemExit('no labelled pairs: record runs with --ps jevLocalLog 1')
     print('labelled pairs: %d (in-sample; grow with every recorded run)' % len(pairs))
