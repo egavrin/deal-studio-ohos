@@ -162,8 +162,9 @@ first 49 labelled pairs (the declined questions of three runs):
 argmax on the questions the calibration declines matches the cloud only 28–67%
 on `arg`/`widget`/`theme` (2026-11-30, 105 pairs), so a *global* threshold cut
 would serve more questions at broken accuracy — exactly what the 94.4% bar
-exists to prevent. Three types now hold per-type values: **`asked`** at 0.62 (13/14, n=42),
-**`widget`** at 0.50 (10/11, n=22) and **`show`** at 0.50 (9/10, n=15) — wired
+exists to prevent. Four types now hold per-type values: **`asked`** at 0.62
+(13/14, n=60), **`widget`** at 0.50 (10/11, n=24), **`show`** at 0.50 (9/10,
+n=18) and **`steps`** at 0.50 (5/5 fixture + 2/2 run-log) — wired
 into the manifest's `calibration.types`, with `show` **removed from the cloud
 tier** (its argmax agrees with the cloud on 87% of 15 pairs; the tier is now
 `does.` + `expr.` only). Host- and device-verified across the unlocks: the
@@ -281,3 +282,12 @@ is retracted. The 2026-11-27 doc measurements (raw ~4x forward, ~15–20 GFLOPS)
 were taken on this device family by the original author with their own graph
 and binary; the numerics gap above means my regenerated graph does not yet
 reproduce their end-to-end result.
+
+## The per-type temperature check (2026-11-30): overfits, rejected
+
+A Platt-style per-type temperature would unlock far more in-sample (asked 14 →
+30 served at T=0.5) — but a 50/50 split says no: combos fitted on one half hold
+64–78% agreement on the other, far below the 90% bar. With 248 labelled pairs,
+any per-type fitted parameter overfits; the single global temperature plus
+thresholds is already at the data's honest limit. More data first (the
+fixtures now merge for free, `fixture-pairs.py`), parameters later.
