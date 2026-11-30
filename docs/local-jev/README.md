@@ -85,11 +85,13 @@ the graph genuinely builds, initialises and runs — a `<graph>.buildlog` beside
 the graph now records the C status codes of every stage so this class of silent
 failure is visible. Two measured facts about the now-live path: at one fixed
 B=8 S=192 bucket it is ~3–5x *slower* than candle for the spike's small groups
-(every group pads to 1 536 rows), and its logits on the spike body collapse the
-decision margin (candle `formula -0.76 / row -3.28`; NPU `-0.008 / +0.296`),
-which the calibration rightly declines — the graph-execution numerics need
-debugging (the numpy reference the graph is built from matches candle to
-~0.03–0.1, so the weights are not the problem).
+(every group pads to 1 536 rows), and its logits on the spike body collapsed
+the decision margin — **root-caused and fixed the same day**: the generator's
+`attn_norm` membership probe on the lazy gguf dict silently dropped the norm
+on every local layer when the cache was cold (see `host-eval.md`); with the
+probe fixed, the 2-layer graph matches the reference forward at
+`max|delta| 0.015` (was 39.7). The 22-layer serving graph regenerates with the
+same fix.
 
 **Pipeline integration.** The composer's `askJev` routes through
 `askJevViaLocal`: the body splits into an easy half (local model) and a hard
