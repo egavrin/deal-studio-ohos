@@ -212,26 +212,39 @@ recorded labelled pairs (the dataset the recording now grows on every run), the
 NPU and kernel work for speed, and then per-type thresholds to unlock whatever
 the retrained model becomes good at — re-measured with exactly these tools.
 
-## The NPU, enabled end-to-end and measured (2026-11-30)
+## The NPU: symbol fix, real first run, honest verdict (2026-11-30)
 
-The HiAI serving graph is now generated, packaged and serving on the phone:
-`hiai-gen.py --batched 8 --seq 192` from the bundle (271 MB, git-ignored
-rawfile; see `build.md`), the app registers the bucket at startup
-(`npu bucket registered`), and the engine serves fitting groups from it — the
-recorded logits shift to the graph's F16 numerics (`formula -0.763` candle →
-`-0.812` NPU) with identical answers and confidence.
+**Correction.** The earlier "enabled end-to-end, logit-verified" claim on this
+phone was a false positive: `HIAI_NDTensorDesc_GetTotalDimNum` does not exist
+in this runtime's `libhiai.so` (it is named `HIAI_NDTensorDesc_GetElementNum`),
+and the silent `?` on that symbol load made `NpuForward::try_new` return `None`
+before the first build was ever attempted. Every "NPU" run before the fix was
+candle CPU; the logit shift attributed to F16 graph numerics was host-vs-device
+candle build drift. A `<graph>.buildlog` (C status codes for every stage) is
+now written beside the graph so this class of failure cannot hide again.
 
-The speed verdict, on this phone (Kirin 9010, one fixed B=8 S=192 bucket):
+With the symbol fixed, on this phone (Mate 80 Pro Max, Kirin 9030 Pro):
 
-| run | candle CPU | NPU bucket |
-|---|---:|---:|
-| spike (3 questions) | 5.5 s / 5.2 s | 6.6 s / 9.7 s (build+init on the first call) |
-| tip generation, local phase (16 questions) | 94.1 s | **97.0 s** |
+- the full 22-layer static graph (B=8, S=192) **builds, initialises and runs**
+  (`plain build ok`, `compiled and ready` in the buildlog) — the first genuine
+  NPU forward on this device;
+- at that one fixed bucket it is **~3–5x slower than candle** for the spike's
+  small groups (each group pads to 1 536 rows: diagnostic 35.2 s, predict
+  32.5 s vs 5.5–6 s candle);
+- its logits on the spike body collapse the decision margin (candle
+  `formula -0.76 / row -3.28`; NPU `-0.008 / +0.296`), which the calibration
+  declines — the graph-execution numerics need debugging. The numpy reference
+  the graph is built from matches candle to 0.03–0.1 on the same body, so the
+  weights are not the problem; the padding/row semantics or the graph emission
+  are the suspects;
+- the **dynamic-shape verdict**: the runtime exports the `DynamicShapeConfig`
+  family, but the graph compiler rejects `-1` dims in the ModelDef (build
+  status 1, measured with and without the config attached). The options-level
+  `SetInputTensorDescs` declaration path is untested — the question for the OS
+  team.
 
-A wash on real bodies: the groups of a body run 122–339 tokens, so only the
-short ones fit the 192 bucket, and every fitting group still pads to the fixed
-shape — the padding waste eats the ~4x raw forward advantage, as the
-2026-11-27 E2E numbers already said. Bucket *bands* would need one 271 MB
-graph per shape. Making the NPU a speed lever needs dynamic shapes in the
-graph (or kernels); its value today is offline capability, and the recording
-plus the spike timings are the evidence of which path ran.
+The pre-fix "97.0 s vs 94.1 s" generation comparison was candle-vs-candle and
+is retracted. The 2026-11-27 doc measurements (raw ~4x forward, ~15–20 GFLOPS)
+were taken on this device family by the original author with their own graph
+and binary; the numerics gap above means my regenerated graph does not yet
+reproduce their end-to-end result.

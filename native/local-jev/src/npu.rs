@@ -30,6 +30,8 @@ struct InitOptions;
 struct ModelManager;
 #[repr(C)]
 struct BuiltModel;
+#[repr(C)]
+struct DynShapeConfig;
 
 const HIAI_OK: CStatus = 0;
 
@@ -77,7 +79,19 @@ impl NpuForward {
     /// Load the graph bytes and compile once. `None` on any failure: the
     /// caller falls back to the candle CPU path.
     pub fn try_new(model_path: &Path, batch: usize, seq: usize, dim: usize) -> Option<Self> {
-        let bytes = std::fs::read(model_path).ok()?;
+        let log = model_path.with_extension("buildlog");
+        let note = |text: &str| {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+                let _ = writeln!(f, "{}", text);
+            }
+        };
+        note(&format!("try_new batch={} seq={} dim={} path={}",
+            batch, seq, dim, model_path.display()));
+        let bytes = match std::fs::read(model_path) {
+            Ok(b) => b,
+            Err(e) => { note(&format!("read failed: {}", e)); return None; }
+        };
         let name = CString::new("laya_npu").ok()?;
         unsafe {
             let lib = libc::dlopen(
@@ -85,6 +99,7 @@ impl NpuForward {
                 libc::RTLD_NOW,
             );
             if lib.is_null() {
+                note("dlopen failed");
                 return None;
             }
             let bopts_create = sym!(lib, "HIAI_MR_ModelBuildOptions_Create", unsafe extern "C" fn() -> *mut BuildOptions)?;
@@ -96,10 +111,27 @@ impl NpuForward {
             let get_out_desc = sym!(lib, "HIAI_MR_BuiltModel_GetOutputTensorDesc", unsafe extern "C" fn(*const BuiltModel, usize) -> *mut CTensorDesc)?;
             let buf_create = sym!(lib, "HIAI_MR_NDTensorBuffer_CreateFromNDTensorDesc", unsafe extern "C" fn(*const CTensorDesc) -> *mut CTensorBuffer)?;
             let buf_data = sym!(lib, "HIAI_MR_NDTensorBuffer_GetData", unsafe extern "C" fn(*const CTensorBuffer) -> *mut core::ffi::c_void)?;
-            let element_num = sym!(lib, "HIAI_NDTensorDesc_GetTotalDimNum", unsafe extern "C" fn(*const CTensorDesc) -> usize)?;
+            // This phone's libhiai exports HIAI_NDTensorDesc_GetElementNum; the
+            // SDK headers (and other runtimes) name it GetTotalDimNum. Take
+            // whichever resolves -- a missing one here is what silently killed
+            // the whole NPU path before the first build was ever attempted.
+            let element_num = sym!(lib, "HIAI_NDTensorDesc_GetElementNum", unsafe extern "C" fn(*const CTensorDesc) -> usize)
+                .or_else(|| sym!(lib, "HIAI_NDTensorDesc_GetTotalDimNum", unsafe extern "C" fn(*const CTensorDesc) -> usize))?;
             let run = sym!(lib, "HIAI_MR_ModelManager_Run", unsafe extern "C" fn(*mut ModelManager, *mut *mut CTensorBuffer, i32, *mut *mut CTensorBuffer, i32) -> CStatus)?;
 
             let save_to_file = sym!(lib, "HIAI_MR_BuiltModel_SaveToFile", unsafe extern "C" fn(*const BuiltModel, *const i8) -> CStatus);
+            // Dynamic-shape build (the SDK headers expose it; the runtime
+            // either has it or these resolve to None and the plain build runs):
+            // enables -1 dims on the graph's Data inputs, with a per-shape
+            // build cache on the device.
+            let dyn_create = sym!(lib, "HIAI_MR_DynamicShapeConfig_Create", unsafe extern "C" fn() -> *mut DynShapeConfig);
+            let dyn_enable = sym!(lib, "HIAI_MR_DynamicShapeConfig_SetEnableMode", unsafe extern "C" fn(*mut DynShapeConfig, i32));
+            let dyn_max = sym!(lib, "HIAI_MR_DynamicShapeConfig_SetMaxCacheNum", unsafe extern "C" fn(*mut DynShapeConfig, usize));
+            let dyn_cache = sym!(lib, "HIAI_MR_DynamicShapeConfig_SetCacheMode", unsafe extern "C" fn(*mut DynShapeConfig, i32));
+            let bopts_dyn = sym!(lib, "HIAI_MR_ModelBuildOptions_SetDynamicShapeConfig", unsafe extern "C" fn(*mut BuildOptions, *mut DynShapeConfig));
+            let buf_create_size = sym!(lib, "HIAI_MR_NDTensorBuffer_CreateFromSize", unsafe extern "C" fn(*const CTensorDesc, usize) -> *mut CTensorBuffer);
+            let get_dim = sym!(lib, "HIAI_NDTensorDesc_GetDim", unsafe extern "C" fn(*const CTensorDesc, usize) -> i32);
+            let dim_num = sym!(lib, "HIAI_NDTensorDesc_GetDimNum", unsafe extern "C" fn(*const CTensorDesc) -> usize);
             let restore_from_file = sym!(lib, "HIAI_MR_BuiltModel_RestoreFromFile", unsafe extern "C" fn(*const i8) -> *mut BuiltModel);
             // Model persistence: a previously-compiled model skips the
             // on-device compile. The cache file lives beside the graph.
@@ -114,9 +146,39 @@ impl NpuForward {
                 }
             }
             if built.is_null() {
-                let bopts = bopts_create();
-                if build(bopts, name.as_ptr() as *const i8, bytes.as_ptr(), bytes.len(), &mut built) != HIAI_OK {
-                    return None;
+                // The plain build first: a static graph must keep today's
+                // behaviour byte for byte. Only a graph the plain compiler
+                // rejects (the -1-dim dynamic form) retries with the
+                // DynamicShapeConfig attached.
+                let plain = bopts_create();
+                let plain_status = build(plain, name.as_ptr() as *const i8, bytes.as_ptr(), bytes.len(), &mut built);
+                if plain_status != HIAI_OK {
+                    note(&format!("plain build status {}", plain_status));
+                    built = core::ptr::null_mut();
+                    let retry = bopts_create();
+                    let mut ok = false;
+                    if let (Some(create), Some(enable), Some(max), Some(cache), Some(attach)) =
+                        (dyn_create, dyn_enable, dyn_max, dyn_cache, bopts_dyn)
+                    {
+                        let cfg = create();
+                        if !cfg.is_null() {
+                            enable(cfg, 1); // HIAI_DYNAMIC_SHAPE_ENABLE
+                            max(cfg, 8);
+                            cache(cfg, 0); // HIAI_DYNAMIC_SHAPE_CACHE_BUILDED_MODEL
+                            attach(retry, cfg);
+                            let dyn_status = build(retry, name.as_ptr() as *const i8, bytes.as_ptr(), bytes.len(), &mut built);
+                            note(&format!("dynamic build status {}", dyn_status));
+                            if dyn_status == HIAI_OK {
+                                ok = true;
+                            }
+                        }
+                    }
+                    if !ok {
+                        note("both builds failed");
+                        return None;
+                    }
+                } else {
+                    note(&format!("plain build ok ({} bytes)", bytes.len()));
                 }
                 // Save the compiled form so the next cold start skips the build.
                 if let Some(save) = save_to_file {
@@ -127,18 +189,40 @@ impl NpuForward {
             }
             let mgr = mgr_create();
             let iopts = iopts_create();
-            if init(mgr, iopts, built, core::ptr::null()) != HIAI_OK {
+            let init_status = init(mgr, iopts, built, core::ptr::null());
+            if init_status != HIAI_OK {
+                note(&format!("init status {}", init_status));
                 return None;
             }
-            // Three inputs in declaration order: emb, pmask, tadd.
+            // Three inputs in declaration order: emb, pmask, tadd. A desc with
+            // a -1 dim (the dynamic-shape build) cannot size its own buffer:
+            // CreateFromSize with the bytes the spec says this bucket runs at.
+            let dynamic = |desc: *const CTensorDesc| -> bool {
+                match (get_dim, dim_num) {
+                    (Some(gd), Some(dn)) => {
+                        let n = dn(desc);
+                        (0..n).any(|i| gd(desc, i) < 0)
+                    }
+                    _ => false,
+                }
+            };
+            let expected = [batch * seq * dim * 4, batch * seq * seq * 4, batch * seq * dim * 4];
             let mut inputs = Vec::new();
             for k in 0..3 {
                 let desc = get_in_desc(built, k);
                 if desc.is_null() {
                     return None;
                 }
-                let buf = buf_create(desc);
+                let buf = if dynamic(desc) {
+                    match buf_create_size {
+                        Some(f) => f(desc, expected[k]),
+                        None => core::ptr::null_mut(),
+                    }
+                } else {
+                    buf_create(desc)
+                };
                 if buf.is_null() {
+                    note(&format!("input buffer {} null (dynamic={})", k, dynamic(desc)));
                     return None;
                 }
                 inputs.push(buf);
@@ -147,14 +231,25 @@ impl NpuForward {
             if out_desc.is_null() {
                 return None;
             }
-            let output = buf_create(out_desc);
+            let output = if dynamic(out_desc) {
+                match buf_create_size {
+                    Some(f) => f(out_desc, batch * seq * dim * 4),
+                    None => core::ptr::null_mut(),
+                }
+            } else {
+                buf_create(out_desc)
+            };
             if output.is_null() {
                 return None;
             }
-            let n_out = element_num(out_desc);
-            if n_out != batch * seq * dim {
-                return None;
+            if !dynamic(out_desc) {
+                let n_out = element_num(out_desc);
+                if n_out != batch * seq * dim {
+                    note(&format!("output elements {} != {}", n_out, batch * seq * dim));
+                    return None;
+                }
             }
+            note("compiled and ready");
             Some(NpuForward {
                 lib, bopts_create, iopts_create, mgr_create, build, init,
                 get_in_desc, get_out_desc, buf_create, buf_data, element_num, run,

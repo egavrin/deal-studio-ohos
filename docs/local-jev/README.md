@@ -71,11 +71,23 @@ route falls back to the cloud.
 
 **Deployment, NPU.** A HiAI C-API graph for the full 22-layer model
 (`hiai-gen.py --batched 8 --seq 192`: 271 MB, 4 340 ops, ~6.5 min to generate on
-the host) ships as a git-ignored rawfile; the app registers it at startup
-(`npu bucket registered`), the engine compiles it lazily on first use and
-serves fitting groups — confirmed by the served logits shifting to the graph's
-F16 numerics (`formula -0.763` candle → `-0.812` NPU) with identical answers.
-Speed verdict in §2.
+the host) ships as a git-ignored rawfile; the app registers it at startup and
+the engine compiles it lazily on first use. **Correction (2026-11-30):** the
+NPU path had never actually run on this phone until the
+`HIAI_NDTensorDesc_GetTotalDimNum` symbol fix — this runtime names it
+`HIAI_NDTensorDesc_GetElementNum`, and the silent `?` on the symbol load killed
+`NpuForward::try_new` before the first build was attempted, so every earlier
+"NPU" run on this device was candle CPU (the earlier logit-shift "verification"
+was host-vs-device candle build drift, not F16 numerics). With the symbol fixed
+the graph genuinely builds, initialises and runs — a `<graph>.buildlog` beside
+the graph now records the C status codes of every stage so this class of silent
+failure is visible. Two measured facts about the now-live path: at one fixed
+B=8 S=192 bucket it is ~3–5x *slower* than candle for the spike's small groups
+(every group pads to 1 536 rows), and its logits on the spike body collapse the
+decision margin (candle `formula -0.76 / row -3.28`; NPU `-0.008 / +0.296`),
+which the calibration rightly declines — the graph-execution numerics need
+debugging (the numpy reference the graph is built from matches candle to
+~0.03–0.1, so the weights are not the problem).
 
 **Pipeline integration.** The composer's `askJev` routes through
 `askJevViaLocal`: the body splits into an easy half (local model) and a hard
@@ -111,7 +123,7 @@ re-measures everything as the model or data changes.
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
 | NPU raw forward | ~4× CPU; ~15–20 GFLOPS effective at the fixed shape | doc (Kirin 9030-class device) |
-| NPU end-to-end, one fixed B=8 S=192 bucket | **97.0 s vs 94.1 s candle** on the same 16-question body — a wash; only groups ≤192 tokens fit the bucket, the rest ran candle, and every fitting group pads to the fixed shape | run log, this phone |
+| NPU (after the symbol fix; one fixed B=8 S=192 bucket) | builds and runs; ~3–5x candle on small groups (padding to 1 536 rows) and the spike body's logits collapse the margin (declined by the calibration); the pre-fix "97.0 s vs 94.1 s wash" measurement was candle-vs-candle | run log + buildlog, this phone |
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
 | cloud, same questions | 0.14–0.25 s/question; whole-run selector 3–7 s | run log |
 
@@ -187,10 +199,15 @@ dev run):
   model (~4–8× fewer FLOPs).
 
 **OS team (OpenHarmony, tested on 7.0 / API 26).**
-- HiAI Model Manager: the graphs this work emits are **static-shaped**; what
-  would remove the padding waste is dynamic-dimension support, or cheap
-  per-shape compilation so a length-banded set of buckets is affordable. Please
-  confirm what the C-API supports — this work did not establish it.
+- HiAI Model Manager: the runtime exports the full `HIAI_MR_DynamicShapeConfig`
+  family (verified in the pulled `libhiai.so`'s symbols) — but the graph
+  compiler **rejects `-1` dims in the ModelDef** (build status 1, measured with
+  and without the config attached), and this runtime names the element-count
+  symbol `HIAI_NDTensorDesc_GetElementNum` where the SDK headers say
+  `GetTotalDimNum` (the silent mismatch disabled the whole path). The questions
+  for the OS team: the supported way to declare dynamic input dims (the
+  options-level `SetInputTensorDescs`?), and keeping the header/runtime symbol
+  surface in sync.
 - Access model: the HiAI path was proven from a **system-signed engineering
   build** (engineering phone). The earlier probes found the *retail* path
   gated (NNRT SELinux-gated on commercial phones, doc); the production access

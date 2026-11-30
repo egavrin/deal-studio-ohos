@@ -725,7 +725,7 @@ def build_transposed(g, kind_idx, markers, theta=160000.0, window=64, stop=None)
     return s
 
 
-def build_batched(g, batch, theta=160000.0, window=64):
+def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False):
     """The fixed-shape batched graph for the E2E serving path.
 
     One graph, one compile: `batch` question slots, each padded to the fixed
@@ -761,8 +761,12 @@ def build_batched(g, batch, theta=160000.0, window=64):
         rs = g.mul(name + '_rs', r, g.const(sinc, f16=False))
         return g.add(name, c, rs)
 
-    x = g.data('emb', [B * seq, DIM])
-    pmask = g.data('pmask', [B, seq, seq])
+    # --dyn-inputs: the seq-dependent dims of the three Data inputs are
+    # emitted as -1 for the HiAI dynamic-shape build (DynamicShapeConfig):
+    # the question is whether the on-device compiler accepts them.
+    rows = -1 if dyn_inputs else B * seq
+    x = g.data('emb', [rows, DIM])
+    pmask = g.data('pmask', [B, -1, -1] if dyn_inputs else [B, seq, seq])
     x = g.layernorm('embnorm', x, t['encoder.embeddings.norm.weight'])
 
     def masked_attention(tag, h, Wqkv_name, Wo_name, local, q_scale):
@@ -824,7 +828,7 @@ def build_batched(g, batch, theta=160000.0, window=64):
     x = g.layernorm('final', x, t['encoder.final_norm.weight'])
     # The type embedding differs per question kind, so it arrives as a third
     # input [B*seq, DIM] the host broadcasts from the kind's vector.
-    tadd = g.data('tadd', [B * seq, DIM])
+    tadd = g.data('tadd', [rows, DIM])
     x = g.add('type', x, tadd)
 
     # The two head layers: no rope, no distance mask; the padding mask still
@@ -1048,6 +1052,9 @@ def main():
                     help='transposed bisection: emit only through this stage (type/h0a/h0f/h1f)')
     ap.add_argument('--seq', type=int, default=0,
                     help='fixed seq for the batched graph (padded buckets)')
+    ap.add_argument('--dyn-inputs', action='store_true',
+                    help='batched graph: emit the seq dims of the three inputs as -1 '
+                         '(the HiAI dynamic-shape build)')
     a = ap.parse_args()
 
     model = Model(a.bundle)
@@ -1082,7 +1089,7 @@ def main():
         # The mixed-dtype emission: F16 for the big weight Consts, F32 for
         # LayerNorm gamma/beta and the rope/mask tables.
         g.F16 = True
-        build_batched(g, a.batched)
+        build_batched(g, a.batched, dyn_inputs=a.dyn_inputs)
         buf = model_def('laya_npu', g)
         open(a.out, 'wb').write(buf)
         print('wrote %s (%.1f MB, %d ops) B=%d S=%d' % (a.out, len(buf) / 1e6, len(g.ops), a.batched, S))
