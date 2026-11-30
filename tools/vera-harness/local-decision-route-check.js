@@ -8,13 +8,14 @@ const {loadVera} = require('./source-loader')
 const local = loadVera('VeraLocalDecision')
 
 // The hard tier is the verify/claims question keys ("does.N") plus the
-// formula/anatomy picks the calibration data keeps on the cloud ("expr.N",
-// "show.N" -- 1/13 and 7/13 agreement, docs/local-jev/cpu-vs-cloud.md).
+// formula pick the calibration data keeps on the cloud ("expr.N" -- 1/13
+// agreement, docs/local-jev/cpu-vs-cloud.md). `show` left the cloud tier on
+// 2026-11-30 (87% argmax agreement over 15 recorded pairs; served through its
+// per-type threshold).
 assert.equal(local.isHardQuestion('does.0'), true)
 assert.equal(local.isHardQuestion('does.12'), true)
 assert.equal(local.isHardQuestion('expr.total'), true)
-assert.equal(local.isHardQuestion('show.total'), true)
-for (const key of ['theme', 'steps.total', 'written.total', 'live.0',
+for (const key of ['show.total', 'show.tipAmount', 'theme', 'steps.total', 'written.total', 'live.0',
   'whose.0', 'ready.0', 'clock.part', 'list.part', 'unit.from', 'widget.name',
   'within.value.v', 'within.event.e', 'asked.name', 'arg.e.fx.p', 'doesnot']) {
   assert.equal(local.isHardQuestion(key), false, key + ' must be easy/standard')

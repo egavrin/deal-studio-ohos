@@ -53,14 +53,15 @@ bundle manifest: questions the calibration is not confident about are simply
 absent from the reply, and the cloud answers exactly those. In-sample (doc):
 18/109 choice questions served at 94.4% agreement with the cloud. The per-type
 extension is live: the manifest's `calibration.types` carries per-type
-min_confidence overrides (the key prefix before the first dot), with two values
-enabled — **`asked: 0.62`** (13/14 of its served subset agrees with the cloud,
-n=36) and **`widget: 0.55`** (5/5, n=18) — lifting the tip body from 6/16 to
-**10/16** (62%) and the recorded bodies from 31% to ~45% served. A type earns a
-value only when its agreement at that threshold holds over enough pairs
-(`runlog-calibrate.py` emits the table; `moment` 4/4 (n=4) waits for more n,
-and `show` — 91% argmax over n=11 but only 1/1 above 0.71 — waits behind its
-hard-tier routing).
+min_confidence overrides (the key prefix before the first dot), with three
+values enabled — **`asked: 0.62`** (13/14 agrees, n=42), **`widget: 0.50`**
+(10/11, n=22) and **`show: 0.50`** (9/10, n=15) — and `show` has **left the
+cloud tier** (87% argmax agreement over 15 recorded pairs; the hard tier is now
+`does.` + `expr.` only). The tip-calculator body serves 6/16 → **14/19 (74%)**
+across the three unlocks, every newly served answer checked against the
+cloud's answer for the same question. A type earns a value only when its
+agreement at that threshold holds over enough pairs (`runlog-calibrate.py`
+emits the table; `moment` 4/4 (n=4) waits for n).
 
 **Deployment, CPU.** The Rust/Candle runner cross-compiles for
 `aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (233 MB with the

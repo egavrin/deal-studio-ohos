@@ -162,14 +162,16 @@ first 49 labelled pairs (the declined questions of three runs):
 argmax on the questions the calibration declines matches the cloud only 28–67%
 on `arg`/`widget`/`theme` (2026-11-30, 105 pairs), so a *global* threshold cut
 would serve more questions at broken accuracy — exactly what the 94.4% bar
-exists to prevent. Two exceptions earned per-type values: **`asked`**
-argmax agreement rose 71% → 83% as its n grew 21 → 36, and at a 0.62 threshold
-its confident subset holds 13/14 (93%); **`widget`** at 0.55 holds 5/5 (100%,
-n=18) — both wired into the manifest's `calibration.types` (host- and
-device-verified: the tip body serves 6/16 → 9/16 → **10/16**, each newly
-served answer matching the cloud exactly). `moment` (4/4, n=4) waits for n;
-`show` (91% argmax, n=11, but only 1/1 above 0.71) waits behind its hard-tier
-routing; `arg` (28%) and `expr` (0%) confirm the cloud tier for their types. Raising the served fraction further
+exists to prevent. Three types now hold per-type values: **`asked`** at 0.62 (13/14, n=42),
+**`widget`** at 0.50 (10/11, n=22) and **`show`** at 0.50 (9/10, n=15) — wired
+into the manifest's `calibration.types`, with `show` **removed from the cloud
+tier** (its argmax agrees with the cloud on 87% of 15 pairs; the tier is now
+`does.` + `expr.` only). Host- and device-verified across the unlocks: the
+tip-calculator body went 6/16 → 9/16 → 10/16 → **14/19 (74%)**, and on the last
+run all three `show` questions were served locally; every newly served answer
+checked against the cloud's answer for the same question (matches, or no cloud
+label because the cloud was never asked). `moment` (4/4, n=4) waits for n;
+`arg` (28%) and `expr` (7%) stay cloud-tier. Raising the served fraction further
 still needs the model side (training on the recorded pairs), not threshold
 tuning; the recording is what grows both.
 

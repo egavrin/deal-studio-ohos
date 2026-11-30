@@ -35,11 +35,14 @@ export const HARD_QUESTION_PREFIX: string = 'does.'
 
 /**
  * Cloud-tier key prefixes: the decisions the calibration data keeps off the
- * local model even when a calibration is loaded -- the formula (`expr`) and
- * how a value is shown (`show`), both measured at/below coin-flip agreement
- * against the cloud (1/13 and 7/13, docs/local-jev/cpu-vs-cloud.md).
+ * local model even when a calibration is loaded. The formula (`expr`) measured
+ * at coin-flip agreement against the cloud (1/13, docs/local-jev/cpu-vs-cloud.md;
+ * 7% over 15 recorded pairs). `show` left this list on 2026-11-30: its argmax
+ * now agrees with the cloud on 87% of 15 recorded pairs, and at the
+ * `show` per-type threshold its confident subset holds 90% -- it is served
+ * locally, the cloud covering what its threshold declines.
  */
-export const CLOUD_TIER_PREFIXES: string[] = ['expr.', 'show.']
+export const CLOUD_TIER_PREFIXES: string[] = ['expr.']
 
 /** Whether a question is the hard tier: code reading, which stays on the cloud. */
 export function isHardQuestion(key: string): boolean {
