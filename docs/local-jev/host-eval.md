@@ -143,45 +143,45 @@ cost is the binding constraint: chunking fixes *coverage* on big sketches, and
 the Metrics tab now shows both the served fraction and the time it cost, so the
 NPU (§7.11) or better kernels remain what make big-body serving practical.
 
-## The first refit pass on recorded runs (2026-11-30)
+## The refit: per-type thresholds from the recorded runs (2026-11-30)
 
-*(Log entries below are as measured on their dates. Current state, 2026-11-30
-evening: 248 labelled pairs (205 run-log + 43 fixture), four thresholds
-enabled — asked 0.62, widget 0.50, show 0.50, steps 0.50 — with `show` off
-the cloud tier; per-type temperatures measured and rejected as overfitting.)*
-
-## The first refit pass (49 pairs, 2026-11-30 morning)
+*(Log entries below are as measured on their dates; the current dataset is
+316 labelled pairs — 273 run-log + 43 fixture.)*
 
 `runlog-calibrate.py` turns the recorded runs (`--ps jevLocalLog 1`) into
-labelled pairs — the on-device model's raw logits beside the answer the selected
-source gave — and fits per-type thresholds at a 90% agreement target. On the
-first 49 labelled pairs (the declined questions of three runs):
+labelled pairs — the on-device model's raw logits beside the answer the
+selected source gave — and fits per-type thresholds at a 90% agreement target.
+Four types earned and hold values (each re-checked on the grown set):
 
-| type | n | argmax agrees with cloud | threshold that holds 90% | gain |
-|---|---:|---:|---|---:|
-| asked | 15 | 60% | 0.69 (2 served) | +2 |
-| arg | 12 | 25% | none | 0 |
-| widget | 8 | 38% | 0.54 (1 served) | +1 |
-| effect | 3 | 33% | none | 0 |
-| moment | 3 | 100% | 0.50 (3 served) | +3 |
+| type | threshold | served answers agree | the unlock |
+|---|---|---|---|
+| `asked` | 0.62 | 13/14 (93%) | tip body 6/16 → 9/16 |
+| `widget` | 0.50 | 10/11 (91%) | → 10/16 |
+| `show` | 0.50 | 9/10 (90%) — and **off the cloud tier** | → 14/19 (74%) |
+| `steps` | 0.50 | 5/5 fixture + 2/2 run-log | amortised on other bodies |
 
-**The declined questions are mostly wrong, not under-confident.** The model's
-argmax on the questions the calibration declines matches the cloud only 28–67%
-on `arg`/`widget`/`theme` (2026-11-30, 105 pairs), so a *global* threshold cut
-would serve more questions at broken accuracy — exactly what the 94.4% bar
-exists to prevent. Four types now hold per-type values: **`asked`** at 0.62
-(13/14, n=60), **`widget`** at 0.50 (10/11, n=24), **`show`** at 0.50 (9/10,
-n=18) and **`steps`** at 0.50 (5/5 fixture + 2/2 run-log) — wired
-into the manifest's `calibration.types`, with `show` **removed from the cloud
-tier** (its argmax agrees with the cloud on 87% of 15 pairs; the tier is now
-`does.` + `expr.` only). Host- and device-verified across the unlocks: the
-tip-calculator body went 6/16 → 9/16 → 10/16 → **14/19 (74%)**, and on the last
-run all three `show` questions were served locally; every newly served answer
-checked against the cloud's answer for the same question (matches, or no cloud
-label because the cloud was never asked). `moment` (4/4, n=4) waits for n;
-`arg` (28%) and `expr` (7%) stay cloud-tier. Raising the served fraction further
-still needs the model side (training on the recorded pairs), not threshold
-tuning; the recording is what grows both.
+Every newly served answer was checked against the cloud's answer for the same
+question (matches, or no cloud label because the cloud was never asked).
+
+**The declined questions are wrong, not under-confident.** On the run-log
+pairs the argmax agrees with the cloud 83% on `asked`, ~71% `widget`, 30%
+`arg`, ~6% `expr` — so no threshold honestly serves the last two; a *global*
+threshold cut would serve more questions at broken accuracy, which is exactly
+what the 94.4% bar exists to prevent. Raising the served fraction further
+needs the model side (training on the recorded pairs), not threshold tuning;
+the recording is what grows both.
+
+**Per-type temperatures: overfits, rejected.** A Platt-style per-type
+temperature unlocks far more in-sample (asked 14 → 30 served at T=0.5), but a
+50/50 split drops the fitted combos to 64–78% held-out agreement — far below
+the bar. At this dataset size any per-type fitted parameter overfits; the
+global temperature plus thresholds is the honest limit.
+
+`moment` (n=7), `does`/`unit`/`list` (n=4 each) wait for more n. The
+`fixture-pairs.py` addition (43 free labelled pairs: offline reference logits
++ the fixtures' recorded cloud answers) grows the set without phone time;
+their `show`/`widget` argmax rates run below the run-log pairs (69%/22%), so
+thresholds are not loosened on their evidence.
 
 ## The body-format measurement (2026-11-30)
 
@@ -285,19 +285,14 @@ With the symbol fixed, on this phone (Mate 80 Pro Max, Kirin 9030 Pro):
   This does not reproduce the 2026-11-27 doc's `−0.003` confidence drift.
 
 The pre-fix "97.0 s vs 94.1 s" generation comparison was candle-vs-candle and
-is retracted. The 2026-11-27 doc measurements (raw ~4x forward, ~15–20 GFLOPS)
-were taken on this device family by the original author with their own graph
-and binary; the numerics gap above means my regenerated graph does not yet
-reproduce their end-to-end result.
-
-## The per-type temperature check (2026-11-30): overfits, rejected
-
-A Platt-style per-type temperature would unlock far more in-sample (asked 14 →
-30 served at T=0.5) — but a 50/50 split says no: combos fitted on one half hold
-64–78% agreement on the other, far below the 90% bar. With 248 labelled pairs,
-any per-type fitted parameter overfits; the single global temperature plus
-thresholds is already at the data's honest limit. More data first (the
-fixtures now merge for free, `fixture-pairs.py`), parameters later.
+is retracted. The 2026-11-27 doc's `−0.003` confidence drift does not
+reproduce with these graphs; the author's measurements were taken with their
+own (warm-cache, attn_norm-correct) generation. One of their numbers does now
+reproduce cleanly from this graph: the **~4× batched speedup** (26–27 s vs
+~94 s on the 19-question generation, measured in the pinning section below —
+with a stale pre-fix graph accidentally re-landed on the phone, which is what
+made the NPU path run). The `−0.003` remains unexplained; it may describe the
+author's graph, or an earlier runtime.
 
 ## Performance-core pinning (2026-11-30 evening): no gain, reverted
 

@@ -84,13 +84,25 @@ python tools/local-jev/hiai-gen.py .local-jev/bundle-q4 <any recorded body.json>
   --batched 8 --seq 192 --no-exec --out entry/src/main/resources/rawfile/hiai-graph-192.pb
 ```
 
-The graph is 271 MB: with it in `rawfile` the HAP grows to ~555 MB. It is
-git-ignored (`entry/src/main/resources/rawfile/hiai-graph-*.pb`) — regenerate
-it per machine like the bundle itself. The first NPU use in a process pays the
-graph build (~2-3 s) and init (~4-7 s); every later group is the raw NPU
-forward (~4x the candle CPU per token). A failed compile or forward falls back
-to candle silently, so the timings in the spike's log are the evidence of which
-path ran.
+The graph is 271 MB: with it in `rawfile` the signed HAP is **569 MB**, plus a
+271 MB copy in `filesDir` at registration (the engine reads the graph from a
+file path). It is git-ignored
+(`entry/src/main/resources/rawfile/hiai-graph-*.pb`) — regenerate it per
+machine like the bundle itself, and validate it offline first
+(`tools/local-jev/eval/batched-graph-check.py`, which compares the graph
+against the reference forward). The first NPU use in a process pays the graph
+build (~2-3 s) and init (~4-7 s); a failed compile or forward falls back to
+candle, and a `<graph>.buildlog` beside the graph records the C status of
+every stage, so which path ran is written down, not inferred.
+
+**Serving status (2026-11-30): closed for accuracy.** The NPU's batched
+throughput is real (~4x candle on a 19-question generation), and its encoder
+layers compute exactly — but the tail ops (final norm, type add, the head
+layers) drift in the NPU's F16 compute and the drift compounds past the
+calibration's margin at 22 layers. F32 weight storage and the FP32
+precision-mode build option are both bit-identical no-ops on device. See
+`host-eval.md` for the stage-by-stage tap bisect; the open question for the
+OS team is which graphs/ops honor the FP32 precision mode.
 
 ## Status (host-validated 2026-11-23; serving on-device 2026-11-24)
 
@@ -104,8 +116,9 @@ path ran.
   `laya-manifest.json`, and `local_jev_predict` runs the batched scorer through it
   instead of the unconditional `laya_not_human_calibrated` gate. Low-confidence
   questions are simply absent from the answers and the app asks the cloud for
-  exactly those (`unansweredJevBody` in VeraLocalDecision.ets); `expr`/`show`
-  questions never reach the local model at all (cloud-tier prefixes). A real
+  exactly those (`unansweredJevBody` in VeraLocalDecision.ets); `expr`
+  questions never reach the local model (cloud-tier prefix; `show` has served
+  locally since 2026-11-30 through its per-type threshold). A real
   generation on the phone logged `VERA-JEVLOCAL local answered 8/16` and produced
   a correct, compiled, rendered app.
 - **Serving cost**: the 16-question easy half of that body took **~84 s → ~80 s** on the
