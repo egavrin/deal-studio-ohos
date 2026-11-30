@@ -298,3 +298,29 @@ A Platt-style per-type temperature would unlock far more in-sample (asked 14 →
 any per-type fitted parameter overfits; the single global temperature plus
 thresholds is already at the data's honest limit. More data first (the
 fixtures now merge for free, `fixture-pairs.py`), parameters later.
+
+## Performance-core pinning (2026-11-30 evening): no gain, reverted
+
+The Kirin exposes 4×1.7 GHz LITTLE / 8×2.3 GHz mid / 2×2.75 GHz big cores, and
+candle's default rayon pool spans all 14. A topology-aware pool (10
+performance cores, each worker and the inference thread pinned via
+`sched_saffinity` — verified active from `/proc/<pid>/task/*/status`) was
+A/B-measured on the tip generation's 19-question local call:
+
+```text
+pin off: 30029  26237  26201 ms        pin on: 26963  26784  26915 ms
+```
+
+Within run-to-run noise — no measurable gain, so the module was reverted.
+(The A/B needed care: the app's runtime namespace maps `filesDir` to
+`/data/storage/el2/…`, so marker files at the host-side `/data/app/el2/100/…`
+path are invisible to the process — an earlier "A/B" had tested off-vs-off.)
+
+Also cleared up this evening: a stale pre-fix NPU graph had re-landed on the
+phone, so the evening's 26–27 s tip generations were the **NPU path** (its
+compiled-graph cache restored, buildlog "compiled and ready"). Read against
+the CPU-only 11-28 baseline (~94 s for the same body), that is the **NPU
+running ~4× faster than candle on the real batched path** — matching the
+author's raw-forward claim — while the 3-question spike (single-question
+groups padded to the fixed 8×192 bucket) runs 4–5× slower. The NPU's speed is
+real; what blocks serving on it is the F16 tail drift, not the throughput.
