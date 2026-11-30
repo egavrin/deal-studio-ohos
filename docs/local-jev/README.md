@@ -79,7 +79,8 @@ measurements); the hard cloud batch runs concurrently with the local forward;
 declined questions fall back per-question with no holes; over-budget bodies
 (the engine caps one call at 8 192 tokens, checked before any inference) are
 split in halves and merged, so big sketches still get local answers instead of
-a silent 0-served bypass. Settings separates the *on-device decision model*
+a silent 0-served bypass. Structural edits ride the same route
+(`selectEdit` → `askJev`), so refine flows are answered on-device first too. Settings separates the *on-device decision model*
 switch from the *answer source* (TypeSafe Jev / Cloud model / On-device
 selector). The hybrid's cloud half goes through the shared `VeraSelector`
 transport with `cloudOnly`, so it never uses the local selector.
@@ -130,9 +131,7 @@ dev run):
    56-question body costs ~14 min locally vs ~6 s of cloud.
 3. **Calibration is in-sample** (n≈109 at fit; the recorded set is at 65 pairs);
    per-type thresholds are unwired pending data.
-4. `selectEdit` calls the selector transport directly (`VeraComposition.ets`),
-   so structural edits are not behind the hybrid switch.
-5. The NPU graph is fixed-shape; bucket bands would need one 271 MB graph per
+4. The NPU graph is fixed-shape; bucket bands would need one 271 MB graph per
    shape, and the graph duplicates the weights the `.so` already embeds (Q4 for
    CPU, F16 for the NPU), with a further copy in `filesDir` at registration.
 
@@ -147,8 +146,7 @@ dev run):
 3. **Speed**: dynamic-shape support in the HiAI graph (or cached per-shape
    recompiles) to kill the padding waste, and/or a llama.cpp-grade Q4 kernel
    rewrite of candle's matmuls (~4× headroom on the numbers above).
-4. **Consistency**: `selectEdit` behind the same route; the decision cache
-   (§5.C) for refine flows.
+4. **Decision cache** (§5.C) for refine flows that re-ask settled questions.
 
 ## 5. Expected target after the optimizations (targets, contingent on 4.1)
 

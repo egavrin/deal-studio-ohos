@@ -27,8 +27,8 @@ import { ScreenPlan, PlanComponent, FILL_BLOCK, planFromBlocks, assemblePlan } f
 import { fillSectionsContent } from './VeraTemplateContent'
 import { arrangeInLayout, LAYOUT_STACK } from './VeraLayouts'
 import { compileVeraSource, CompileResult } from './VeraCompiler'
+import { askJev } from './VeraCompose'
 import { smokeRun } from './VeraSmoke'
-import { askSelector } from './VeraSelector'
 import { OperationCancellation, throwIfCancelled } from './OperationCancellation'
 
 const DOMAIN = 0x0000
@@ -483,7 +483,10 @@ export async function selectEdit(request: string, c: Composition, apiKey: string
   throwIfCancelled(cancellation)
   let none = new CompositionEdit()
   if (request.trim().length === 0) { none.note = 'edit=none(no key)'; return none }
-  let body = await askSelector(buildEditRequest(request, c), apiKey, cancellation)
+  // Structural edits ride the same Jev route as composition: with the hybrid
+  // switch on they are answered on-device first, the cloud covering what the
+  // calibration declines -- exactly like the compose bodies.
+  let body = await askJev(buildEditRequest(request, c), apiKey, cancellation)
   throwIfCancelled(cancellation)
   if (body.length === 0) { none.note = 'edit=none(selector unreachable)'; return none }
   let edit = readEditAnswer(body, c)
