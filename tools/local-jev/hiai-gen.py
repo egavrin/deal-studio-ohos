@@ -1103,8 +1103,9 @@ def main():
         g = Graph('laya', model.t, S)
         g.nlayers = a.layers
         # The mixed-dtype emission: F16 for the big weight Consts, F32 for
-        # LayerNorm gamma/beta and the rope/mask tables.
-        g.F16 = True
+        # LayerNorm gamma/beta and the rope/mask tables; --f32 emits F32
+        # weights everywhere (the on-device drift-isolation test).
+        g.F16 = not a.f32
         build_batched(g, a.batched, dyn_inputs=a.dyn_inputs)
         buf = model_def('laya_npu', g)
         open(a.out, 'wb').write(buf)
