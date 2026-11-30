@@ -251,6 +251,22 @@ With the symbol fixed, on this phone (Mate 80 Pro Max, Kirin 9030 Pro):
   status 1, measured with and without the config attached). The options-level
   `SetInputTensorDescs` declaration path is untested — the question for the OS
   team.
+- the **remaining on-device drift, isolated**: after the attn_norm fix the
+  graph matches the reference offline (`max|delta|` 0.015 at 2 layers, 0.206 at
+  22 — F16 rounding), but the device's NPU still drifts from that by ~0.04
+  logits at 2 layers (device `-0.159/-0.207` vs offline `-0.200/-0.187`),
+  compounding to a margin collapse at 22 layers. Two isolation results: the
+  device output is deterministic (bit-identical across runs), and **F32 vs F16
+  weight storage changes nothing on device** (bit-identical logits from the
+  70 MB F16 and 119 MB F32 graphs of the same model) — the NPU casts every
+  Const to its native F16, so the residual drift lives in the F16 *compute*
+  path (activations) or an op-semantics difference, not the weights. The next
+  bisect step is output-tap graphs: emit graphs whose output is an intermediate
+  stage and compare on device stage by stage — the method `graph-bisect.py`
+  proved offline. Note this does not reproduce the 2026-11-27 doc's small
+  `−0.003` confidence drift; that measurement's graph was generated with a
+  warm cache (attn_norm included) but is otherwise unexplained by these
+  results.
 
 The pre-fix "97.0 s vs 94.1 s" generation comparison was candle-vs-candle and
 is retracted. The 2026-11-27 doc measurements (raw ~4x forward, ~15–20 GFLOPS)
