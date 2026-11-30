@@ -78,14 +78,41 @@ def cut_at_boundary(text, limit):
     return text[:cut]
 
 
-def variants_of(state, limits):
-    out = [('full', state)]
+def variants_of(body, limits, option_limits):
+    """(label, body) pairs: the state cut to its head, the code section
+    dropped, and each option's prose cut to its head -- the three ways a
+    local-model-first body could be made lighter."""
+    state = body.get('state', '')
+    out = [('full', body)]
     for limit in limits:
         if len(state) > limit:
-            out.append(('head-%d' % limit, cut_at_boundary(state, limit)))
+            lighter = dict(body)
+            lighter['state'] = cut_at_boundary(state, limit)
+            out.append(('head-%d' % limit, lighter))
     marker = state.find('The section, as code:')
     if marker > 0:
-        out.append(('no-code', state[:marker].rstrip()))
+        lighter = dict(body)
+        lighter['state'] = state[:marker].rstrip()
+        out.append(('no-code', lighter))
+    for limit in option_limits:
+        questions = {}
+        changed = False
+        for key, question in (body.get('questions') or {}).items():
+            criteria = question.get('criteria') or {}
+            trimmed = {}
+            for cid, text in criteria.items():
+                if isinstance(text, str) and len(text) > limit:
+                    changed = True
+                    trimmed[cid] = cut_at_boundary(text, limit)
+                else:
+                    trimmed[cid] = text
+            lighter_q = dict(question)
+            lighter_q['criteria'] = trimmed
+            questions[key] = lighter_q
+        if changed:
+            lighter = dict(body)
+            lighter['questions'] = questions
+            out.append(('opt-%d' % limit, lighter))
     return out
 
 
@@ -105,13 +132,19 @@ def run_cli(cli, bundle, body):
     reply = json.loads(proc.stdout.decode('utf-8'))
     # The trace line separates the forward pass from the one-time model load
     # every fresh process pays: total_ms is tokenize+infer+marker only.
-    stats = {'wall_ms': wall_ms, 'total_ms': -1, 'infer_ms': -1, 'seq_tokens': -1}
+    stats = {'wall_ms': wall_ms, 'total_ms': -1, 'infer_ms': -1,
+             'seq_tokens': -1, 'seq_min': -1}
     for line in proc.stderr.decode('utf-8', 'replace').splitlines():
         if line.startswith('LOCAL_JEV_TRACE'):
             for field in line.replace('LOCAL_JEV_TRACE', '').split():
                 if '=' in field:
                     key, value = field.split('=', 1)
-                    if key in stats:
+                    if key == 'seq_tokens' and '..' in value:
+                        # the trace reports the group length range min..max
+                        lo, hi = value.split('..')
+                        stats['seq_min'] = int(lo)
+                        stats['seq_tokens'] = int(hi)
+                    elif key in stats:
                         stats[key] = int(value)
     return (reply.get('scores') or {}), stats
 
@@ -137,7 +170,18 @@ def bodies_from_args(args):
 
 
 def cloud_answers_from_args(args):
-    """The answers the selected source gave, from a recorded run's cloud calls."""
+    """The answers the selected source gave: a recorded run's cloud calls, or
+    the fixture directory's recorded cloud answers."""
+    if args.cloud_dir and os.path.isdir(args.cloud_dir):
+        answers = {}
+        for name in os.listdir(args.cloud_dir):
+            if not name.endswith('.json'):
+                continue
+            with open(os.path.join(args.cloud_dir, name), encoding='utf-8') as stream:
+                found = json.load(stream).get('answers') or {}
+            for key, value in found.items():
+                answers[key] = value.get('choice') if isinstance(value, dict) else value
+        return answers
     if not args.runlog:
         return {}
     with open(args.runlog, encoding='utf-8') as stream:
@@ -159,24 +203,28 @@ def compare(name, full, variant, label, cloud, temperature, threshold):
     served_var, argmax_var = decisions(variant, temperature, threshold)
     shared = [k for k in argmax_full if k in argmax_var]
     flips = [k for k in shared if argmax_full[k] != argmax_var[k]]
+    labelled = [k for k in shared if k in cloud]
+    var_agree = [k for k in labelled if argmax_var[k] == cloud[k]]
     both_served = [k for k in served_full if k in served_var]
     changed = [k for k in both_served if served_full[k] != served_var[k]]
     dropped = [k for k in served_full if k not in served_var]
     added = [k for k in served_var if k not in served_full]
     declined = [k for k in argmax_full if k not in served_full]
     cloud_hit = [k for k in declined if k in cloud and cloud[k] == argmax_full[k]]
-    print('%-12s %-9s q=%-3d flips=%-3d(%4.1f%%) served=%-3d changed=%-2d drop=%-2d add=%-2d '
-          'declined-match-cloud=%d/%d' % (
+    print('%-12s %-9s q=%-3d flips=%-3d(%4.1f%%) served=%-3d changed=%-2d '
+          'var-vs-cloud=%d/%d(%3.0f%%) full-declined-cloud=%d/%d' % (
               name, label, len(shared), len(flips),
               100.0 * len(flips) / max(1, len(shared)),
-              len(served_var), len(changed), len(dropped), len(added),
+              len(served_var), len(changed),
+              len(var_agree), len(labelled), 100.0 * len(var_agree) / max(1, len(labelled)),
               len(cloud_hit), len(declined)))
     return {
         'body': name, 'variant': label, 'questions': len(shared),
         'argmax_flips': len(flips), 'served': len(served_var),
         'served_changed': len(changed), 'served_dropped': len(dropped),
         'served_added': len(added), 'cloud_match_on_declined': len(cloud_hit),
-        'declined': len(declined),
+        'declined': len(declined), 'cloud_labelled': len(labelled),
+        'variant_cloud_agree': len(var_agree),
     }
 
 
@@ -188,12 +236,16 @@ def main():
     parser.add_argument('--cli', default='native/local-jev/target/release/local-laya')
     parser.add_argument('--bundle', default='.local-jev/bundle-q4')
     parser.add_argument('--limits', default='200,400,800', help='state head lengths to try')
+    parser.add_argument('--option-limits', default='',
+                        help='option prose head lengths to try (comma separated)')
+    parser.add_argument('--cloud-dir', help='recorded cloud answers (fixture directory)')
     parser.add_argument('--out', help='write the results table as JSON')
     args = parser.parse_args()
 
     temperature, threshold = load_calibration(args.bundle)
     print('calibration: temperature=%.3f min_confidence=%.3f' % (temperature, threshold))
     limits = [int(x) for x in args.limits.split(',') if x.strip()]
+    option_limits = [int(x) for x in args.option_limits.split(',') if x.strip()]
     cloud = cloud_answers_from_args(args)
     bodies = bodies_from_args(args)
     if not bodies:
@@ -206,9 +258,7 @@ def main():
         print('\n%s: state %d chars, %d questions' % (label, len(state), len(body.get('questions') or {})))
         results = {}
         times = {}
-        for variant, variant_state in variants_of(state, limits):
-            variant_body = dict(body)
-            variant_body['state'] = variant_state
+        for variant, variant_body in variants_of(body, limits, option_limits):
             scores, stats = run_cli(args.cli, args.bundle, variant_body)
             times[variant] = stats
             if scores is None:

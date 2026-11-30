@@ -142,3 +142,67 @@ per-type refit (§5.A) stays the gate for trusting what gets served. The wall
 cost is the binding constraint: chunking fixes *coverage* on big sketches, and
 the Metrics tab now shows both the served fraction and the time it cost, so the
 NPU (§7.11) or better kernels remain what make big-body serving practical.
+
+## The first refit pass on recorded runs (2026-11-30)
+
+`runlog-calibrate.py` turns the recorded runs (`--ps jevLocalLog 1`) into
+labelled pairs — the on-device model's raw logits beside the answer the selected
+source gave — and fits per-type thresholds at a 90% agreement target. On the
+first 49 labelled pairs (the declined questions of three runs):
+
+| type | n | argmax agrees with cloud | threshold that holds 90% | gain |
+|---|---:|---:|---|---:|
+| asked | 15 | 60% | 0.69 (2 served) | +2 |
+| arg | 12 | 25% | none | 0 |
+| widget | 8 | 38% | 0.54 (1 served) | +1 |
+| effect | 3 | 33% | none | 0 |
+| moment | 3 | 100% | 0.50 (3 served) | +3 |
+
+**The declined questions are wrong, not under-confident.** The model's argmax
+on the questions the calibration declines matches the cloud only 25–60% on
+`arg`/`widget`/`asked`, so lowering thresholds would serve more questions at
+broken accuracy — exactly what the 94.4% bar exists to prevent. Raising the
+served fraction therefore needs the model side (training on the recorded pairs,
+or inputs it can read), not threshold tuning; the per-type table above is the
+shape of the manifest's future `calibration.types` block once the data supports
+values, and the recording is what grows that data.
+
+## The body-format measurement (2026-11-30)
+
+`state-condense.py` cuts a body's state and its options' prose to measured
+lengths and compares the model's picks. Result: **prose compaction is a
+non-lever, because the engine already truncates it.**
+
+| run | variant | argmax flips | seq tokens | forward |
+|---|---|---:|---:|---:|
+| 4 fixtures (60 q) | opt-60 | 2/58 (3.4%) | ~unchanged | ~unchanged |
+| recorded tip body (16 q) | opt-60 | 0/16 | 185 → 153 | ~unchanged |
+| recorded tip body (16 q) | opt-120 | 0/16 | 185 → 166 | ~unchanged |
+
+The recorded bodies carry ~2.2k chars of option prose (the `steps.*` options
+run ~128 chars each), but the capped input policy (`head_max_len` 256) had
+already cut it to ~185 tokens per question before the model saw it — so the
+pipeline writing shorter prose saves nothing the model reads, and changes
+nothing it decides (zero flips). The per-question cost is bounded by the head
+budget, not by the body we emit.
+
+That turns the pipeline question around: for option-heavy questions the capped
+policy gives each option only a handful of tokens — so the head budget itself
+(256) is the remaining pipeline-side lever, in the *opposite* direction: does
+giving the model more per option fix the weak types? Measured on the recorded
+bodies, with a head-512 copy of the bundle (config re-hashed in the manifest):
+
+- **`arg` (workout body, 21 questions, 4–7 options each):** the budget does not
+  bind — identical 481-token sequences and identical picks at head 256 and 512.
+- **`expr` (tip body, the hard-tier type the model never sees: 9, 19 and 32
+  options, extracted from the recorded hard-tier body with its cloud answers):**
+  argmax agrees with the cloud **0/3 at head 256 and 0/3 at head 512**. Doubling
+  what the model may read per option does not make it pick the right formula.
+
+**Verdict: the head budget is not the limiter either.** The weak types are a
+model-capability limit, not an input-format artifact. With thresholds, prose and
+the head budget all measured out, the pipeline-side levers for "serve more
+on-device" are exhausted at the current model: what remains is training on the
+recorded labelled pairs (the dataset the recording now grows on every run), the
+NPU and kernel work for speed, and then per-type thresholds to unlock whatever
+the retrained model becomes good at — re-measured with exactly these tools.

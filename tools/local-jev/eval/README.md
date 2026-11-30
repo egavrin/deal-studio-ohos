@@ -36,7 +36,17 @@ jev-answer.json}`). Results and interpretation: `docs/local-jev/host-eval.md`.
 5. **`calibrate.py`** — global temperature, ECE, and per-type coverage/agreement at
    thresholds → a local-vs-cloud routing call.
 
-6. **`laya-calibrate.py`** — the serving calibration for the on-device Laya bundle:
+6. **`runlog-calibrate.py`** — the at-scale refit, fed by the app's dev selector
+   recording (`--ps jevLocalLog 1`): reads run-log records, pairs the on-device
+   model's raw logits with the answers the selected source gave, and fits
+   per-type thresholds at an agreement target. The pairs grow with every
+   recorded run.
+
+   ```bash
+   python tools/local-jev/eval/runlog-calibrate.py <pulled run-log.jsonl>
+   ```
+
+7. **`laya-calibrate.py`** — the serving calibration for the on-device Laya bundle:
    fits temperature + min_confidence from the recorded device run
    (`laya_raw` logits vs `proxy-answers` cloud answers) and emits the
    `calibration` block for `laya-manifest.json` (provenance hashes included).
@@ -44,7 +54,7 @@ jev-answer.json}`). Results and interpretation: `docs/local-jev/host-eval.md`.
 
 ## HiAI NPU graph port (host-side, no phone)
 
-7. **`../hiai-gen.py`** — the HiAI ModelDef protobuf generator: emits the full
+8. **`../hiai-gen.py`** — the HiAI ModelDef protobuf generator: emits the full
    22-layer Laya ModernBERT (or `--layers N` for truncated test models) as a
    ge_ir.proto wire-format model from the numpy reference. Weight projections
    as FP16 Consts (the NPU's native dtype). `--out model.pb` +
@@ -54,7 +64,7 @@ jev-answer.json}`). Results and interpretation: `docs/local-jev/host-eval.md`.
    MatMul/BatchMatMul) is BLOCKED by shape inference on both HiAI 106 and
    107 — see docs/local-jev/replacement-analysis.md §7.11.
 
-8. **`../hiai_exec.py`** — the offline executor: re-parses the emitted
+9. **`../hiai_exec.py`** — the offline executor: re-parses the emitted
    protobuf and interprets the ops in numpy (MatMul/adj, Add, Mul, LayerNorm,
    Softmax, SplitD, ConcatD, Activation, Reshape, BatchMatMul/adj, packed
    dims, int32 Consts). The offline validation loop: run hiai-gen.py with
@@ -68,7 +78,7 @@ the routing split but not final thresholds. §5.A of the analysis calls for
 200–500 labelled decisions per task — re-run `calibrate.py` on the Phase-0 at-scale
 logs before trusting per-type thresholds.
 
-9. **`state-condense.py`** — the condensed-state measurement for the pipeline
+10. **`state-condense.py`** — the condensed-state measurement for the pipeline
    change of handing the on-device model a shorter state: runs the host scorer
    on a body's full state and on truncated variants, applies the serving
    calibration from the bundle manifest, and reports argmax flips, served-set
