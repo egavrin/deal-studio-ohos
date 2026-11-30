@@ -1,5 +1,8 @@
 # Building & deploying the on-device local Jev (Candle-CPU)
 
+**Start with `README.md` in this directory** — the overview of the whole
+on-device Jev effort: status, measured data, gaps and the roadmap.
+
 The runner is PR #62's `native/local-jev` (Rust/Candle). It cross-compiles for
 `aarch64-unknown-linux-ohos` and is linked into `liblocaljev.so` (CMake target
 `localjev`), which the app imports through `VeraLocalNapi.ets` and registers at
