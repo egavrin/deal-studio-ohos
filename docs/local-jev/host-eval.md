@@ -234,12 +234,18 @@ With the symbol fixed, on this phone (Mate 80 Pro Max, Kirin 9030 Pro):
 - at that one fixed bucket it is **~3–5x slower than candle** for the spike's
   small groups (each group pads to 1 536 rows: diagnostic 35.2 s, predict
   32.5 s vs 5.5–6 s candle);
-- its logits on the spike body collapse the decision margin (candle
-  `formula -0.76 / row -3.28`; NPU `-0.008 / +0.296`), which the calibration
-  declines — the graph-execution numerics need debugging. The numpy reference
-  the graph is built from matches candle to 0.03–0.1 on the same body, so the
-  weights are not the problem; the padding/row semantics or the graph emission
-  are the suspects;
+- its logits on the spike body collapsed the decision margin (candle
+  `formula -0.76 / row -3.28`; NPU `-0.008 / +0.296`) — **root-caused the same
+  day** with a new offline validator (`batched-graph-check.py` drives the
+  executor with the batched graph's three inputs; `graph-bisect.py` compares
+  every stage against the reference forward): the generator probed
+  `attn_norm` with `if key in t` on the lazy gguf dict, where `in` checks only
+  the loaded cache — so a cold-cache generation (`--no-exec`, which skips the
+  reference forward that would have warmed it) **silently dropped every
+  attn_norm the model has** (this checkpoint: the local layers, 2 of every 3).
+  The probe is now a KeyError getitem in all four emission paths; the fixed
+  2-layer graph matches the reference at `max|delta| 0.015` (was 39.7), pure
+  F16 rounding;
 - the **dynamic-shape verdict**: the runtime exports the `DynamicShapeConfig`
   family, but the graph compiler rejects `-1` dims in the ModelDef (build
   status 1, measured with and without the config attached). The options-level

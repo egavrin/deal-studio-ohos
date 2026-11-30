@@ -441,7 +441,11 @@ def build(g, kind_idx, markers, theta=160000.0, window=64):
         local = (i % 3) != 0
         res = x
         an = p + 'attn_norm.weight'
-        h = g.layernorm('l%d_an' % i, x, t[an]) if an in t else x
+        try:
+            anw = t[an]
+        except KeyError:
+            anw = None
+        h = g.layernorm('l%d_an' % i, x, anw) if anw is not None else x
         qkv = g.wmm('l%d_qkv' % i, h, t[p + 'attn.Wqkv.weight'].T)
         s3 = g.splitd('l%d_s3' % i, qkv, 3, 1)
         qr = rope('l%d_rq' % i, s3 + ':0', cosq, sinq)
@@ -512,7 +516,11 @@ def build_transposed(g, kind_idx, markers, theta=160000.0, window=64, stop=None)
         res = x
         an = p + 'attn_norm.weight'
         h = x
-        if an in t:
+        try:
+            anw = t[an]
+        except KeyError:
+            anw = None
+        if anw is not None:
             # In-block norm: fold its gamma into the projection columns.
             h, g_an, _ = g.ln_t('l%d_an' % i, x, t[an], free_key=an, fold=True)
             Wqkv_scale = g_an[None, :]
@@ -810,7 +818,11 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False):
         p = 'encoder.layers.%d.' % i
         local = (i % 3) != 0
         res = x
-        h = g.layernorm('l%d_an' % i, x, t[p + 'attn_norm.weight']) if (p + 'attn_norm.weight') in t else x
+        try:
+            anw = t[p + 'attn_norm.weight']
+        except KeyError:
+            anw = None
+        h = g.layernorm('l%d_an' % i, x, anw) if anw is not None else x
         # the reference has no attn_norm in this model (probed by KeyError),
         # so h = x; kept general via the membership test.
         attn = masked_attention('l%d' % i, h, p + 'attn.Wqkv.weight', p + 'attn.Wo.weight', local, 0.125)
@@ -916,7 +928,11 @@ def build_v2(g, kind_idx, markers, theta=160000.0, window=64):
         local = (i % 3) != 0
         res = x
         an = p + 'attn_norm.weight'
-        h = g.layernorm('l%d_an' % i, x, t[an]) if an in t else x
+        try:
+            anw = t[an]
+        except KeyError:
+            anw = None
+        h = g.layernorm('l%d_an' % i, x, anw) if anw is not None else x
         qkv = g.wmm('l%d_qkv' % i, h, t[p + 'attn.Wqkv.weight'],
                     free_key=p + 'attn.Wqkv.weight')
         s3 = g.splitd('l%d_s3' % i, qkv, 3, 1)

@@ -91,3 +91,17 @@ logs before trusting per-type thresholds.
    python tools/local-jev/eval/state-condense.py \
      --runlog <pulled run-log.jsonl> --bundle .local-jev/bundle-q4
    ```
+
+11. **`batched-graph-check.py` / `graph-bisect.py`** — the offline validation
+    of the *batched* serving graph (the multi-input executor path the original
+    harness lacked): feeds the graph's three inputs exactly as
+    `npu_group_forward` builds them, compares the hidden states against the
+    reference forward, and bisects every stage when they diverge. This is what
+    found the cold-cache `attn_norm` drop (2026-11-30: `max|delta|` 39.7 →
+    0.015 after the generator's membership probe became a KeyError getitem).
+
+    ```bash
+    python tools/local-jev/eval/batched-graph-check.py <bundle> <body.json> \
+      --graph <batched.pb> --layers 2
+    python tools/local-jev/eval/graph-bisect.py <bundle> <body.json> <batched.pb> 2
+    ```
