@@ -66,6 +66,7 @@
 <header>
   <h1>On-Device Decision Model — the Vera Generation Pipeline</h1>
   <p>Status summary, architecture, measured data, and the feasibility record for running the local Jev decision model on CPU and NPU. Data collected 2026-11-24 → 2026-11-27 on engineering devices (Mate&nbsp;70 / Kirin&nbsp;9010, Mate&nbsp;80&nbsp;Pro&nbsp;Max / Kirin&nbsp;9030). Companion documents: <code>docs/local-jev/</code>.</p>
+  <p><strong>2026-11-30 correction:</strong> the NPU figures below were measured before the path was actually running on this phone — a symbol mismatch (<code>HIAI_NDTensorDesc_GetElementNum</code> vs <code>GetTotalDimNum</code>) silently disabled the whole NPU path, so every earlier "NPU" run on this device was the CPU engine; the logit-error figure was host-vs-device CPU build drift. With the path live (symbol fixed, and a cold-cache attn_norm emission bug fixed), the on-device tap-by-tap bisect shows the encoder layers compute exactly but the tail ops drift in the NPU's F16 compute and compound past the calibration's margin at 22 layers — the NPU is <em>closed for accurate serving on this runtime</em> (F32 weights and the FP32 precision mode are both no-ops on device). See <code>host-eval.md</code> for the corrected measurements. The CPU path serves production answers with four per-type thresholds.</p>
 </header>
 
 <div class="kpi">
