@@ -189,9 +189,12 @@ A failed proxy noul request is no longer counted as a confident negative answer.
 only) keeps each Jev call's body and reply in the run log, and the on-device
 model's reply carries its raw per-option logits, so a recorded generation is
 exactly the calibration-refit datum: the local scores next to the answers the
-selected source gave for the same questions. The recording is off by default;
-recorded text is prompt-derived, like the run log's own `prompt` field, and
-should not be published without review.
+selected source gave for the same questions. It also scores the cloud-tier
+half (`does`/`expr`/`show`) on-device once, as a `local-diagnostic` call that
+counts toward no serving metric — the refit set grows hard-type labels without
+the pipeline using them yet. Recorded runs pay that extra forward pass in wall
+time. The recording is off by default; recorded text is prompt-derived, like
+the run log's own `prompt` field, and should not be published without review.
 
 ## Verification
 

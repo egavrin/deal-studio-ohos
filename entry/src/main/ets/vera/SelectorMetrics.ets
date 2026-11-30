@@ -52,6 +52,7 @@ export function selectorRecording(): boolean { return recording }
 
 export function selectorLabel(backend: string): string {
   if (backend === 'local-decision') { return 'On-device Jev model (Laya)' }
+  if (backend === 'local-diagnostic') { return 'On-device Jev model (diagnostic)' }
   if (backend === 'local-experimental') { return 'Local Jev selector (experimental)' }
   if (backend === 'llm') { return 'Cloud LLM Jev approximation' }
   return 'TypeSafe Jev'
@@ -252,6 +253,11 @@ export function selectorTotals(list: SelectorCall[]): SelectorTotals {
     out.calls++
     out.requests += call.requests
     if (call.backend === 'local-experimental') { out.localCalls++; out.localSelectorCalls++ }
+    if (call.backend === 'local-diagnostic') {
+      // Measurement of the cloud-tier half, not serving: counted nowhere but
+      // the run log, where its scores pair with the cloud's answers.
+      continue
+    }
     if (call.backend === 'local-decision') {
       out.localCalls++
       out.localDecisionCalls++
@@ -282,7 +288,10 @@ export function selectorStages(stages: Stage[], list: SelectorCall[]): Stage[] {
   if (list.length === 0) { return stages.slice() }
   let out = stages.filter((s: Stage): boolean => s.who !== WHO_JEV)
   let backends: string[] = []
-  for (let call of list) { if (backends.indexOf(call.backend) < 0) { backends.push(call.backend) } }
+  for (let call of list) {
+    if (call.backend === 'local-diagnostic') { continue }
+    if (backends.indexOf(call.backend) < 0) { backends.push(call.backend) }
+  }
   for (let backend of backends) {
     let group = list.filter((c: SelectorCall): boolean => c.backend === backend)
     let totals = selectorTotals(group)

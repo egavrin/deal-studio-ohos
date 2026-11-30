@@ -30,7 +30,7 @@ import { FragmentSpec, StateFieldSpec, PortSpec, VetoSpec, fragments, vetoes, LI
 import { composeFragments } from './VeraSectionCompose'
 import { blockDefaults } from './VeraTemplateContent'
 import { settings } from './SettingsStore'
-import { SelectorCall, beginSelectorCall, finishLocalDecisionCall } from './SelectorMetrics'
+import { SelectorCall, beginSelectorCall, finishLocalDecisionCall, selectorRecording } from './SelectorMetrics'
 import { splitJevBody, splitJevBodyHalf, mergeJevAnswers, unansweredJevBody, jevLocalReason,
   localDecisionModel, LocalDecisionModel } from './VeraLocalDecision'
 import { askSelector } from './VeraSelector'
@@ -4870,6 +4870,29 @@ async function askJevViaLocal(body: string, apiKey: string, cancellation?: Opera
   hardReply = await hardPromise
   if (hardCalls.length > 0) {
     hardCalls[0].stageMs = Math.max(0, hardCalls[0].ms - localWallMs)
+  }
+  throwIfCancelled(cancellation)
+  if (split.hardCount > 0 && selectorRecording()) {
+    // Dev-only: score the cloud-tier half on-device so the refit set covers
+    // does/expr/show too -- the pipeline still uses the cloud's answers, and
+    // the recorded run pays this forward pass as the cost of the data.
+    let diag: SelectorCall | null = beginSelectorCall('local-diagnostic',
+      'laya-multilingual-quantized', split.hard, cancellation)
+    let diagStarted = Date.now()
+    try {
+      let hardScores = await model.answer(split.hard, cancellation)
+      if (diag !== null) {
+        finishLocalDecisionCall(diag, hardScores, Date.now() - diagStarted, false)
+        diag.stageMs = 0
+      }
+    } catch (e) {
+      if (diag !== null) {
+        finishLocalDecisionCall(diag, '', Date.now() - diagStarted, true)
+        diag.stageMs = 0
+      }
+      throwIfCancelled(cancellation)
+      console.warn('VERA-JEVLOCAL diagnostic of the hard half failed: ' + (e as Error).message)
+    }
   }
   throwIfCancelled(cancellation)
   return mergeJevAnswers(hardReply, easyReply)

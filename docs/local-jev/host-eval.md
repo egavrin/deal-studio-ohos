@@ -206,3 +206,27 @@ on-device" are exhausted at the current model: what remains is training on the
 recorded labelled pairs (the dataset the recording now grows on every run), the
 NPU and kernel work for speed, and then per-type thresholds to unlock whatever
 the retrained model becomes good at — re-measured with exactly these tools.
+
+## The NPU, enabled end-to-end and measured (2026-11-30)
+
+The HiAI serving graph is now generated, packaged and serving on the phone:
+`hiai-gen.py --batched 8 --seq 192` from the bundle (271 MB, git-ignored
+rawfile; see `build.md`), the app registers the bucket at startup
+(`npu bucket registered`), and the engine serves fitting groups from it — the
+recorded logits shift to the graph's F16 numerics (`formula -0.763` candle →
+`-0.812` NPU) with identical answers and confidence.
+
+The speed verdict, on this phone (Kirin 9010, one fixed B=8 S=192 bucket):
+
+| run | candle CPU | NPU bucket |
+|---|---:|---:|
+| spike (3 questions) | 5.5 s / 5.2 s | 6.6 s / 9.7 s (build+init on the first call) |
+| tip generation, local phase (16 questions) | 94.1 s | **97.0 s** |
+
+A wash on real bodies: the groups of a body run 122–339 tokens, so only the
+short ones fit the 192 bucket, and every fitting group still pads to the fixed
+shape — the padding waste eats the ~4x raw forward advantage, as the
+2026-11-27 E2E numbers already said. Bucket *bands* would need one 271 MB
+graph per shape. Making the NPU a speed lever needs dynamic shapes in the
+graph (or kernels); its value today is offline capability, and the recording
+plus the spike timings are the evidence of which path ran.

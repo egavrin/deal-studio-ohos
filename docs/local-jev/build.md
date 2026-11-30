@@ -69,6 +69,26 @@ usbipd attach --wsl --busid <id> --auto-attach
 It stays in the foreground (keep it running); once attached, `lsusb` shows
 `12d1:1101 HDC Device` and `hdc list targets` shows the serial.
 
+## 4. The NPU serving graph (machine-local, never committed)
+
+The HiAI graph is generated on the host from the bundle (~6 min, needs `numpy`
+and `tokenizers`), placed in `rawfile` and picked up by `VeraLocalNapi`'s
+`NPU_BUCKETS` (batch 8, seq 192: the engine serves a group from the NPU when
+its rows and padded length fit the bucket, and from candle otherwise):
+
+```sh
+python tools/local-jev/hiai-gen.py .local-jev/bundle-q4 <any recorded body.json> \
+  --batched 8 --seq 192 --no-exec --out entry/src/main/resources/rawfile/hiai-graph-192.pb
+```
+
+The graph is 271 MB: with it in `rawfile` the HAP grows to ~555 MB. It is
+git-ignored (`entry/src/main/resources/rawfile/hiai-graph-*.pb`) — regenerate
+it per machine like the bundle itself. The first NPU use in a process pays the
+graph build (~2-3 s) and init (~4-7 s); every later group is the raw NPU
+forward (~4x the candle CPU per token). A failed compile or forward falls back
+to candle silently, so the timings in the spike's log are the evidence of which
+path ran.
+
 ## Status (host-validated 2026-11-23; serving on-device 2026-11-24)
 
 - **Candle cross-compiles for aarch64-ohos** — `liblocal_jev.a`.

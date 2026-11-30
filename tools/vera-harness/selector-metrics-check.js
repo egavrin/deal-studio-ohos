@@ -62,6 +62,24 @@ const near = (actual, expected) => assert(Math.abs(actual-expected)<1e-12,`${act
   const quiet=M.beginSelectorCall('llm','fixture',body)
   M.finishSelectorCall(quiet,served)
   assert.equal(quiet.body,'');assert.equal(quiet.reply,'')
+  // The hard-tier diagnostic: recorded for the refit, counted nowhere that
+  // describes serving.
+  const diagOwner=new OperationController()
+  const diag=M.beginSelectorCall('local-diagnostic','laya',body,diagOwner)
+  M.finishLocalDecisionCall(diag,served,77)
+  diag.stageMs=0
+  const diagTotals=M.selectorTotals(M.selectorCalls(diagOwner))
+  assert.equal(diagTotals.calls,1);assert.equal(diagTotals.localCalls,0)
+  assert.equal(diagTotals.localDecisionCalls,0);assert.equal(diagTotals.localQuestions,0)
+  assert.equal(diagTotals.ms,0,'measurement adds no stage time')
+  assert.equal(M.selectorStages([],M.selectorCalls(diagOwner)).length,0,'no stage row')
+  const hybridCoarse=[new S.Stage('coarse',S.WHO_JEV,500)]
+  M.setSelectorRecording(true)
+  const recDiag=M.beginSelectorCall('local-diagnostic','laya',body,diagOwner)
+  M.finishLocalDecisionCall(recDiag,served,10)
+  M.setSelectorRecording(false)
+  assert.equal(recDiag.body,body);assert.equal(recDiag.reply,served)
+  assert.equal(recDiag.answered,1)
   assert.equal(M.selectorLabel('local-decision'),'On-device Jev model (Laya)')
   // A cloud call that overlapped the local forward: shown with its real 10 ms in
   // the detail list, but contributing only its residual to the stage total.

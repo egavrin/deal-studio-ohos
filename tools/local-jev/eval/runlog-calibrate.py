@@ -33,7 +33,8 @@ def load_pairs(path, temperature):
         records = [json.loads(line) for line in stream if line.strip()]
     for record in records:
         calls = record.get('selectorCalls') or []
-        local = [c for c in calls if c.get('backend') == 'local-decision']
+        local = [c for c in calls
+                 if c.get('backend') in ('local-decision', 'local-diagnostic')]
         if not local:
             continue
         cloud_answers = {}
