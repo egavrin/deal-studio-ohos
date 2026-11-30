@@ -54,8 +54,9 @@ absent from the reply, and the cloud answers exactly those. In-sample (doc):
 18/109 choice questions served at 94.4% agreement with the cloud. The per-type
 extension is live: the manifest's `calibration.types` carries per-type
 min_confidence overrides (the key prefix before the first dot), with three
-values enabled — **`asked: 0.62`** (13/14 agrees, n=42), **`widget: 0.50`**
-(10/11, n=22) and **`show: 0.50`** (9/10, n=15) — and `show` has **left the
+values enabled — **`asked: 0.62`** (13/14, n=60), **`widget: 0.50`** (10/11,
+n=24), **`show: 0.50`** (9/10, n=18) and **`steps: 0.50`** (5/5 fixture +
+2/2 run-log) — and `show` has **left the
 cloud tier** (87% argmax agreement over 15 recorded pairs; the hard tier is now
 `does.` + `expr.` only). The tip-calculator body serves 6/16 → **14/19 (74%)**
 across the three unlocks, every newly served answer checked against the
@@ -95,8 +96,9 @@ same fix.
 
 **Pipeline integration.** The composer's `askJev` routes through
 `askJevViaLocal`: the body splits into an easy half (local model) and a hard
-tier (`does.*` code reading, `expr.*`/`show.*` — cloud, per the fair
-measurements); the hard cloud batch runs concurrently with the local forward;
+tier (`does.*` code reading, `expr.*` — cloud, per the fair measurements;
+`show` left the tier on 2026-11-30 and serves through its per-type
+threshold); the hard cloud batch runs concurrently with the local forward;
 declined questions fall back per-question with no holes; over-budget bodies
 (the engine caps one call at 8 192 tokens, checked before any inference) are
 split in halves and merged, so big sketches still get local answers instead of
@@ -120,8 +122,8 @@ re-measures everything as the model or data changes.
 
 | what | number | source |
 |---|---|---|
-| served fraction, easy half (3 runs, 111 questions) | **22%** (24 served) | run log |
-| per type | written 58%, steps 58%, unit 44%, arg 21%; asked/widget/effect/moment/theme/countdown 0% | run log |
+| served fraction, easy half | at the global threshold **22%** (3 runs, 111 q); with the four per-type thresholds the tip body reaches **14/19 (74%)** at best (per-run 4–14 of ~19: the sketch's confidences vary per generation) | run log |
+| per type (argmax vs cloud, 248 pairs) | does 100% (n=4), unit 100% (n=4), steps 100% (n=7), asked 83% (n=64), theme 67% (n=24), widget 58–74%, show 71–72%, arg 30%, expr 8% | run log + fixtures |
 | CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
 | CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
@@ -131,8 +133,8 @@ re-measures everything as the model or data changes.
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
 | cloud, same questions | 0.14–0.25 s/question; whole-run selector 3–7 s | run log |
 
-Refit findings (65 labelled pairs, in-sample, growing ~15–50 pairs per recorded
-dev run):
+Refit findings (248 labelled pairs — 205 from recorded runs, 43 free fixture
+pairs — in-sample, growing ~15–50 pairs per recorded run):
 
 - **The declined questions are wrong, not under-confident** — the model's
   argmax matches the cloud 71% on `asked` (n=21), 55% `widget` (n=11), 25%
@@ -150,7 +152,10 @@ dev run):
    the gap that matters for "as much on-device as possible".
 2. **Speed**: 6–15 s/question CPU; the NPU is a wash at one fixed shape; a
    56-question body costs ~14 min locally vs ~6 s of cloud.
-3. **Calibration is in-sample** (the global fit at n≈109; `asked` at n=33);
+3. **Calibration is in-sample** (the global fit at n≈109; the enabled
+   per-type values at n=15–60) and per-type temperatures are measured to
+   overfit at this size (a 50/50 split drops fitted combos to 64–78%
+   held-out agreement);
    the per-type values must be re-fitted as the recorded set grows, and each
    enabled threshold is provisional until it holds out-of-sample.
 4. The NPU graph is fixed-shape; bucket bands would need one 271 MB graph per
@@ -172,7 +177,9 @@ dev run):
 
 ## 5. Expected target after the optimizations (targets, contingent on 4.1)
 
-- **Served fraction**: 22% → 70–90%+ — *contingent on retraining*: the types
+- **Served fraction**: 22% at the global threshold, ~40–74% with the
+  per-type thresholds today → 70–90%+ — *contingent on more data then
+  retraining*: the types
   whose post-training agreement clears 90% per-type. With the hard tier
   shrinking per type, the cloud half becomes the exception, then the offline
   fallback.

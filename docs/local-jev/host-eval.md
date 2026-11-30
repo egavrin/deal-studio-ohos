@@ -145,6 +145,13 @@ NPU (§7.11) or better kernels remain what make big-body serving practical.
 
 ## The first refit pass on recorded runs (2026-11-30)
 
+*(Log entries below are as measured on their dates. Current state, 2026-11-30
+evening: 248 labelled pairs (205 run-log + 43 fixture), four thresholds
+enabled — asked 0.62, widget 0.50, show 0.50, steps 0.50 — with `show` off
+the cloud tier; per-type temperatures measured and rejected as overfitting.)*
+
+## The first refit pass (49 pairs, 2026-11-30 morning)
+
 `runlog-calibrate.py` turns the recorded runs (`--ps jevLocalLog 1`) into
 labelled pairs — the on-device model's raw logits beside the answer the selected
 source gave — and fits per-type thresholds at a 90% agreement target. On the

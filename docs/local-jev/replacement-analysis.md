@@ -467,12 +467,17 @@ calibration (T\*=2.2, min_confidence 0.71) fitted from the recorded device run
 (`tools/local-jev/eval/laya-calibrate.py`) sits in the Laya bundle manifest, and
 `local_jev_predict` runs the batched scorer through it: a real generation logged
 `local answered 8/16` with the cloud covering the rest (per-question fallback,
-`unansweredJevBody`), compiled and rendered. `expr`/`show` are cloud-tier prefixes outright
-(the fair-measurement report), and the Settings page has an "On-device decision model" switch.
+`unansweredJevBody`), compiled and rendered. `expr` is a cloud-tier prefix outright
+(the fair-measurement report; `show` left the tier on 2026-11-30 — 87% argmax
+agreement over 15 recorded pairs, served at a 0.50 per-type threshold), and the
+Settings page has an "On-device decision model" switch.
 Build/deploy and the current serving state: `build.md`; the fair local-vs-cloud
 measurement: `cpu-vs-cloud.md`; the host eval: `host-eval.md`. Still open: the at-scale
-per-type calibration refit (§5.A — the fit so far is in-sample, n≈109), `selectEdit` is not
-behind the hybrid switch, and local serving costs ~5 s/decision on real bodies (NPU: §7.11).
+per-type calibration refit (§5.A — the enabled thresholds are in-sample fits at
+n=15–60 over 248 pairs), `selectEdit` was wired into the hybrid route on
+2026-11-30 (routing consistency restored), and local serving costs ~5 s/decision
+on real bodies (NPU: §7.11; measured and closed on this runtime — see the
+2026-11-30 tap-bisect in `host-eval.md`).
 
 ---
 
