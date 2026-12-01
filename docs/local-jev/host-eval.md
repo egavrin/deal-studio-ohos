@@ -333,7 +333,8 @@ type is decided: five serve through their thresholds, the rest wait on training.
 The §5.C decision cache (skip re-running identical `(state, question)`
 decisions) was measured before building it: across 623 local-decision
 questions in the run log, exactly **3 repeat** within their own run (0.5%, one
-chunked body), and a generation-then-refine pair of the same project shares
-**0** of its `(state, question)` keys — the composer builds fresh questions for
-each refine rather than re-asking settled ones. The cache would have no hits
-in the real flow; the item is closed without building it.
+chunked body). The refine path's contribution could not be measured directly
+(its bodies' questions change with the edit), but the composer builds a fresh
+question set per refine rather than re-asking settled ones, so the within-run
+rate is the ceiling. The cache would have no hits worth its complexity; the
+item is closed without building it.
