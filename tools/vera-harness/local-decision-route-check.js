@@ -7,15 +7,13 @@ const {loadVera} = require('./source-loader')
 
 const local = loadVera('VeraLocalDecision')
 
-// The hard tier is the verify/claims question keys ("does.N") plus the
-// formula pick the calibration data keeps on the cloud ("expr.N" -- 1/13
-// agreement, docs/local-jev/cpu-vs-cloud.md). `show` left the cloud tier on
-// 2026-11-30 (87% argmax agreement over 15 recorded pairs; served through its
-// per-type threshold).
-assert.equal(local.isHardQuestion('does.0'), true)
-assert.equal(local.isHardQuestion('does.12'), true)
+// The hard tier is the formula pick the calibration data keeps on the cloud
+// ("expr.N" -- 1/13 agreement, docs/local-jev/cpu-vs-cloud.md). `show` left the
+// cloud tier on 2026-11-30 (87% argmax over 15 pairs), and `does.` left on
+// 2026-12-01: 11/11 recorded pairs agree with the cloud (confidences
+// 0.64-0.89), served through its per-type threshold.
 assert.equal(local.isHardQuestion('expr.total'), true)
-for (const key of ['show.total', 'show.tipAmount', 'theme', 'steps.total', 'written.total', 'live.0',
+for (const key of ['does.0', 'does.12', 'show.total', 'show.tipAmount', 'theme', 'steps.total', 'written.total', 'live.0',
   'whose.0', 'ready.0', 'clock.part', 'list.part', 'unit.from', 'widget.name',
   'within.value.v', 'within.event.e', 'asked.name', 'arg.e.fx.p', 'doesnot']) {
   assert.equal(local.isHardQuestion(key), false, key + ' must be easy/standard')
@@ -33,20 +31,20 @@ const body = JSON.stringify({
   }
 })
 const split = local.splitJevBody(body)
-assert.equal(split.hardCount, 3)
-assert.equal(split.easyCount, 1)
+assert.equal(split.hardCount, 1)
+assert.equal(split.easyCount, 3)
 const hard = JSON.parse(split.hard)
 const easy = JSON.parse(split.easy)
-assert.deepEqual(Object.keys(hard.questions).sort(), ['does.0', 'does.1', 'expr.total'])
-assert.deepEqual(Object.keys(easy.questions).sort(), ['theme'])
+assert.deepEqual(Object.keys(hard.questions).sort(), ['expr.total'])
+assert.deepEqual(Object.keys(easy.questions).sort(), ['does.0', 'does.1', 'theme'])
 assert.equal(hard.state, JSON.parse(body).state, 'hard keeps the shared state')
 assert.equal(easy.state, JSON.parse(body).state, 'easy keeps the shared state')
 assert.equal(hard.model, 'jev-latest')
 assert.equal(easy.model, 'jev-latest')
 
-// An all-hard body (a verify/claims call) has no easy half.
+// An all-hard body (a formula-only call) has no easy half.
 const allHard = JSON.stringify({model: 'jev-latest', state: 's',
-  questions: {'does.0': {type: 'choice'}, 'does.1': {type: 'choice'}}})
+  questions: {'expr.a': {type: 'choice'}, 'expr.b': {type: 'choice'}}})
 const sh = local.splitJevBody(allHard)
 assert.equal(sh.hardCount, 2)
 assert.equal(sh.easyCount, 0)

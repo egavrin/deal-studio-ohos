@@ -30,23 +30,21 @@ import { settings } from './SettingsStore'
 import { requestWithCancellation } from './VeraWebSearch'
 import { http } from '@kit.NetworkKit'
 
-/** The question-key prefix only the hard tier (verify/claims, code reading) uses. */
-export const HARD_QUESTION_PREFIX: string = 'does.'
-
 /**
  * Cloud-tier key prefixes: the decisions the calibration data keeps off the
  * local model even when a calibration is loaded. The formula (`expr`) measured
  * at coin-flip agreement against the cloud (1/13, docs/local-jev/cpu-vs-cloud.md;
- * 7% over 15 recorded pairs). `show` left this list on 2026-11-30: its argmax
- * now agrees with the cloud on 87% of 15 recorded pairs, and at the
- * `show` per-type threshold its confident subset holds 90% -- it is served
- * locally, the cloud covering what its threshold declines.
+ * 7% over 15 recorded pairs). `show` left this list on 2026-11-30 (87% argmax
+ * over 15 recorded pairs; its per-type threshold's confident subset holds 90%),
+ * and `does.` left on 2026-12-01: the code-reading claims now agree with the
+ * cloud on 11/11 recorded pairs (confidences 0.64-0.89, all correct), and the
+ * `does` per-type threshold serves them locally, the cloud covering what its
+ * threshold declines.
  */
 export const CLOUD_TIER_PREFIXES: string[] = ['expr.']
 
 /** Whether a question is the hard tier: code reading, which stays on the cloud. */
 export function isHardQuestion(key: string): boolean {
-  if (key.indexOf(HARD_QUESTION_PREFIX) === 0) { return true }
   for (let prefix of CLOUD_TIER_PREFIXES) {
     if (key.indexOf(prefix) === 0) { return true }
   }

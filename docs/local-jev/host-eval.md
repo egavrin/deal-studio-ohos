@@ -159,6 +159,7 @@ Four types earned and hold values (each re-checked on the grown set):
 | `widget` | 0.50 | 10/11 (91%) | → 10/16 |
 | `show` | 0.50 | 9/10 (90%) — and **off the cloud tier** | → 14/19 (74%) |
 | `steps` | 0.50 | 5/5 fixture + 2/2 run-log | amortised on other bodies |
+| `does` | 0.55 | 11/11 (100%), confidences 0.64–0.89 | **left the hard tier 2026-12-01** — the tier is `expr.` alone |
 
 Every newly served answer was checked against the cloud's answer for the same
 question (matches, or no cloud label because the cloud was never asked).
@@ -177,7 +178,7 @@ temperature unlocks far more in-sample (asked 14 → 30 served at T=0.5), but a
 the bar. At this dataset size any per-type fitted parameter overfits; the
 global temperature plus thresholds is the honest limit.
 
-`moment` (n=7), `does`/`unit`/`list` (n=4 each) wait for more n. The
+`moment` (n=15) and `list` (n=10) wait for more n. The
 `fixture-pairs.py` addition (43 free labelled pairs: offline reference logits
 + the fixtures' recorded cloud answers) grows the set without phone time;
 their `show`/`widget` argmax rates run below the run-log pairs (69%/22%), so

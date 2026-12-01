@@ -52,12 +52,13 @@ asked  0.62   13/14 served answers agree with the cloud (93%)
 widget 0.50   10/11 (91%)
 show   0.50    9/10 (90%)
 steps  0.50    2/2  (100%)
+does   0.55   11/11 (100%) — left the hard tier 2026-12-01
 ```
 
-`show` has left the cloud tier entirely (the hard tier is `does.` + `expr.`
-only). A type earns a value only when its agreement at that threshold holds
+`show` and `does` have left the tier (the hard tier is `expr.` only — the
+formula, at coin-flip agreement). A type earns a value only when its agreement at that threshold holds
 over enough pairs — `runlog-calibrate.py` fits the table from the recorded
-runs, and `moment` (n=13), `list` (n=6), `does` (n=5) wait for n. Per-type
+runs, and `moment` (n=15) and `list` (n=10) wait for n. Per-type
 *temperatures* are measured and rejected: at this dataset size they overfit (a
 50/50 split drops fitted combos to 64–78% held-out agreement).
 
@@ -128,7 +129,7 @@ or data changes.
 | what | number | source |
 |---|---|---|
 | served fraction, easy half | **22%** at the global threshold (3 runs, 111 q); with the four per-type thresholds the tip body reaches **14/19 (74%)** at best (per-run 4–14 of ~19: the sketch's confidences vary per generation) | run log |
-| per type (argmax vs cloud, 465 pairs) | does 100% (n=5), unit 67% (n=15), steps 100% (n=7), asked 83% (run-log, n=106), theme 51% (n=39), widget 48–71%, show 56–72%, arg 46%, expr 8% — the fixture pairs' argmax rates run below the run-log pairs, so ranges | run log + fixtures |
+| per type (argmax vs cloud, 513 pairs) | does 100% (n=11), steps 100% (n=7), unit 67% (n=18), asked 83% (run-log, n=121), theme 51% (n=45), written 70%, widget 47–71%, show 56–72%, arg 47%, expr 9% — the fixture pairs' argmax rates run below the run-log pairs, so ranges | run log + fixtures |
 | CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
 | CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
@@ -139,7 +140,7 @@ or data changes.
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
 | cloud, same questions | 0.14–0.25 s/question; whole-run selector 3–7 s (~50× the CPU per question) | run log |
 
-Refit findings (465 labelled pairs, in-sample, growing ~15–50 pairs per
+Refit findings (513 labelled pairs, in-sample, growing ~15–50 pairs per
 recorded run):
 
 - **The declined questions are wrong, not under-confident** — on the run-log
@@ -172,8 +173,8 @@ recorded run):
 1. **Train on the recorded pairs** (RLCD continuation / SFT of Laya on the
    labelled easy *and* hard questions the app now records). The only lever
    that fixes the weak types; everything else is instrumentation around it.
-2. **More per-type thresholds** as the recorded set grows (`moment` n=7,
-   `does`/`unit`/`list` at n=4 are the queue).
+2. **More per-type thresholds** as the recorded set grows (`moment` n=15 and
+   `list` n=10 are the queue).
 3. **Speed**: the NPU F16 tail drift is the precise blocker — the OS question
    is which graphs/ops honor the FP32 precision mode (both F32 weights and the
    mode were no-ops for this graph). Alternatives: a llama.cpp-grade Q4 kernel
