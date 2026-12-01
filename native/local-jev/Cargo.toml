@@ -20,3 +20,5 @@ libc = "0.2"
 [profile.release]
 lto = true
 codegen-units = 1
+[patch.crates-io]
+candle-core = { path = "vendor/candle-core" }
