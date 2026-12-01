@@ -47,13 +47,27 @@ agreement) plus per-type min_confidence overrides in `calibration.types` (the
 question key's prefix before its first dot). Four values are enabled, each
 holding ≥90% agreement on its served subset at the current dataset:
 
+**Fine-tuned head (2026-12-01).** The decision head (14.8M params after the
+frozen encoder) was trained on the 527 cloud-labelled recorded pairs against
+the *serving* weights (`tools/local-jev/eval/head-finetune.py`; held-out
+overall argmax 57% → 68%, `arg` 49% → 66%, `asked` 83% → 98%, `widget` 46% →
+85%, strong types held). The deployed thresholds, refitted offline over the
+recorded pairs (`bundle-refit.py`):
+
 ```text
-asked  0.62   13/14 served answers agree with the cloud (93%)
-widget 0.50   10/11 (91%)
-show   0.50    9/10 (90%)
-steps  0.50    2/2  (100%)
-does   0.55   11/11 (100%) — left the hard tier 2026-12-01
+asked   0.50   130/132 served (98%)
+widget  0.50    27/29 (93%)
+arg     0.55    24/26 (92%) — served for the first time
+written 0.55    19/21 (90%)
+does    0.50     5/5  (100%) — off the hard tier 2026-12-01
+steps   0.50     7/7  (100%)
+moment  0.52     5/5  (100%)
 ```
+
+The tip body serves 12/19 on-device (was 4/19 before the fine-tune, 6/16 at
+the first threshold). `show` left the per-type map: the fine-tuned head is
+genuinely uncertain on it (87% argmax but low margins), so it falls to the
+global 0.71 gate.
 
 `show` and `does` have left the tier (the hard tier is `expr.` only — the
 formula, at coin-flip agreement). A type earns a value only when its agreement at that threshold holds

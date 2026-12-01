@@ -338,3 +338,36 @@ chunked body). The refine path's contribution could not be measured directly
 question set per refine rather than re-asking settled ones, so the within-run
 rate is the ceiling. The cache would have no hits worth its complexity; the
 item is closed without building it.
+
+## The head fine-tune: the first model-side gain (2026-12-01)
+
+`tools/local-jev/eval/head-finetune.py` trains everything after the frozen
+encoder — type_emb, the 2 head layers, the scorer, 14.8M params — on the 527
+cloud-labelled recorded pairs. Two findings that made it correct:
+
+- **Training must use the serving weights.** The F16 source checkpoint and
+  the Q4 bundle differ by **~3 logits** at the scorer (quantization drift),
+  so a head trained against the F16 source would sit on a different encoder
+  than the one deployed. The script injects the bundle's gguf-dequantized
+  tensors (mind the `LazyTensors` membership trap — `k in tensors` never
+  loads, the same probe that caused the NPU attn_norm bug).
+- **The torch port is exact**: 0.0000 logit parity with `laya-numpy-ref.py`
+  on the same weights (the port: alternating RoPE 160000/window-64, GeGLU
+  encoder, no-RoPE biased head layers, ReLU head MLP, LN+GELU scorer).
+
+Protocol: stratified 50/50 split by type (the split shape that rejected the
+per-type temperature), CE on the cloud's choice, 8 epochs, best-epoch
+selection. **Held-out: overall 57% → 68%; `arg` 49% → 66%, `asked` 83% → 98%,
+`widget` 46% → 85%, `does`/`steps` held at 100%; `theme`/`expr`/`show` flat.**
+Deployed through the refitted thresholds (offline logits over the recorded
+pairs via `bundle-refit.py`): on-device the tip body serves **12/19** (was
+4/19). The thresholds are in-sample as always; the guard on the next recorded
+runs is the check.
+
+Also this round: candle-core 0.9.2's quantized matmul is row-sequential with
+a 128-column minimum (and `matmul_f16` fully sequential) — vendored with a
+joint (m×n) parallel grid at `native/local-jev/vendor/candle-core`. Host
+benchmark: the batched tip body 110 s → 28 s (~4×). Phone: 27 s → 27 s — the
+phone was never bounded by the pool shape, its limit is the NEON dot
+throughput itself; shipped anyway since the host-side refit/benchmark runs
+are 4× faster and the phone shows no downside.
