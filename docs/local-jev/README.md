@@ -57,7 +57,7 @@ steps  0.50    2/2  (100%)
 `show` has left the cloud tier entirely (the hard tier is `does.` + `expr.`
 only). A type earns a value only when its agreement at that threshold holds
 over enough pairs — `runlog-calibrate.py` fits the table from the recorded
-runs, and `moment` (n=7), `does`/`unit`/`list` (n=4 each) wait for n. Per-type
+runs, and `moment` (n=13), `list` (n=6), `does` (n=5) wait for n. Per-type
 *temperatures* are measured and rejected: at this dataset size they overfit (a
 50/50 split drops fitted combos to 64–78% held-out agreement).
 
@@ -128,7 +128,7 @@ or data changes.
 | what | number | source |
 |---|---|---|
 | served fraction, easy half | **22%** at the global threshold (3 runs, 111 q); with the four per-type thresholds the tip body reaches **14/19 (74%)** at best (per-run 4–14 of ~19: the sketch's confidences vary per generation) | run log |
-| per type (argmax vs cloud, 316 pairs) | does 100% (n=4), unit 100% (n=4), steps 100% (n=7), asked 83% (run-log, n=86), theme 66% (n=29), widget 50–71%, show 58–72%, arg 30%, expr 6% — the fixture pairs' argmax rates run below the run-log pairs, so ranges | run log + fixtures |
+| per type (argmax vs cloud, 443 pairs) | does 100% (n=5), unit 67% (n=15), steps 100% (n=7), asked 83% (run-log, n=106), theme 51% (n=39), widget 48–71%, show 56–72%, arg 46%, expr 8% — the fixture pairs' argmax rates run below the run-log pairs, so ranges | run log + fixtures |
 | CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
 | CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
@@ -139,7 +139,7 @@ or data changes.
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
 | cloud, same questions | 0.14–0.25 s/question; whole-run selector 3–7 s (~50× the CPU per question) | run log |
 
-Refit findings (316 labelled pairs, in-sample, growing ~15–50 pairs per
+Refit findings (443 labelled pairs, in-sample, growing ~15–50 pairs per
 recorded run):
 
 - **The declined questions are wrong, not under-confident** — on the run-log
