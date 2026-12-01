@@ -47,27 +47,32 @@ agreement) plus per-type min_confidence overrides in `calibration.types` (the
 question key's prefix before its first dot). Four values are enabled, each
 holding ≥90% agreement on its served subset at the current dataset:
 
-**Fine-tuned head (2026-12-01).** The decision head (14.8M params after the
-frozen encoder) was trained on the 527 cloud-labelled recorded pairs against
-the *serving* weights (`tools/local-jev/eval/head-finetune.py`; held-out
-overall argmax 57% → 68%, `arg` 49% → 66%, `asked` 83% → 98%, `widget` 46% →
-85%, strong types held). The deployed thresholds, refitted offline over the
-recorded pairs (`bundle-refit.py`):
+**Fine-tuned model (2026-12-01).** Two training passes on the cloud-labelled
+recorded pairs, both against the *serving* weights
+(`tools/local-jev/eval/head-finetune.py`):
+
+1. **Head-only** (14.8M params after the frozen encoder): held-out overall
+   argmax 57% → 68%; the tip body served 12/19 on-device.
+2. **Deep** (`--unfreeze 4`: the last 4 encoder layers at a lower LR, 34.8M
+   params, Q8_0 in the exported bundle): **held-out 57% → 75%** — `arg`
+   49% → 85%, `asked` 83% → 100%, `theme` 47% → 59%, `effect` 25% → 50%,
+   strong types held at 100%. **The tip body serves 15/19 (79%) on-device**
+   (from 4/19 before any fine-tuning), every enabled type serving fully.
+
+The deployed thresholds (held-out-consistent only — the in-sample refit
+wanted `expr`/`show`/`effect` too, but their held-out agreement stayed weak
+and they stay gated):
 
 ```text
-asked   0.50   130/132 served (98%)
-widget  0.50    27/29 (93%)
-arg     0.55    24/26 (92%) — served for the first time
-written 0.55    19/21 (90%)
-does    0.50     5/5  (100%) — off the hard tier 2026-12-01
+asked   0.50   141/141 served (100%)   widget 0.50   39/43 (91%)
+arg     0.50    89/96 (93%)            written 0.50  26/28 (93%)
+moment  0.50    16/17 (94%)            does   0.50    5/5  (100%)
 steps   0.50     7/7  (100%)
-moment  0.52     5/5  (100%)
 ```
 
-The tip body serves 12/19 on-device (was 4/19 before the fine-tune, 6/16 at
-the first threshold). `show` left the per-type map: the fine-tuned head is
-genuinely uncertain on it (87% argmax but low margins), so it falls to the
-global 0.71 gate.
+`expr`'s in-sample refit claims 66% argmax / 96% served — but its held-out
+split stayed at 22%: the trained formula pairs are memorized, not learned.
+The hard tier keeps `expr` for exactly that reason.
 
 `show` and `does` have left the tier (the hard tier is `expr.` only — the
 formula, at coin-flip agreement). A type earns a value only when its agreement at that threshold holds

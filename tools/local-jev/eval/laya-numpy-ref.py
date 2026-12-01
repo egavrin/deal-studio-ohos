@@ -89,6 +89,12 @@ def read_gguf(path):
             flat = np.frombuffer(f.read(4 * n), dtype='<f4').astype(np.float32)
         elif tt == 1:  # F16
             flat = np.frombuffer(f.read(2 * n), dtype='<f2').astype(np.float32)
+        elif tt == 8:  # Q8_0: blocks {f16 d; i8 qs[32]} = 32 values, 34 bytes
+            nb = n // 32
+            raw = np.frombuffer(f.read(34 * nb), dtype=np.uint8).reshape(nb, 34)
+            d = raw[:, :2].copy().view('<f2').reshape(nb).astype(np.float32)  # [nb]
+            qs = raw[:, 2:].copy().view(np.int8).astype(np.float32)  # [nb, 32]
+            flat = (qs * d[:, None]).reshape(-1)
         elif tt == 2:  # Q4_0: blocks {f16 d; u8 qs[16]} = 32 values, 18 bytes
             nb = n // 32
             raw = np.frombuffer(f.read(18 * nb), dtype=np.uint8).reshape(nb, 18)
