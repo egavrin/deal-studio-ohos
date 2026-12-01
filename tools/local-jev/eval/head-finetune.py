@@ -133,12 +133,19 @@ class Laya(torch.nn.Module):
         return a
 
     def encoder(self, ids):
+        x = self.embed(ids)
+        return self.layers(x, 0, self.nlayers)
+
+    def embed(self, ids):
         t = self.t
-        seq = len(ids)
         idx = torch.tensor(ids, dtype=torch.long)
         x = t['encoder.embeddings.tok_embeddings.weight'][idx]
-        x = self.ln(x, t['encoder.embeddings.norm.weight'])
-        for i in range(self.nlayers):
+        return self.ln(x, t['encoder.embeddings.norm.weight'])
+
+    def layers(self, x, lo, hi):
+        t = self.t
+        seq = x.shape[0]
+        for i in range(lo, hi):
             local = (i % self.global_every) != 0
             theta = self.theta_local if local else self.theta_global
             cos, sin = self.rope(seq, theta, x.device)
@@ -156,7 +163,10 @@ class Laya(torch.nn.Module):
             m = (torch.nn.functional.gelu(gate, approximate='none') * up) \
                 @ t['encoder.layers.%d.mlp.Wo.weight' % i].T
             x = res + m
-        return self.ln(x, t['encoder.final_norm.weight'])
+        return x
+
+    def final_norm(self, x):
+        return self.ln(x, self.t['encoder.final_norm.weight'])
 
     def head(self, x, kind_idx):
         t = self.t
@@ -248,6 +258,10 @@ def main():
     ap.add_argument('--fixture-pairs')
     ap.add_argument('--epochs', type=int, default=8)
     ap.add_argument('--lr', type=float, default=2e-4)
+    ap.add_argument('--unfreeze', type=int, default=0,
+                    help='unfreeze the last N encoder layers (0 = head only)')
+    ap.add_argument('--encoder-lr', type=float, default=1e-5,
+                    help='LR for the unfrozen encoder layers (the head keeps --lr)')
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--out', help='write the fine-tuned head tensors as safetensors')
     args = ap.parse_args()
@@ -281,7 +295,8 @@ def main():
         if len(ids) > MAX_LEN or len(markers) < 2:
             skipped += 1
             continue
-        data.append({'ids': ids, 'markers': markers, 'label': p['label'], 'type': p['type']})
+        data.append({'ids': ids, 'markers': markers, 'label': p['label'], 'type': p['type'],
+                     'kind': 0 if p['q'].get('type', 'choice') == 'choice' else 2})
     print('trainable sequences: %d (skipped %d: over %d tokens or bad label)' % (len(data), skipped, MAX_LEN))
 
     # stratified 50/50 split by type
@@ -321,21 +336,36 @@ def main():
         # re-apply the trainable flags after the swap
         for k in model.t:
             model.t[k].requires_grad_(k in [x for x in model.t if x.startswith(('head.layers.', 'scorer.', 'type_emb.'))])
-    # freeze the encoder: only train type_emb, head.layers, scorer
-    trainable_keys = [k for k in model.t if k.startswith(('head.layers.', 'scorer.', 'type_emb.'))]
+    # freeze the encoder prefix: train type_emb, head.layers, scorer, and —
+    # with --unfreeze N — the last N encoder layers plus the final norm
+    n_unfreeze = min(args.unfreeze, model.nlayers)
+    first_unfrozen = model.nlayers - n_unfreeze
+    layer_key = lambda k: int(k.split('.')[2]) if k.startswith('encoder.layers.') else -1
+    trainable_keys = [k for k in model.t
+                      if k.startswith(('head.layers.', 'scorer.', 'type_emb.'))
+                      or (n_unfreeze > 0 and k == 'encoder.final_norm.weight')
+                      or (n_unfreeze > 0 and k.startswith('encoder.layers.')
+                          and layer_key(k) >= first_unfrozen)]
     for k in model.t:
         model.t[k].requires_grad_(k in trainable_keys)
     n_train = sum(model.t[k].numel() for k in trainable_keys)
-    print('trainable tensors: %d (%.1fM params)' % (len(trainable_keys), n_train / 1e6))
+    print('trainable tensors: %d (%.1fM params); unfrozen encoder layers: %d' % (
+        len(trainable_keys), n_train / 1e6, n_unfreeze))
 
-    # ---- cache the frozen encoder output per pair ----
-    print('caching encoder outputs (%d forwards)...' % len(data))
+    # ---- cache the frozen prefix output per pair ----
+    print('caching frozen prefix (%d forwards, layers 0..%d)...' % (len(data), first_unfrozen - 1))
     with torch.no_grad():
         for i, d in enumerate(data):
-            d['hidden'] = model.encoder(d['ids'])
+            d['prefix'] = model.layers(model.embed(d['ids']), 0, first_unfrozen)
             if i % 50 == 0:
                 print('  %d/%d' % (i, len(data)))
     print('cached.')
+
+    def forward_from_prefix(d):
+        x = d['prefix']
+        if n_unfreeze > 0:
+            x = model.layers(x, first_unfrozen, model.nlayers)
+        return model.head(model.final_norm(x), d.get('kind', 0))
 
     def eval_argmax(indices):
         correct = {}
@@ -343,7 +373,7 @@ def main():
         with torch.no_grad():
             for i in indices:
                 d = data[i]
-                x = model.head(d['hidden'], 0)
+                x = forward_from_prefix(d)
                 logits = model.marker_logits(x, d['markers'])
                 pick = int(torch.argmax(logits))
                 t = d['type']
@@ -359,8 +389,23 @@ def main():
                                            100 * sum(c0.values()) / max(1, sum(t0.values()))))
 
     # ---- train ----
-    opt = torch.optim.AdamW([model.t[k] for k in trainable_keys], lr=args.lr, weight_decay=0.01)
+    head_params = [model.t[k] for k in trainable_keys if not k.startswith('encoder.')]
+    enc_params = [model.t[k] for k in trainable_keys if k.startswith('encoder.')]
+    groups = [{'params': head_params, 'lr': args.lr}]
+    if enc_params:
+        groups.append({'params': enc_params, 'lr': args.encoder_lr})
+    opt = torch.optim.AdamW(groups, weight_decay=0.01)
     order = sorted(train_idx)
+    total_steps = max(1, args.epochs * len(order))
+    warmup = max(1, total_steps // 10)
+
+    def lr_mult(step):
+        if step < warmup:
+            return step / warmup
+        p = (step - warmup) / max(1, total_steps - warmup)
+        return 0.5 * (1 + math.cos(math.pi * p))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_mult)
     best = {'acc': -1, 'state': None}
     for epoch in range(args.epochs):
         random.shuffle(order)
@@ -368,13 +413,14 @@ def main():
         tot_loss = 0.0
         for i in order:
             d = data[i]
-            x = model.head(d['hidden'], 0)
+            x = forward_from_prefix(d)
             logits = model.marker_logits(x, d['markers'])
             loss = torch.nn.functional.cross_entropy(logits[None], torch.tensor([d['label']]))
             opt.zero_grad()
             loss.backward()
             opt.step()
-            tot_loss += float(loss)
+            sched.step()
+            tot_loss += float(loss.detach())
         c, t = eval_argmax(val_idx)
         acc = sum(c.values()) / max(1, sum(t.values()))
         print('epoch %d: loss %.4f  val acc %.0f%% (%d/%d)' % (epoch, tot_loss / len(order), 100 * acc,

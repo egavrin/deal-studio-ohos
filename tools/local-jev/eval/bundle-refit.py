@@ -10,7 +10,11 @@ import importlib.util, json, math, sys
 import numpy as np
 from tokenizers import Tokenizer
 
-import head_finetune as hf  # sibling module
+import importlib.util, os, sys
+_here = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location('head_finetune', os.path.join(_here, 'head-finetune.py'))
+hf = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hf)
 
 bundle = sys.argv[1]
 runlogs = sys.argv[2:]
