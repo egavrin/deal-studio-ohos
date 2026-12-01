@@ -320,3 +320,20 @@ running ~4× faster than candle on the real batched path** — matching the
 author's raw-forward claim — while the 3-question spike (single-question
 groups padded to the fixed 8×192 bucket) runs 4–5× slower. The NPU's speed is
 real; what blocks serving on it is the F16 tail drift, not the throughput.
+
+## The moment/list watch closes; the decision cache measures empty (2026-12-01)
+
+More data settled the two watched types the other way: `moment` at n=14 has
+argmax 50% (a new wrong pair at confidence 0.50), `list` at n=10 has 70% with
+the wrong answers sitting at 0.54–0.60 — both past n=10, both carrying the
+wrong-argmax signature that no honest threshold fixes. They join `arg`
+(50%, n=76) and `theme` (49%, n=47) as model-capability gaps. With that, every
+type is decided: five serve through their thresholds, the rest wait on training.
+
+The §5.C decision cache (skip re-running identical `(state, question)`
+decisions) was measured before building it: across 623 local-decision
+questions in the run log, exactly **3 repeat** within their own run (0.5%, one
+chunked body), and a generation-then-refine pair of the same project shares
+**0** of its `(state, question)` keys — the composer builds fresh questions for
+each refine rather than re-asking settled ones. The cache would have no hits
+in the real flow; the item is closed without building it.
