@@ -371,3 +371,12 @@ benchmark: the batched tip body 110 s → 28 s (~4×). Phone: 27 s → 27 s — 
 phone was never bounded by the pool shape, its limit is the NEON dot
 throughput itself; shipped anyway since the host-side refit/benchmark runs
 are 4× faster and the phone shows no downside.
+
+## Batch 16 measured slower; batch 8 kept (2026-12-01)
+
+Doubling the engine's group cap (MAX_BATCH_QUESTIONS 8 -> 16, the padding
+guard unchanged) measured on the phone: 34.8 s and 36.1 s for the tip body's
+19 questions versus 26.9-27.2 s at batch 8 — a ~30% regression. The larger
+groups' length spread pads more rows to the group max and the attention's
+O(n^2) cost on the padded length outweighs the weight-stream amortization.
+Reverted with the measurement; batch 8 is the optimum for this body shape.
