@@ -19,9 +19,9 @@
  * so a number the model made up or took from memory is dropped, and the screen keeps the figure it had.
  */
 
-import { http } from '@kit.NetworkKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { settings } from './SettingsStore'
+import { dealer, DealerMessage, DealerStep, DealerWatch } from './DealerBridge'
 import { webSearchHits, SearchHit, SearchHits } from './VeraWebSearch'
 
 const DOMAIN = 0x0000
@@ -145,49 +145,15 @@ function promptFor(labels: string[], asked: number[], hits: SearchHit[]): string
   return lines.join('\n')
 }
 
-/** One plain, non-streaming call with its own connection (DeepSeekEngine keeps one set of state and may be busy). null when it did not answer. */
+/** One plain request to the model. null when it did not answer. */
 async function askModel(system: string, user: string): Promise<string | null> {
   if (!settings.hasApiKey()) { return null }
-  let client = http.createHttp()
+  let step = new DealerStep()
+  step.maxTokens = 200
   try {
-    let messages: Record<string, Object>[] = []
-    let sys: Record<string, Object> = {}
-    sys['role'] = 'system'
-    sys['content'] = system
-    messages.push(sys)
-    let usr: Record<string, Object> = {}
-    usr['role'] = 'user'
-    usr['content'] = user
-    messages.push(usr)
-    let thinking: Record<string, Object> = {}
-    thinking['type'] = 'disabled'
-    let payload: Record<string, Object> = {}
-    payload['model'] = settings.getModel()
-    payload['messages'] = messages
-    payload['stream'] = false
-    payload['thinking'] = thinking
-    payload['temperature'] = 0
-    payload['max_tokens'] = 200
-    let headers: Record<string, string> = {}
-    headers['Content-Type'] = 'application/json'
-    headers['Authorization'] = 'Bearer ' + settings.getApiKey()
-    let response = await client.request(settings.getBaseUrl() + '/chat/completions', {
-      method: http.RequestMethod.POST,
-      header: headers,
-      extraData: JSON.stringify(payload),
-      connectTimeout: 5000,
-      readTimeout: 15000
-    })
-    if ((response.responseCode as number) !== 200) { return null }
-    let parsed = JSON.parse(response.result as string) as Record<string, Object>
-    let choices = parsed['choices'] as Object[]
-    let message = (choices[0] as Record<string, Object>)['message'] as Record<string, Object>
-    let content = message['content']
-    return typeof content === 'string' ? content as string : null
+    return (await dealer.ask('live', system, [new DealerMessage('user', user)], step, new DealerWatch(), undefined, 20000)).text
   } catch (_e) {
     return null
-  } finally {
-    try { client.destroy() } catch (_e2) {}
   }
 }
 

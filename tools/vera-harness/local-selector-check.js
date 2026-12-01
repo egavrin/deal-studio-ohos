@@ -2,6 +2,7 @@
 'use strict'
 const assert = require('node:assert/strict')
 const {loadVera, loadSource, sourceRoot} = require('./source-loader')
+const {client} = require('./http-fixture')
 const trust = loadSource(require('node:path').join(sourceRoot,'components/LaunchTrust.ets'))
 assert.ok(trust.DEV_PARAMETER_NAMES.includes('localJev'))
 assert.ok(trust.startedByApp({parameters:{localJev:'1','ohos.aafwk.param.callerBundleName':'untrusted.app'}}))
@@ -35,13 +36,13 @@ const stream = {
 // Fake native load to test routing without any weights. Real worker integration is separate.
 const adapter = installLocalSelector({loadVera,stream,onEvent:e=>seen.push(e)})
 globalThis.__veraLocalJev.status = async () => JSON.stringify({ready:true,abi:1,productionAllowed:false})
-globalThis.__veraHttp = () => ({destroy() {},on() {},async request() {
+globalThis.__veraHttp = () => client(async () => {
   network++
   return {responseCode:200,result:JSON.stringify({answers:{part:{choice:'cloud'}}})}
-}})
+})
 settings.setSelectorKey('')
 settings.setJevProxy('1') // Even a configured proxy cannot steal local requests.
-const body = JSON.stringify({state:'A checklist',questions:{part:{type:'choice',instructions:'Choose',criteria:{a:'checklist',b:'timer'}}}})
+const body = JSON.stringify({model:'jev-latest',state:'A checklist',questions:{part:{type:'choice',instructions:'Choose',criteria:{a:'checklist',b:'timer'}}}})
 ;(async () => {
   assert.equal(settings.hasSelector(), false, 'not ready yet, despite proxy')
   await adapter.prepare()

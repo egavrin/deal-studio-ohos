@@ -3,17 +3,18 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), path = require('node:path')
 const {loadVera, sourceRoot} = require('./source-loader')
+const {client} = require('./http-fixture')
 const {settings} = loadVera('SettingsStore')
 const {OperationController} = loadVera('OperationCancellation')
 const M = loadVera('SelectorMetrics'), H = loadVera('ServiceHealth'), S = loadVera('RunStages')
 const {askSelector} = loadVera('VeraSelector')
 const {localJev} = loadVera('LocalJev')
 const {resetLogprobsProbe} = loadVera('JevProxy')
-const body = JSON.stringify({questions:{part:{type:'choice',criteria:{a:'checklist',b:'timer'}},unit:{type:'choice',criteria:{a:'minutes',b:'seconds'}}}})
+const body = JSON.stringify({model:'jev-latest',state:'s',questions:{part:{type:'choice',criteria:{a:'checklist',b:'timer'}},unit:{type:'choice',criteria:{a:'minutes',b:'seconds'}}}})
 const answer = {answers:{part:{choice:'a'},unit:{choice:'a'}}}
 let queue = [], requests = 0, release
 function httpReply(responseCode, result) { return {responseCode,result:JSON.stringify(result)} }
-globalThis.__veraHttp = () => ({on(){},destroy(){},async request(){requests++;if(release)await release;assert(queue.length,'unexpected HTTP request');const next=queue.shift();if(next instanceof Error)throw next;return next}})
+globalThis.__veraHttp = () => client(async()=>{requests++;if(release)await release;assert(queue.length,'unexpected HTTP request');const next=queue.shift();if(next instanceof Error)throw next;return next})
 const cloud = usage => httpReply(200,{choices:[{message:{content:'A'}}],usage})
 const usage = {prompt_tokens:100,prompt_cache_hit_tokens:60,completion_tokens:1}
 const near = (actual, expected) => assert(Math.abs(actual-expected)<1e-12,`${actual} != ${expected}`)
@@ -58,14 +59,14 @@ const near = (actual, expected) => assert(Math.abs(actual-expected)<1e-12,`${act
   queue.push(httpReply(403,{error:'denied'}));await askSelector(body,'fixture-key',remote)
   assert.equal(M.selectorCalls(remote)[2].ok,false)
   const exact = new OperationController()
-  const theme = JSON.stringify({questions:{theme:{type:'choice',criteria:{dark:'dark'}}}})
+  const theme = JSON.stringify({model:'jev-latest',state:'s',questions:{theme:{type:'choice',criteria:{dark:'dark'}}}})
   queue.push(httpReply(200,{answers:{unrequested:{choice:'extra'}}}),
-    httpReply(200,{answers:{theme:{choice:'dark'},unrequested:{choice:'extra'}}}))
+    httpReply(200,{answers:{theme:{choice:'dark'}}}))
   await askSelector(theme,'fixture-key',exact)
   await askSelector(theme,'fixture-key',exact)
   const [missing, matched] = M.selectorCalls(exact)
   assert.deepEqual([missing.questions,missing.answered,missing.ok,missing.error],
-    [1,0,false,'incomplete or missing selector answer'])
+    [1,0,false,'Decision answers do not match requested questions'])
   assert.deepEqual([matched.questions,matched.answered,matched.ok,matched.error],[1,1,true,''])
 
   settings.setApiKey('fixture-only');settings.setBaseUrl('https://api.deepseek.com');settings.setModel('deepseek-flash');settings.setJevProxy('1')

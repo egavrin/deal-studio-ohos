@@ -43,6 +43,16 @@ stub and `physInit()` returns 0. Host test, no phone: `cmake -S tools/phys-world
 thread of its own (`phys_stepper.h`: `physStepBegin` in one frame, `physStepEnd` in the next; every other NAPI call
 waits for it first); its host test, with the ThreadSanitizer line at its top, is `tools/phys-stepper-test.cpp`.
 
+The agent harness is **required**: **dealer** (github.com/arkts-dev/dealer, its C ABI `crates/dealer-ffi`, contract
+`include/dealer.h`). `tools/build-dealer.sh` cross-builds it from `../dealer` (or `DEALER_DIR`) with the OHOS SDK's clang
+into `entry/src/main/cpp/dealer` (git-ignored); delete `entry/.cxx` once after. Without it CMake stops the build.
+Every request to the cloud model and to TypeSafe's Jev goes through it (`DealerBridge.ets`, `napi_dealer.cpp`):
+DeepSeekEngine's side calls and Generate with its tools, the chat, `Vera.Ask`, `Vera.Live`, `VeraSelector`. HTTP and the tools
+themselves stay in ArkTS; sessions live in memory. JevProxy alone asks the cloud directly (dealer gives no logprobs).
+`VERA-DEALER` in hilog. Host checks use `tools/vera-harness/fake-dealer.js` in its place;
+`tools/dealer-host/build.sh OUT.node` builds the real one as a node addon, and `VERA_DEALER_ADDON=OUT.node node
+tools/vera-harness/dealer-check.js` runs the bridge over it.
+
 **If any of them prints an ERROR line, stop and ask the person working with you
 — do not guess a path and do not install anything.** Ask exactly this:
 

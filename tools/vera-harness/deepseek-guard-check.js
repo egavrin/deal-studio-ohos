@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = process.env.VERA_TYPESCRIPT_PATH ? require(process.env.VERA_TYPESCRIPT_PATH) : require('typescript')
 const {loadVera, loadSource, sourceRoot} = require('./source-loader')
+const {client, said} = require('./http-fixture')
 const engineFile = path.join(sourceRoot, 'vera/DeepSeekEngine.ets')
 const compiled = ts.transpileModule(fs.readFileSync(engineFile, 'utf8'), {
   fileName: 'DeepSeekEngine.ts', reportDiagnostics: true,
@@ -90,10 +91,6 @@ function request(prompt) {
   return Object.assign(new GenerateRequest(), {userPrompt: prompt})
 }
 
-function turn(content, extra = {}) {
-  return {content, reasoning: '', finishReason: 'stop', toolCalls: [], inputTokens: 0, outputTokens: 0, cacheHitTokens: 0, ...extra}
-}
-
 function sse(delta, finishReason = null, usage) {
   return 'data: ' + JSON.stringify({choices: [{delta, finish_reason: finishReason}], ...(usage ? {usage} : {})}) + '\n\n'
 }
@@ -108,12 +105,12 @@ function transport() {
     settled: false,
     body: null,
     on(event, callback) {
-      assert.equal(event, 'dataReceive')
+      if (event !== 'dataReceive') return
       listener = callback
       queued = callback
     },
     off(event) {
-      assert.equal(event, 'dataReceive')
+      if (event !== 'dataReceive') return
       client.detached++
       listener = undefined
     },
@@ -211,24 +208,25 @@ async function searchBudget() {
   let id = 0
   let ran = 0
   const engine = new DeepSeekEngine()
+  const sent = []
   await patched([
-    [DeepSeekEngine.prototype, 'streamOnce', async function () {
-      assert.notEqual(this, engine, 'generation uses an operation worker')
+    [globalThis, '__veraHttp', () => client(async (url, options) => {
+      sent.push(JSON.parse(options.extraData))
       const n = rounds.shift()
-      if (n === undefined) return turn('fn view() {}')
-      const toolCalls = Array.from({length: n}, () => ({id: 'c' + id++, name: SEARCH_TOOL_NAME, arguments: '{"query":"q"}'}))
-      return turn('', {finishReason: 'tool_calls', toolCalls})
-    }],
-    [DeepSeekEngine.prototype, 'runToolCall', async call => {
-      ran++
-      return {role: 'tool', tool_call_id: call.id, content: 'found'}
-    }]
+      if (n === undefined) return {responseCode: 200, result: said('fn view() {}')}
+      const calls = Array.from({length: n}, (_, index) => ({index, id: 'c' + id++, type: 'function',
+        function: {name: SEARCH_TOOL_NAME, arguments: '{"query":"q"}'}}))
+      return {responseCode: 200, result: sse({tool_calls: calls}, 'tool_calls')}
+    })],
+    [DeepSeekEngine.prototype, 'runToolCall', async () => { ran++; return 'found' }]
   ], async () => {
     const result = await engine.generate(request('x'), () => {})
     assert.equal(result.text, 'fn view() {}')
     assert.equal(ran, 2, 'web searches that ran in one generation')
     assert.equal(engine.lastToolRounds(), 2)
     assert.equal(engine.isGenerating(), false)
+    const offered = sent.map(body => body.tools.some(tool => tool.function.name === SEARCH_TOOL_NAME))
+    assert.deepEqual(offered, [true, false, false], 'a used-up search is not offered')
   })
 }
 

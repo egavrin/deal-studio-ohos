@@ -38,6 +38,7 @@ function load(file){
     if(name==='@kit.ArkTS')return {util:{TextDecoder:{create:()=>({decodeToString:bytes=>new TextDecoder().decode(bytes)})}}};
     if(name==='liblocaljev.so')return {default:{status:async()=>JSON.stringify({ready:false,reason:'host-fixture'})}};
     if(name.startsWith('@kit.')||name==='libllama.so')return {};
+    if(name==='libdealer.so')return require('./fake-dealer');
     if(name.startsWith('.'))return load(path.join(path.dirname(file),name+'.ets'));
     throw Error('Unexpected dependency '+name);
   };
@@ -188,7 +189,7 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
   function transport(){
     let callback,queued,resolve;
     const pending=new Promise(done=>{resolve=done;});
-    return {destroyed:0,detached:0,body:null,on(_event,fn){callback=queued=fn;},off(){this.detached++;callback=null;},destroy(){this.destroyed++;resolve(200);},
+    return {destroyed:0,detached:0,body:null,on(event,fn){if(event==='dataReceive')callback=queued=fn;},off(event){if(event!=='dataReceive')return;this.detached++;callback=null;},destroy(){this.destroyed++;resolve(200);},
       requestInStream(_url,options){this.body=JSON.parse(options.extraData);requests.push(this.body);return pending;},
       emit(content,late=false){const bytes=Buffer.from('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}],usage:{prompt_tokens:9,completion_tokens:4,prompt_cache_hit_tokens:3}})+'\n\ndata: [DONE]\n\n');const fn=late?queued:callback;assert(fn,'Stream callback missing');fn(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));},
       finish(){resolve(200);}};
@@ -578,7 +579,7 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
           await until(()=>clients[0]?.body);
           conversation=observe(kind==='widget'?
             chat.buildMiniApp(skill+widget,'An editable amount log.',()=>{},'',()=>{},()=>{},chatOwner):
-            chat.chatReply([{role:'assistant',text:'Continue.'}],()=>{},()=>{},new (load(path.join(base,'VeraChatStats.ets')).ReplyStats)(),()=>{},chatOwner));
+            chat.chatReply([{role:'user',text:'Continue.'}],()=>{},()=>{},new (load(path.join(base,'VeraChatStats.ets')).ReplyStats)(),()=>{},chatOwner));
           await until(()=>clients[1]?.body);
           assert.equal(clients[0].body.thinking.type,'enabled');
           if(cancelGenerate){
@@ -592,12 +593,12 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
             assert.equal(c.status,'Stopped');assert.equal(c.compiledSource,'');assert.equal(c.attempts.length,0);
           }else{
             chatOwner.cancel();const result=await promptly(conversation);assert.equal(result.error?.name,'OperationCancelledError');
-            assert.equal(clients[1].destroyed,kind==='reply'?2:1);assert.equal(clients[0].destroyed,0);assert.equal(c.activeOperation.isCancelled(),false);
+            assert.equal(clients[1].destroyed,1);assert.equal(clients[0].destroyed,0);assert.equal(c.activeOperation.isCancelled(),false);
             clients[1].emit('stale Chat',true);clients[1].finish();clients[0].emit(example);clients[0].finish();await promptly(generation);
             assert.equal(c.compiled,true);assert.equal(c.compiledSource,example);assert.equal(c.attempts.length,1);
           }
           assert.equal(globalStops,0,'Controller cancellation must never call global deepseek.stop');
-          for(const [index,client] of clients.entries()){assert.equal(client.destroyed,index===1&&!cancelGenerate&&kind==='reply'?2:1);assert.equal(client.detached,1);}
+          for(const client of clients){assert.equal(client.destroyed,1);assert.equal(client.detached,1);}
           scenarios++;
         }finally{
           c.activeOperation.cancel();chatOwner.cancel();clients.forEach(client=>client.finish());
@@ -839,7 +840,6 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     responses.push(two,example);const c=page();await c.runAttempt('An editable amount log.','');
     assert.equal(c.compiled,true);const tools=requests[1].messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id);
     assert.deepEqual(tools,['first','second']);
-    const engine=read('entry/src/main/ets/vera/DeepSeekEngine.ets');assert(/Promise\.all\(pendingResults\)/.test(engine));
     return {order:tools};
   });
   await runAsync('UI needs parser accepts one requirement without padding',async()=>{

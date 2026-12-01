@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const {loadVera} = require('./source-loader')
+const {client} = require('./http-fixture')
 const {needsOf} = require('./needs-lib')
 const {AgentHost, defaultBlockFill} = loadVera('agent/AgentHost')
 const {AgentRequest, runAgent} = loadVera('agent/VeraAgent')
@@ -123,8 +124,8 @@ async function networkCancellationChecks() {
   const search = networkSource('VeraWebSearch')
   const proxy = networkSource('JevProxy', {'./VeraWebSearch': search})
   const compose = networkSource('VeraCompose', {'./VeraWebSearch': search, './JevProxy': proxy})
-  const body = count => JSON.stringify({state: 'packing checklist', questions: Object.fromEntries(
-    Array.from({length: count}, (_, i) => ['ready.' + i, {type: 'choice', criteria: {checklist: 'packing', note: 'prose'}}]))})
+  const body = count => JSON.stringify({model: 'jev-latest', state: 'packing checklist', questions: Object.fromEntries(
+    Array.from({length: count}, (_, i) => ['ready.' + i, {type: 'choice', instructions: 'Which?', criteria: {checklist: 'packing', note: 'prose'}}]))})
   const exaResponse = {responseCode: 200, result: JSON.stringify({results: [{title: 'Packing', url: 'https://example.test/packing', text: 'Bring water'}]})}
   const jevResponse = {responseCode: 200, result: '{"answers":{"ready.0":{"choice":"checklist","confidence":1}}}'}
   const cloudResponse = {responseCode: 200, result: JSON.stringify({choices: [{message: {content: 'A'}}]})}
@@ -147,10 +148,7 @@ async function networkCancellationChecks() {
       await patched([[settings, 'useJevProxy', () => mode === 'proxy']], async () => {
         await test(mode + ' successful control', async () => {
           let requests = 0, destroyed = 0
-          await patched([[globalThis, '__veraHttp', () => ({
-            request() { requests++; return Promise.resolve(response) },
-            destroy() { destroyed++ }
-          })]], async () => {
+          await patched([[globalThis, '__veraHttp', () => client(async () => { requests++; return response }, () => { destroyed++ })]], async () => {
             const result = await invoke(new OperationController())
             if (mode === 'exa') assert.match(result, /Bring water/)
             else assert.equal(JSON.parse(result).answers['ready.0'].choice, 'checklist')
@@ -173,7 +171,9 @@ async function networkCancellationChecks() {
             await patched([[globalThis, '__veraHttp', () => {
               const response = deferred()
               const client = {response, destroyed: 0, url: '', options: null,
+                on() {}, off() {},
                 request(url, options) { client.url = url; client.options = options; return response.promise },
+                requestInStream(url, options) { return client.request(url, options) },
                 destroy() { client.destroyed++ }
               }
               clients.push(client)
@@ -192,8 +192,8 @@ async function networkCancellationChecks() {
                   assert.equal(client.url, 'https://cloud.example.test/v1/chat/completions')
                   assert.equal(JSON.parse(client.options.extraData).model, 'test-model')
                 } else {
-                  assert.equal(client.options.extraData, body(1))
-                  assert.equal(client.options.header.Authorization, 'Bearer test-selector-key')
+                  assert.deepEqual(JSON.parse(client.options.extraData), JSON.parse(body(1)))
+                  assert.equal(client.options.header.authorization, 'Bearer test-selector-key')
                 }
               }
               cancellation.cancel()
@@ -334,7 +334,7 @@ async function appHostOwnershipChecks() {
     [globalThis, '__veraHttp', () => {
       let listener
       return {
-        on(event, callback) { assert.equal(event, 'dataReceive'); listener = callback },
+        on(event, callback) { if (event === 'dataReceive') listener = callback },
         off() {},
         destroy() { destroyed++ },
         async requestInStream(url, options) {

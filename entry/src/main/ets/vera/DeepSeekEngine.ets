@@ -34,8 +34,6 @@
  * not know or care how many requests, or which tool, it took.
  */
 
-import { http } from '@kit.NetworkKit'
-import { util } from '@kit.ArkTS'
 import { GenerateRequest, GenerateResult, TokenCallback } from './LlamaEngine'
 import { settings } from './SettingsStore'
 import { findSdkFunctionFromCache, SdkEntry } from './VeraSdkIndex'
@@ -46,11 +44,12 @@ import { isSdkTargetImplemented } from './VeraSdkBackend'
 import { findIntentFunctionByEmbedding } from './VeraIntentEmbeddingCache'
 import { findUiComponentsByEmbedding } from './VeraUiIndex'
 import { describeComponents, optionalComponents } from './VeraUiCatalog'
-import { TurnTiming, logTurn, logStep, trace, traceTurn } from './VeraTiming'
+import { trace } from './VeraTiming'
 import { searchToolSchema, webSearch, SEARCH_TOOL_NAME, SEARCH_CHARS } from './VeraWebSearch'
 import { OperationCancellation, OperationController, isCancelled, throwIfCancelled, cancellationError } from './OperationCancellation'
 import { noteService, httpFailure, SERVICE_DEEPSEEK } from './ServiceHealth'
 import { noteTool } from './ToolLog'
+import { dealer, DealerError, DealerMessage, DealerReply, DealerSession, DealerStep, DealerWatch } from './DealerBridge'
 
 // Application generation uses this budget for both reasoning and source on every attempt.
 export const DEEPSEEK_GENERATION_MAX_TOKENS: number = 32768
@@ -109,18 +108,10 @@ const UI_NEEDS_PROMPT = "Extract only UI needs required by the request. Return a
  * output" the way just stopping cold would.
  */
 const MAX_TOOL_ROUNDS = 4
-
-/** One function call as it streams in: id and name arrive once, arguments in fragments. */
-class ToolCallAccumulator {
-  id: string = ''
-  name: string = ''
-  arguments: string = ''
-}
-
-/** How a request offers the tools: callable, defined but not callable, or not sent at all. */
-const TOOLS_AUTO = 'auto'
-const TOOLS_NONE = 'none'
-const TOOLS_OFF = 'off'
+/** Said once the tool rounds are used up, before the request that may no longer call a tool. */
+const LOOKUPS_OVER = 'The lookup budget is used up. Do not call or write out any tool call. ' +
+  'Write the complete program now from the results you already have; where something is still unknown, ' +
+  'use what the catalogue offers and show the limitation in the app.'
 
 /** A side call's reply and why the model stopped ("length" when the token limit ended it, "stop" when it ended it itself, "" unknown). */
 export class SideAnswer {
@@ -140,61 +131,6 @@ export class SideCall {
   cachedTokens: number = 0
   outputTokens: number = 0
   ok: boolean = true
-}
-
-/** What one HTTP request/response cycle produced. */
-class StreamTurn {
-  content: string = ''
-  reasoning: string = ''
-  finishReason: string = ''
-  toolCalls: ToolCallAccumulator[] = []
-  inputTokens: number = 0
-  outputTokens: number = 0
-  cacheHitTokens: number = 0
-  timing: TurnTiming = new TurnTiming()
-}
-
-function plainMessage(role: string, content: string): Record<string, Object> {
-  let m: Record<string, Object> = {}
-  m['role'] = role
-  m['content'] = content
-  return m
-}
-
-/** The assistant turn that asked for tools, replayed so the model sees its own request. */
-/**
- * The assistant turn that asked for tools, replayed before their results. Its
- * reasoning goes back with it: DeepSeek's thinking-mode guide requires every
- * earlier turn's reasoning_content on requests that carry `tools`, and says
- * leaving it out is an API error. deepseek-flash has not enforced that so far,
- * which is how this went unnoticed.
- */
-function assistantToolCallMessage(toolCalls: ToolCallAccumulator[], reasoning: string): Record<string, Object> {
-  let calls: Record<string, Object>[] = []
-  for (let tc of toolCalls) {
-    let fn: Record<string, Object> = {}
-    fn['name'] = tc.name
-    fn['arguments'] = tc.arguments
-    let call: Record<string, Object> = {}
-    call['id'] = tc.id
-    call['type'] = 'function'
-    call['function'] = fn
-    calls.push(call)
-  }
-  let m: Record<string, Object> = {}
-  m['role'] = 'assistant'
-  m['content'] = ''
-  if (reasoning.length > 0) { m['reasoning_content'] = reasoning }
-  m['tool_calls'] = calls
-  return m
-}
-
-function toolResultMessage(toolCallId: string, content: string): Record<string, Object> {
-  let m: Record<string, Object> = {}
-  m['role'] = 'tool'
-  m['tool_call_id'] = toolCallId
-  m['content'] = content
-  return m
 }
 
 function needParameter(description: string): Record<string, Object> {
@@ -529,7 +465,6 @@ export type ProgressCallback = (progress: GenerateProgress) => void
 function noProgress(_progress: GenerateProgress): void {}
 
 export class DeepSeekEngine {
-  private client: http.HttpRequest | null = null
   private progress: GenerateProgress = new GenerateProgress()
   private onProgress: ProgressCallback = noProgress
   private generating: boolean = false
@@ -538,16 +473,11 @@ export class DeepSeekEngine {
   private activeOperations: DeepSeekEngine[] = []
   private generationVersion: number = 0
   private sideCallsVersion: number = 0
-  private buffer: string = ''
-  private rawBody: string = ''
-  private text: string = ''
   private inputTokens: number = 0
   private outputTokens: number = 0
   private cacheHitTokens: number = 0
   private finishReason: string = ''
   private thinking: boolean = false
-  private uiToolOffered: boolean = true
-  private searchToolOffered: boolean = false
   private toolRounds: number = 0
   // Reasoning arrives as its own delta field and is billed as output, so a
   // thinking model looks like a long silence followed by an impossibly fast
@@ -604,13 +534,13 @@ export class DeepSeekEngine {
       if (worker.ownerCancellation !== undefined) { this.sideCallOwners.set(call, worker.ownerCancellation) }
     }
   }
-  private recordSideCall(purpose: string, startedAt: number, turn: StreamTurn | null): void {
+  private recordSideCall(purpose: string, startedAt: number, turn: DealerReply | null): void {
     let call = new SideCall()
     call.purpose = purpose
     call.ms = Date.now() - startedAt
     if (turn !== null) {
       call.inputTokens = turn.inputTokens
-      call.cachedTokens = turn.cacheHitTokens
+      call.cachedTokens = turn.cachedTokens
       call.outputTokens = turn.outputTokens
     } else {
       call.ok = false
@@ -636,9 +566,6 @@ export class DeepSeekEngine {
       let interrupted = new Promise<T>((_resolve, reject): void => {
         unsubscribe = worker.operationCancellation.onCancel((): void => {
           reject(cancellationError())
-          // This is the only place that reacts to a cancel() coming from
-          // anywhere but stop() (e.g. the finally below, or a future caller).
-          worker.disposeClient()
         })
       })
 
@@ -662,9 +589,6 @@ export class DeepSeekEngine {
       worker.operationCancellation.cancel()
       worker.onProgress = noProgress
       worker.generating = false
-      // Belt and braces: even if no cancel() callback fired (e.g. a synchronous
-      // throw before `interrupted` was attached), the client is destroyed here.
-      worker.disposeClient()
       this.activeOperations = this.activeOperations.filter((item: DeepSeekEngine): boolean => item !== worker)
     }
   }
@@ -701,187 +625,164 @@ export class DeepSeekEngine {
     this.onProgress(this.progress)
   }
 
+  /**
+   * The program, as a dealer session: up to MAX_TOOL_ROUNDS steps that may call the tools, then one that may not.
+   *
+   * That last step forces a real answer out of what the model already has: without it a model still refining its search on
+   * the last allowed round ends with nothing ("produced empty output"). The tools stay defined but tool_choice is "none",
+   * and a plain message says the lookups are over. Dropping the tools instead left a model mid-plan with a tool it still
+   * wanted and no way to call it, and twice in 30 benchmark runs it wrote the call out as DSML markup in place of a
+   * program, losing the attempt.
+   */
   private async generateRounds(request: GenerateRequest, onToken: TokenCallback): Promise<GenerateResult> {
-
-    this.text = ''
     this.inputTokens = 0
     this.outputTokens = 0
     this.cacheHitTokens = 0
     this.finishReason = ''
     throwIfCancelled(this.operationCancellation)
     this.generating = true
-    this.uiToolOffered = request.uiTool
     this.toolRounds = 0
     this.startedAt = Date.now()
     this.firstAnyAt = 0
     this.firstContentAt = 0
-
     let canSearch = settings.hasExaKey()
-    let searches = 0
     console.info('VERA-SEARCH-GATE canSearch=' + canSearch.toString())
-
-    let messages: Record<string, Object>[] = []
-    if (request.systemPrompt.length > 0) {
-      // Prepended, not appended -- see SEARCH_NOTE_GEN's own comment for why placement mattered
-      // in practice, not just wording.
-      let systemPrompt = (canSearch ? SEARCH_NOTE_GEN : '') + request.systemPrompt
-      messages.push(plainMessage('system', systemPrompt))
-    }
-    // Mirrors LlamaEngine.buildPrompt: an existing program is replayed as the
-    // assistant's own last turn, so the model edits it instead of restarting.
-    if (request.previousSource.length > 0 && request.repairByEdit) {
-      // The repair prompt itself says how to write the edits (VeraRepair).
-      messages.push(plainMessage('assistant', request.previousSource))
-      messages.push(plainMessage('user', request.userPrompt))
-    } else if (request.previousSource.length > 0) {
-      messages.push(plainMessage('assistant', request.previousSource))
-      messages.push(plainMessage('user', 'Return a complete replacement of the program above. Preserve unrelated behavior and compatible state field names and types. ' +
-        'Use source code only, without a patch, explanation, or continuation. Apply this request and any repair diagnostics: ' + request.userPrompt))
-    } else {
-      messages.push(plainMessage('user', request.userPrompt))
-    }
-
+    let searches = 0
     let round = 0
-    let cachedTokens = 0
-    let turn: StreamTurn = new StreamTurn()
-    let stillAsking = false
-    while (round < MAX_TOOL_ROUNDS) {
-      throwIfCancelled(this.operationCancellation)
-      round++
-      this.searchToolOffered = canSearch && searches < MAX_SEARCHES_GEN
-      this.progress.round = round
-      this.report('request')
-      try {
-        // An edit repair fixes diagnostics in a program whose lookups are done;
-        // offered tools, the model re-ran a search it already had (egg-3, 5 s).
-        // Defined but not callable, so the cached prompt prefix still matches.
-        turn = await this.streamOnce(messages, request.temperature, request.maxTokens, onToken,
-          request.repairByEdit || request.toolsOff ? TOOLS_NONE : TOOLS_AUTO, 'gen', round)
-      } catch (e) {
-        this.generating = false
-        throw e as Error
+    // An edit repair fixes diagnostics in a program whose lookups are done; offered tools, the model re-ran a search it
+    // already had (egg-3, 5 s). Defined but not callable, so the cached prompt prefix still matches.
+    let noTools = request.repairByEdit || request.toolsOff
+    let tool = async (name: string, args: Record<string, Object>): Promise<string> => {
+      if (name === SEARCH_TOOL_NAME) {
+        // One round can ask for several searches; the budget counts each call, not each round.
+        if (searches >= MAX_SEARCHES_GEN) { return SEARCH_BUDGET_USED }
+        searches++
       }
-      throwIfCancelled(this.operationCancellation)
-      this.inputTokens = this.inputTokens + turn.inputTokens
-      this.outputTokens = this.outputTokens + turn.outputTokens
-      this.cacheHitTokens = turn.cacheHitTokens
-      cachedTokens += turn.cacheHitTokens
-      this.finishReason = turn.finishReason
-      if (turn.finishReason !== 'tool_calls' || turn.toolCalls.length === 0) {
-        this.text += turn.content
-        stillAsking = false
-        break
+      return this.runToolCall(name, args, request, round)
+    }
+    let session: DealerSession | null = null
+    try {
+      session = dealer.session('gen', this.watchTokens(onToken))
+      if (request.systemPrompt.length > 0) {
+        // Prepended, not appended -- see SEARCH_NOTE_GEN's own comment for why placement mattered in practice, not just wording.
+        session.system((canSearch ? SEARCH_NOTE_GEN : '') + request.systemPrompt)
       }
-      stillAsking = true
-      this.toolRounds = this.toolRounds + 1
-      messages.push(assistantToolCallMessage(turn.toolCalls, turn.reasoning))
-      let toolsStartedAt = Date.now()
-      let toolNames: string[] = []
-      // The calls of one round are independent: run them together and answer
-      // in the order they were asked.
-      let pendingResults: Promise<Record<string, Object>>[] = []
-      for (let call of turn.toolCalls) {
-        throwIfCancelled(this.operationCancellation)
-        toolNames.push(call.name)
-        if (call.name === SEARCH_TOOL_NAME) {
-          // One round can ask for several searches; the budget counts each call, not each round.
-          if (searches >= MAX_SEARCHES_GEN) {
-            pendingResults.push(Promise.resolve(toolResultMessage(call.id, SEARCH_BUDGET_USED)))
-            continue
-          }
-          searches++
+      let input = request.userPrompt
+      if (request.previousSource.length > 0) {
+        // Mirrors LlamaEngine.buildPrompt: an existing program is replayed as the assistant's own last turn, so the model
+        // edits it instead of restarting. An edit repair's prompt itself says how to write the edits (VeraRepair).
+        session.assistant(request.previousSource)
+        if (!request.repairByEdit) {
+          input = 'Return a complete replacement of the program above. Preserve unrelated behavior and compatible state field names and types. ' +
+            'Use source code only, without a patch, explanation, or continuation. Apply this request and any repair diagnostics: ' + request.userPrompt
         }
-        pendingResults.push(Promise.resolve().then((): Promise<Record<string, Object>> => this.runToolCall(call, request, round)))
       }
-      let results = await Promise.all(pendingResults)
-      throwIfCancelled(this.operationCancellation)
-      for (let r of results) { messages.push(r) }
-      logStep('tools', toolsStartedAt, 'src=gen round=' + round.toString() + ' calls=' + toolNames.join(','))
-    }
-
-    // MAX_TOOL_ROUNDS was reached while the model was still asking for more:
-    // without this, its last round of tool results are computed and pushed
-    // to `messages` but never sent back, and the generation ends with
-    // nothing -- "produced empty output" -- even though good answers were
-    // sitting right there. One last request forces a real answer out of what
-    // it already has: the tools stay defined but tool_choice is "none", and a
-    // plain instruction says the lookups are over. Dropping the tools instead
-    // left a model mid-plan with a tool it still wanted and no way to call it,
-    // and twice in 30 benchmark runs it wrote the call out as DSML markup in
-    // place of a program, losing the attempt.
-    // TODO: belongs in a proper harness -- a lookup budget the model is told
-    // about up front, not a cut-off it discovers in the last round.
-    throwIfCancelled(this.operationCancellation)
-    if (stillAsking) {
-      this.progress.round = round + 1
-      this.report('request')
-      messages.push(plainMessage('user', 'The lookup budget is used up. Do not call or write out any tool call. ' +
-        'Write the complete program now from the results you already have; where something is still unknown, ' +
-        'use what the catalogue offers and show the limitation in the app.'))
-      try {
-        let final = await this.streamOnce(messages, request.temperature, request.maxTokens, onToken, TOOLS_NONE, 'gen', round + 1)
+      session.submit(input)
+      let cachedTokens = 0
+      let text = ''
+      let last = false
+      while (!last) {
         throwIfCancelled(this.operationCancellation)
-        this.inputTokens = this.inputTokens + final.inputTokens
-        this.outputTokens = this.outputTokens + final.outputTokens
-        cachedTokens += final.cacheHitTokens
-        this.finishReason = final.finishReason
-        this.text += final.content
-      } catch (e) {
-        this.generating = false
-        throw e as Error
+        round++
+        last = noTools || round > MAX_TOOL_ROUNDS
+        let step = new DealerStep()
+        step.maxTokens = request.maxTokens
+        step.thinking = this.thinking
+        step.temperature = request.temperature
+        step.tools = toolSchemas(request.uiTool, canSearch && searches < MAX_SEARCHES_GEN).map(schemaName)
+        step.toolChoice = last ? 'none' : ''
+        if (round > MAX_TOOL_ROUNDS) { session.user(LOOKUPS_OVER) }
+        this.progress.round = round
+        this.report('request')
+        let turn = await this.sent(session.step(step, tool, this.operationCancellation))
+        this.inputTokens += turn.inputTokens
+        this.outputTokens += turn.outputTokens
+        this.cacheHitTokens = turn.cachedTokens
+        cachedTokens += turn.cachedTokens
+        this.finishReason = turn.finishReason
+        text = turn.text
+        if (turn.complete) { break }
+        this.toolRounds++
       }
+      let result = new GenerateResult()
+      // Edits are parsed by the caller; a fence around one block must not cut the rest.
+      result.text = request.repairByEdit ? text.trim() : extractVeraSource(text)
+      result.inputTokens = this.inputTokens
+      result.outputTokens = this.outputTokens
+      result.cacheHitTokens = cachedTokens
+      result.finishReason = this.finishReason
+      result.prefillMs = this.lastPrefillMs()
+      result.thinkMs = this.lastThinkMs()
+      result.toolRounds = this.toolRounds
+      return result
+    } finally {
+      this.generating = false
+      if (session !== null) { session.close() }
     }
-
-    this.generating = false
-    let result = new GenerateResult()
-    // Edits are parsed by the caller; a fence around one block must not cut the rest.
-    result.text = request.repairByEdit ? this.text.trim() : extractVeraSource(this.text)
-    result.inputTokens = this.inputTokens
-    result.outputTokens = this.outputTokens
-    result.cacheHitTokens = cachedTokens
-    result.finishReason = this.finishReason
-    result.prefillMs = this.lastPrefillMs()
-    result.thinkMs = this.lastThinkMs()
-    result.toolRounds = this.toolRounds
-    return result
   }
 
-  /** Runs one discovery call of a tool round and returns its tool message. */
-  private async runToolCall(call: ToolCallAccumulator, request: GenerateRequest,
-      round: number): Promise<Record<string, Object>> {
-    throwIfCancelled(this.operationCancellation)
-    let need = ''
-    let query = ''
-    try {
-      let args = JSON.parse(call.arguments) as Record<string, Object>
-      let n = args['need']
-      if (typeof n === 'string') { need = n as string }
-      let q = args['query']
-      if (typeof q === 'string') { query = q as string }
-    } catch (_e) {
-      // Malformed arguments: search with nothing, which finds nothing --
-      // the tool result below tells the model that plainly rather than
-      // dropping its call silently.
+  /** Times the first output and the program's first text, and passes the text on. */
+  private watchTokens(onToken: TokenCallback): DealerWatch {
+    let watch = new DealerWatch()
+    let sawAny = (): void => { if (this.firstAnyAt === 0) { this.firstAnyAt = Date.now() } }
+    watch.onText = (piece: string): void => {
+      if (isCancelled(this.operationCancellation)) { return }
+      sawAny()
+      if (this.firstContentAt === 0) { this.firstContentAt = Date.now() }
+      onToken(piece)
     }
-    this.progress.tool = call.name
+    watch.onReasoning = (_piece: string): void => {
+      if (isCancelled(this.operationCancellation)) { return }
+      sawAny()
+      if (this.progress.phase !== 'thinking') { this.report('thinking') }
+    }
+    watch.onToolStarted = (_name: string): void => { sawAny() }
+    return watch
+  }
+
+  /** A request's reply, its end noted in the service status; a failure says what the provider answered. */
+  private async sent(running: Promise<DealerReply>): Promise<DealerReply> {
+    try {
+      let reply = await running
+      throwIfCancelled(this.operationCancellation)
+      noteService(SERVICE_DEEPSEEK, true)
+      return reply
+    } catch (e) {
+      throwIfCancelled(this.operationCancellation)
+      let failure = e as DealerError
+      if (failure.httpCode > 0) {
+        noteService(SERVICE_DEEPSEEK, false, httpFailure(failure.httpCode, failure.httpBody))
+        throw new Error(httpErrorMessage(failure.httpCode, failure.httpBody))
+      }
+      noteService(SERVICE_DEEPSEEK, false, failure.message)
+      throw new Error(settings.providerLabel() + ' request failed: ' + failure.message)
+    }
+  }
+
+  /** Runs one discovery call of a tool round: its result, as the model reads it. */
+  private async runToolCall(name: string, args: Record<string, Object>, request: GenerateRequest, round: number): Promise<string> {
+    throwIfCancelled(this.operationCancellation)
+    let need = typeof args['need'] === 'string' ? args['need'] as string : ''
+    let query = typeof args['query'] === 'string' ? args['query'] as string : ''
+    this.progress.tool = name
     this.progress.need = need
     this.report('tool')
     throwIfCancelled(this.operationCancellation)
     let callStartedAt = Date.now()
-    if (call.name === INTENT_TOOL_NAME || call.name === SDK_TOOL_NAME) {
-      let result = await discoveryToolResult(call.name, need, round, false, this.operationCancellation)
+    if (name === INTENT_TOOL_NAME || name === SDK_TOOL_NAME) {
+      let result = await discoveryToolResult(name, need, round, false, this.operationCancellation)
       throwIfCancelled(this.operationCancellation)
-      traceTool('gen', round, call.name, need, callStartedAt, result)
-      return toolResultMessage(call.id, result)
+      traceTool('gen', round, name, need, callStartedAt, result)
+      return result
     }
-    if (call.name === SEARCH_TOOL_NAME) {
+    if (name === SEARCH_TOOL_NAME) {
       console.info('VERA-SEARCH-TOOL round=' + round.toString() + ' query="' + query + '"')
       let found = await webSearch(query, SEARCH_CHARS, this.operationCancellation)
       throwIfCancelled(this.operationCancellation)
-      traceTool('gen', round, call.name, query, callStartedAt, found)
-      return toolResultMessage(call.id, found)
+      traceTool('gen', round, name, query, callStartedAt, found)
+      return found
     }
-    if (call.name === UI_TOOL_NAME) {
+    if (name === UI_TOOL_NAME) {
       let shown = new Set<string>(request.uiSelected)
       let names: string[] = []
       let note = 'No further component matched. Use what the list already offers.'
@@ -902,10 +803,10 @@ export class DeepSeekEngine {
         names.join(', ') + ']')
       let uiResult = uiResultsJson(names, note)
       noteTool(UI_TOOL_NAME, need, Date.now() - callStartedAt, true, 'found ' + names.length.toString() + (names.length > 0 ? ': ' + names.join(', ') : ''))
-      traceTool('gen', round, call.name, need, callStartedAt, uiResult)
-      return toolResultMessage(call.id, uiResult)
+      traceTool('gen', round, name, need, callStartedAt, uiResult)
+      return uiResult
     }
-    return toolResultMessage(call.id, 'Unknown discovery tool.')
+    return 'Unknown discovery tool.'
   }
 
   /**
@@ -940,9 +841,6 @@ export class DeepSeekEngine {
       onText: (soFar: string) => void, thinking: boolean): Promise<string | null> {
     throwIfCancelled(this.operationCancellation)
     if (!settings.hasApiKey()) { return null }
-    let messages: Record<string, Object>[] = []
-    messages.push(plainMessage('system', systemPrompt))
-    messages.push(plainMessage('user', userPrompt))
     let savedThinking = this.thinking
     // Off, except for the last try at a plan when the quick ones could not be used (VeraCompose.ets's usablePlan).
     this.thinking = thinking
@@ -953,15 +851,15 @@ export class DeepSeekEngine {
       let soFar = ''
       // A plan of fourteen figures (Shared costs: each friend's total and balance) runs past 1500 tokens and was cut off three times
       // over, the thinking try spending all of its 6000 on reasoning; the limit is a ceiling, not a cost.
-      let turn = await this.streamOnce(messages, 0, thinking ? 12000 : 3000, (token: string): void => {
+      let turn = await this.askOnce('sketch', systemPrompt, userPrompt, 0, thinking ? 12000 : 3000, (token: string): void => {
         if (isCancelled(this.operationCancellation)) { return }
         soFar += token
         onText(soFar)
-      }, TOOLS_OFF, 'sketch', 1)
+      })
       throwIfCancelled(this.operationCancellation)
       console.info('VERA-COMPOSE sketch ms=' + (Date.now() - startedAt).toString())
       this.recordSideCall(thinking ? 'Plan of needs, thinking' : 'Plan of needs', startedAt, turn)
-      return turn.content
+      return turn.text
     } catch (e) {
       throwIfCancelled(this.operationCancellation)
       console.warn('VERA-COMPOSE sketch failed: ' + (e as Error).message)
@@ -986,19 +884,16 @@ export class DeepSeekEngine {
   private async extractUiNeedsInternal(userPrompt: string): Promise<string[] | null> {
     throwIfCancelled(this.operationCancellation)
     if (!settings.hasApiKey()) { return null }
-    let messages: Record<string, Object>[] = []
-    messages.push(plainMessage('system', UI_NEEDS_PROMPT))
-    messages.push(plainMessage('user', userPrompt))
     let savedThinking = this.thinking
     this.thinking = false
     throwIfCancelled(this.operationCancellation)
     this.generating = true
     let startedAt = Date.now()
     try {
-      let turn = await this.streamOnce(messages, 0, 300, (_token: string): void => {}, TOOLS_OFF, 'uineeds', 1)
+      let turn = await this.askOnce('uineeds', UI_NEEDS_PROMPT, userPrompt, 0, 300, (_token: string): void => {})
       throwIfCancelled(this.operationCancellation)
       this.recordSideCall('Pick the UI components', startedAt, turn)
-      let text = extractVeraSource(turn.content)
+      let text = extractVeraSource(turn.text)
       let start = text.indexOf('[')
       let end = text.lastIndexOf(']')
       if (start < 0 || end <= start) { return null }
@@ -1055,9 +950,6 @@ export class DeepSeekEngine {
       purpose: string, thinking: boolean): Promise<SideAnswer> {
     throwIfCancelled(this.operationCancellation)
     if (!settings.hasApiKey()) { return new SideAnswer(null, '') }
-    let messages: Record<string, Object>[] = []
-    messages.push(plainMessage('system', systemPrompt))
-    messages.push(plainMessage('user', userPrompt))
     let savedThinking = this.thinking
     // Off, except for the agent's last try at a section that failed without it (agent/AgentCustom.ets).
     this.thinking = thinking
@@ -1065,11 +957,11 @@ export class DeepSeekEngine {
     this.generating = true
     let startedAt = Date.now()
     try {
-      let turn = await this.streamOnce(messages, 0.2, maxTokens, (_token: string): void => {}, TOOLS_OFF, 'template', 1)
+      let turn = await this.askOnce('template', systemPrompt, userPrompt, 0.2, maxTokens, (_token: string): void => {})
       throwIfCancelled(this.operationCancellation)
       this.recordSideCall(purpose, startedAt, turn)
       console.info('VERA-TEMPLATE-CONTENT ms=' + (Date.now() - startedAt).toString())
-      return new SideAnswer(extractVeraSource(turn.content), turn.finishReason)
+      return new SideAnswer(extractVeraSource(turn.text), turn.finishReason)
     } catch (e) {
       throwIfCancelled(this.operationCancellation)
       this.recordSideCall(purpose, startedAt, null)
@@ -1084,258 +976,30 @@ export class DeepSeekEngine {
   stop(cancellation?: OperationCancellation): void {
     for (let worker of this.activeOperations.slice()) {
       if (cancellation === undefined || worker.ownerCancellation === cancellation) {
-        // Cancelling rejects the worker's `interrupted` promise in runOperation,
-        // and that callback also disposes the client. Disposing here as well
-        // makes stop() self-contained and means cleanup does not silently stop
-        // happening if the callback is ever changed. disposeClient() is
-        // idempotent, so the second call is a no-op.
+        // Rejects the worker's `interrupted` promise in runOperation and stops its call to dealer.
         worker.operationCancellation.cancel()
-        worker.disposeClient()
       }
     }
   }
 
-  /**
-   * Destroy this worker's in-flight HTTP client, if it has one, and forget it.
-   *
-   * Idempotent: safe to call more than once, and from more than one place.
-   * The client is forgotten (this.client = null) BEFORE it is destroyed, so
-   * cleanup() -- which guards on identity to protect a newer round's client
-   * -- becomes a no-op for the stale one. off('dataReceive') is what actually
-   * stops a cancelled generation from continuing to feed tokens into state
-   * that will be discarded.
-   */
-  private disposeClient(): void {
-    let client = this.client
-    this.client = null
-    if (client === null) { return }
-    try { client.off('dataReceive') } catch (_e) {}
-    try { client.destroy() } catch (_e) {}
-  }
-
-  private cleanup(client: http.HttpRequest): void {
-    // A streamOnce's finally must not destroy a client a later round installed.
-    if (this.client !== client) { return }
-    this.disposeClient()
-  }
-
-  /** One request/response cycle: sends `messages`, returns what streamed back. */
-  private async streamOnce(messages: Record<string, Object>[], temperature: number,
-      maxTokens: number, onToken: TokenCallback, tools: string, src: string, round: number): Promise<StreamTurn> {
+  /** One request without tools: a system and a user message. */
+  private async askOnce(src: string, system: string, user: string, temperature: number, maxTokens: number,
+      onToken: TokenCallback): Promise<DealerReply> {
     throwIfCancelled(this.operationCancellation)
-    let key = settings.getApiKey()
-    this.buffer = ''
-    this.rawBody = ''
-    let turn = new StreamTurn()
-    let pending: Map<number, ToolCallAccumulator> = new Map<number, ToolCallAccumulator>()
-
-    let client = http.createHttp()
-    this.client = client
-    let decoder = util.TextDecoder.create('utf-8')
-
-    client.on('dataReceive', (chunk: ArrayBuffer): void => {
-      if (isCancelled(this.operationCancellation) || this.client !== client) { return }
-      let piece = ''
-      try {
-        piece = decoder.decodeToString(new Uint8Array(chunk), { stream: true })
-      } catch (e) {
-        console.error('Stream decode failed: ' + (e as Error).message)
-        return
-      }
-      this.rawBody += piece
-      this.feed(piece, turn, pending, onToken)
-    })
-
-    let code = 0
-    let body = this.buildBody(messages, temperature, maxTokens, tools)
-    turn.timing.bodyChars = body.length
-    turn.timing.sentAt = Date.now()
-    try {
-      throwIfCancelled(this.operationCancellation)
-      let header: Record<string, string> = {}
-      header['Content-Type'] = 'application/json'
-      header['Accept'] = 'text/event-stream'
-      header['Authorization'] = 'Bearer ' + key
-      code = await client.requestInStream(settings.getBaseUrl() + '/chat/completions', {
-        method: http.RequestMethod.POST,
-        header: header,
-        extraData: body,
-        connectTimeout: 15000,
-        readTimeout: 300000
-      })
-      throwIfCancelled(this.operationCancellation)
-    } catch (e) {
-      throwIfCancelled(this.operationCancellation)
-      noteService(SERVICE_DEEPSEEK, false, (e as Error).message)
-      throw new Error(settings.providerLabel() + ' request failed: ' + (e as Error).message)
-    } finally {
-      this.cleanup(client)
-    }
-    throwIfCancelled(this.operationCancellation)
-    if (code !== 200) {
-      noteService(SERVICE_DEEPSEEK, false, httpFailure(code, this.rawBody))
-      throw new Error(httpErrorMessage(code, this.rawBody))
-    }
-    noteService(SERVICE_DEEPSEEK, true)
-
-    let toolCalls: ToolCallAccumulator[] = []
-    pending.forEach((tc: ToolCallAccumulator) => { toolCalls.push(tc) })
-    turn.toolCalls = toolCalls
-    turn.timing.endAt = Date.now()
-    turn.timing.finishReason = turn.finishReason
-    turn.timing.toolCalls = toolCalls.length
-    logTurn(src, round, turn.timing)
-    let calls: Object[] = []
-    for (let tc of toolCalls) {
-      let c: Record<string, Object> = {}
-      c['name'] = tc.name
-      c['arguments'] = tc.arguments
-      calls.push(c)
-    }
-    traceTurn(src, round, turn.timing, turn.reasoning, turn.content, calls, tools === TOOLS_AUTO)
-    return turn
-  }
-
-  private buildBody(messages: Record<string, Object>[], temperature: number,
-      maxTokens: number, tools: string): string {
-    let payload: Record<string, Object> = {}
-    payload['model'] = settings.getModel()
-    payload['messages'] = messages
-    payload['stream'] = true
-    // Without this the streamed response carries no token counts at all.
-    let streamOptions: Record<string, Object> = {}
-    streamOptions['include_usage'] = true
-    payload['stream_options'] = streamOptions
-    // `thinking` and `reasoning_effort` are DeepSeek-only request fields; a
-    // plain OpenAI-compatible endpoint does not know them, so they are sent only
-    // when the configured base URL is DeepSeek's (SettingsStore.isDeepSeek).
-    if (settings.isDeepSeek()) {
-      let thinking: Record<string, Object> = {}
-      thinking['type'] = this.thinking ? 'enabled' : 'disabled'
-      payload['thinking'] = thinking
-      // Reasoning is most of a generation's time; see DEFAULT_REASONING_EFFORT.
-      if (this.thinking) { payload['reasoning_effort'] = settings.getReasoningEffort() }
-    } else {
-      // Other OpenAI-compatible providers (dashscope/glm-5.2, OpenAI, ...).
-      // glm-5.2 reasons by default and, with the large max_tokens a generation
-      // uses, will stream reasoning for many minutes and not finish -- seen live
-      // as a build stuck on "thinking...". The abc-agent config that drives the
-      // same model bounds it two ways: reasoning_effort (OpenAI-standard, caps
-      // thinking when it is on) and enable_thinking (the dashscope/glm switch
-      // that turns reasoning off entirely for the fast side calls that do not
-      // need it). Endpoints that do not know either field ignore it.
-      if (this.thinking) {
-        payload['reasoning_effort'] = settings.getReasoningEffort()
-      } else {
-        payload['enable_thinking'] = false
-      }
-    }
-    payload['temperature'] = temperature
-    payload['max_tokens'] = maxTokens
-    // TOOLS_NONE is the forced final round (generate()): the model still sees
-    // the tools it was using but cannot call them, so it answers with the
-    // results it already has. TOOLS_OFF is a request that never had tools.
-    if (tools !== TOOLS_OFF) { payload['tools'] = toolSchemas(this.uiToolOffered, this.searchToolOffered) }
-    if (tools === TOOLS_NONE) { payload['tool_choice'] = 'none' }
-    return JSON.stringify(payload)
-  }
-
-  /**
-   * Accumulate stream text and hand over every complete line. A chunk can end
-   * mid-line, so the tail stays in the buffer until the next chunk arrives.
-   */
-  private feed(piece: string, turn: StreamTurn, pending: Map<number, ToolCallAccumulator>,
-      onToken: TokenCallback): void {
-    this.buffer += piece
-    let nl = this.buffer.indexOf('\n')
-    while (nl >= 0) {
-      if (isCancelled(this.operationCancellation)) { return }
-      let line = this.buffer.substring(0, nl)
-      this.buffer = this.buffer.substring(nl + 1)
-      this.handleLine(line.trim(), turn, pending, onToken)
-      nl = this.buffer.indexOf('\n')
-    }
-  }
-
-  private handleLine(line: string, turn: StreamTurn, pending: Map<number, ToolCallAccumulator>,
-      onToken: TokenCallback): void {
-    if (isCancelled(this.operationCancellation)) { return }
-    if (line.length === 0 || !line.startsWith('data:')) { return }
-    let payload = line.substring(5).trim()
-    if (payload.length === 0 || payload === '[DONE]') { return }
-    let obj: Record<string, Object>
-    try {
-      obj = JSON.parse(payload) as Record<string, Object>
-    } catch (_e) {
-      // A non-SSE body (an error JSON) also arrives here; rawBody keeps it.
-      return
-    }
-
-    let choices = obj['choices'] as Object[]
-    if (choices !== null && choices !== undefined && choices.length > 0) {
-      let choice = choices[0] as Record<string, Object>
-      let delta = choice['delta'] as Record<string, Object>
-      if (delta !== null && delta !== undefined) {
-        let reasoning = delta['reasoning_content']
-        if (typeof reasoning === 'string' && (reasoning as string).length > 0) {
-          turn.timing.saw('reasoning')
-          turn.reasoning += reasoning as string
-          if (this.firstAnyAt === 0) { this.firstAnyAt = Date.now() }
-          if (this.progress.phase !== 'thinking') { this.report('thinking') }
-          if (isCancelled(this.operationCancellation)) { return }
-        }
-        let content = delta['content']
-        if (typeof content === 'string') {
-          let token = content as string
-          if (token.length > 0) {
-            turn.timing.saw('content')
-            if (this.firstAnyAt === 0) { this.firstAnyAt = Date.now() }
-            if (this.firstContentAt === 0) { this.firstContentAt = Date.now() }
-            turn.content += token
-            onToken(token)
-          }
-        }
-        // A tool call streams in fragments keyed by index: id and name once,
-        // arguments piece by piece, reassembled here before it's ever parsed.
-        let toolCalls = delta['tool_calls'] as Object[]
-        if (toolCalls !== null && toolCalls !== undefined) {
-          turn.timing.saw('tool')
-          if (this.firstAnyAt === 0) { this.firstAnyAt = Date.now() }
-          for (let raw of toolCalls) {
-            let tc = raw as Record<string, Object>
-            let index = tc['index'] as number
-            let acc = pending.get(index)
-            if (acc === undefined) {
-              acc = new ToolCallAccumulator()
-              pending.set(index, acc!)
-            }
-            let id = tc['id']
-            if (typeof id === 'string' && (id as string).length > 0) { acc!.id = id as string }
-            let fn = tc['function'] as Record<string, Object>
-            if (fn !== null && fn !== undefined) {
-              let name = fn['name']
-              if (typeof name === 'string' && (name as string).length > 0) { acc!.name = name as string }
-              let args = fn['arguments']
-              if (typeof args === 'string') { acc!.arguments = acc!.arguments + (args as string) }
-            }
-          }
-        }
-      }
-      let reason = choice['finish_reason']
-      if (typeof reason === 'string') { turn.finishReason = reason as string }
-    }
-
-    let usage = obj['usage'] as Record<string, Object>
-    if (usage !== null && usage !== undefined) {
-      turn.timing.readUsage(usage)
-      let input = usage['prompt_tokens']
-      if (typeof input === 'number') { turn.inputTokens = input as number }
-      let output = usage['completion_tokens']
-      if (typeof output === 'number') { turn.outputTokens = output as number }
-      let cached = usage['prompt_cache_hit_tokens']
-      if (typeof cached === 'number') { turn.cacheHitTokens = cached as number }
-    }
+    let step = new DealerStep()
+    step.maxTokens = maxTokens
+    step.thinking = this.thinking
+    step.temperature = temperature
+    return this.sent(dealer.ask(src, system, [new DealerMessage('user', user)], step, this.watchTokens(onToken),
+      this.operationCancellation))
   }
 }
+
+function schemaName(schema: Record<string, Object>): string {
+  return (schema['function'] as Record<string, Object>)['name'] as string
+}
+
+// Every tool Generate and the chat may offer; a step names the ones it does (DealerStep.tools).
+dealer.defineTools(toolSchemas(true, true))
 
 export const deepseek: DeepSeekEngine = new DeepSeekEngine()
