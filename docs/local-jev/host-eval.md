@@ -380,3 +380,32 @@ guard unchanged) measured on the phone: 34.8 s and 36.1 s for the tip body's
 groups' length spread pads more rows to the group max and the attention's
 O(n^2) cost on the padded length outweighs the weight-stream amortization.
 Reverted with the measurement; batch 8 is the optimum for this body shape.
+
+## The depth sweep completes: 4 unfrozen layers is the optimum (2026-12-01)
+
+The third training pass (--unfreeze 8, encoder-lr 5e-6, the fresh 626-pair
+set, 54.9M trainable params) lands at **74% held-out** (188/255) — a tie with
+the deployed 4-layer model's 75% (169/224), with per-type moves in both
+directions (whose 60->86%, effect 50->67%; moment 88->67%, written 82->73%).
+The sweep: head-only 68% -> 4 layers 75% -> 8 layers 74%. The data (626 pairs)
+is now the binding constraint, not the trainable surface — the 8-layer model
+is not deployed; the next quality step needs roughly double the recorded pairs
+before deeper unfreezing can show its value.
+
+## The speed sweep: three levers measured, the wall is elsewhere (2026-12-01)
+
+Three independent optimizations of the local forward, each measured on the
+phone on the tip body (baseline 26.8-27.2 s for 19 questions):
+
+- **Batch 16** (MAX_BATCH_QUESTIONS 8 -> 16): 34.8/36.1 s — a ~30% regression
+  (padding waste outweighs amortization). Reverted; batch 8 is the optimum.
+- **SDOT** (the vendored candle's NEON dot had a literal `TODO: dotprod`;
+  patched with the ARMv8.2 SDOT instruction via inline asm + two-block
+  unrolling, built with `-C target-feature=+dotprod`): 26.8/26.9 s — neutral.
+  The patch stays (strictly better code, cfg-gated off without the flag).
+- **The joint-grid matmul** (the earlier round): neutral on the phone.
+
+The FLOP arithmetic says the matmuls should cost ~0.5 s, not 27 s — the wall
+is not the dot, the pool, or the grouping. The next speed step needs an
+on-device stage profile (the engine's LOCAL_JEV_TRACE stderr is invisible
+through the NAPI), which is its own instrumentation round.

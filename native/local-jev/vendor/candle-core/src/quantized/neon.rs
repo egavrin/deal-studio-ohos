@@ -12,8 +12,25 @@ use core::arch::arm::*;
 use core::arch::aarch64::*;
 
 #[inline(always)]
+#[cfg(target_feature = "dotprod")]
+#[inline(always)]
 unsafe fn vdotq_s32(a: int8x16_t, b: int8x16_t) -> int32x4_t {
-    // TODO: dotprod
+    // SDOT: four int8 dot products accumulated into the four int32 lanes.
+    // stdarch's vdotq_s32 is still unstable (stdarch_neon_dotprod), so emit
+    // the instruction directly.
+    let out: int32x4_t;
+    core::arch::asm!(
+        "sdot {out}.4s, {a}.16b, {b}.16b",
+        out = lateout(vreg) out,
+        a = in(vreg) a,
+        b = in(vreg) b,
+    );
+    out
+}
+
+#[cfg(not(target_feature = "dotprod"))]
+#[inline(always)]
+unsafe fn vdotq_s32(a: int8x16_t, b: int8x16_t) -> int32x4_t {
     let p0 = vmull_s8(vget_low_s8(a), vget_low_s8(b));
     let p1 = vmull_s8(vget_high_s8(a), vget_high_s8(b));
     vaddq_s32(vpaddlq_s16(p0), vpaddlq_s16(p1))
@@ -27,37 +44,51 @@ pub(crate) fn vec_dot_q4_0_q8_0(n: usize, xs: &[BlockQ4_0], ys: &[BlockQ8_0]) ->
     );
     let nb = n / QK8_0;
     unsafe {
+        // Two blocks per iteration with independent accumulators, as in
+        // llama.cpp's ggml vec_dot_q4_0_q8_0: hides the dequant latency and
+        // keeps the SDOT pipeline full.
         let mut sumv0 = vdupq_n_f32(0.0f32);
-        for i in 0..nb {
+        let mut sumv1 = vdupq_n_f32(0.0f32);
+        let m4b = vdupq_n_u8(0x0F);
+        let s8b = vdupq_n_s8(0x8);
+        let mut i = 0;
+        while i + 2 <= nb {
             let x0 = &xs[i];
+            let x1 = &xs[i + 1];
             let y0 = &ys[i];
-
-            let m4b = vdupq_n_u8(0x0F);
-            let s8b = vdupq_n_s8(0x8);
+            let y1 = &ys[i + 1];
 
             let v0_0 = vld1q_u8(x0.qs.as_ptr());
+            let v1_0 = vld1q_u8(x1.qs.as_ptr());
+            let v0_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v0_0, m4b)), s8b);
+            let v0_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v0_0, 4)), s8b);
+            let v1_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v1_0, m4b)), s8b);
+            let v1_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v1_0, 4)), s8b);
 
-            // 4-bit -> 8-bit
-            let v0_0l = vreinterpretq_s8_u8(vandq_u8(v0_0, m4b));
-            let v0_0h = vreinterpretq_s8_u8(vshrq_n_u8(v0_0, 4));
+            let y0l = vld1q_s8(y0.qs.as_ptr());
+            let y0h = vld1q_s8(y0.qs.as_ptr().add(16));
+            let y1l = vld1q_s8(y1.qs.as_ptr());
+            let y1h = vld1q_s8(y1.qs.as_ptr().add(16));
 
-            // sub 8
-            let v0_0ls = vsubq_s8(v0_0l, s8b);
-            let v0_0hs = vsubq_s8(v0_0h, s8b);
-
-            // load y
-            let v1_0l = vld1q_s8(y0.qs.as_ptr());
-            let v1_0h = vld1q_s8(y0.qs.as_ptr().add(16));
-
-            let pl0 = vdotq_s32(v0_0ls, v1_0l);
-            let ph0 = vdotq_s32(v0_0hs, v1_0h);
-            sumv0 = vmlaq_n_f32(
-                sumv0,
-                vcvtq_f32_s32(vaddq_s32(pl0, ph0)),
-                x0.d.to_f32() * y0.d.to_f32(),
-            );
+            let p0 = vaddq_s32(vdotq_s32(v0_0l, y0l), vdotq_s32(v0_0h, y0h));
+            let p1 = vaddq_s32(vdotq_s32(v1_0l, y1l), vdotq_s32(v1_0h, y1h));
+            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * y0.d.to_f32());
+            sumv1 = vmlaq_n_f32(sumv1, vcvtq_f32_s32(p1), x1.d.to_f32() * y1.d.to_f32());
+            i += 2;
         }
-        vaddvq_f32(sumv0)
+        // The tail (nb is odd only when n is not a multiple of 64).
+        if i < nb {
+            let x0 = &xs[i];
+            let y0 = &ys[i];
+            let v0_0 = vld1q_u8(x0.qs.as_ptr());
+            let v0_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v0_0, m4b)), s8b);
+            let v0_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v0_0, 4)), s8b);
+            let y0l = vld1q_s8(y0.qs.as_ptr());
+            let y0h = vld1q_s8(y0.qs.as_ptr().add(16));
+            let p0 = vaddq_s32(vdotq_s32(v0_0l, y0l), vdotq_s32(v0_0h, y0h));
+            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * y0.d.to_f32());
+        }
+        vaddvq_f32(vaddq_f32(sumv0, sumv1))
     }
 }
 
