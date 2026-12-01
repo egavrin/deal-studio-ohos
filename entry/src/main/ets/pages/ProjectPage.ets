@@ -1,4 +1,6 @@
 import { copyText } from '../components/Clipboard'
+import { VeraSourceView } from '../components/VeraSourceView'
+import { syntaxBackground } from '../vera/VeraSyntax'
 import { Project, Version, VersionMetrics, store } from '../vera/ProjectStore'
 import { refreshForms } from '../vera/FormUpdater'
 import { projectIconResource } from '../vera/ProjectIcons'
@@ -990,15 +992,13 @@ export struct ProjectPage {
               .fontSize(12).fontColor(app.inkMuted).width('100%').margin({ bottom: 4 })
             // Lines are not wrapped: an indent is what shows the nesting.
             Scroll() {
-              Text(this.viewedSource)
-                .fontSize(12)
-                .fontFamily('monospace')
-                .fontColor(app.inkStrong)
+              VeraSourceView({ source: this.viewedSource })
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
             .align(Alignment.TopStart)
             .width('100%')
+            .backgroundColor(syntaxBackground())
           }
           .width('100%')
         }

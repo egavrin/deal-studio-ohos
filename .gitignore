@@ -27,6 +27,7 @@ insight_intent*.db
 
 # Python bytecode from the host-side tools.
 __pycache__/
+/.local-live-venv/
 
 # llama.cpp source -- cloned per entry/src/main/cpp/CMakeLists.txt's own
 # comment (`git clone --depth 1 https://github.com/ggml-org/llama.cpp`), not

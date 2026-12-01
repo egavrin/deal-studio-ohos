@@ -1,4 +1,6 @@
 import { copyText } from '../components/Clipboard'
+import { VeraSourceView } from '../components/VeraSourceView'
+import { syntaxBackground } from '../vera/VeraSyntax'
 import { common } from '@kit.AbilityKit'
 import { KeyboardAvoidMode, window } from '@kit.ArkUI'
 import { fileIo as fs } from '@kit.CoreFileKit'
@@ -66,6 +68,7 @@ import { ToolCall, ToolTotal, toolCalls, resetToolLog, toolTotals, toolMs } from
 import { ServiceNote, serviceNotes, resetServiceHealth, describeService, silent, serviceTrouble } from '../vera/ServiceHealth'
 import { Stage, addStage, appMs, yourMs, byWho, WHO_MODEL, WHO_JEV, WHO_SEARCH, WHO_PHONE, WHO_YOU } from '../vera/RunStages'
 import { SelectorCall, selectorCalls, selectorTotals, selectorStages, selectorLabel } from '../vera/SelectorMetrics'
+import { generationMonitor, GenerationRequestLog, GenerationEnd, redactGenerationError } from '../vera/GenerationMonitor'
 import { compositionFromJson, compositionToJson, editComposition, selectEdit, Composition, CompositionEdit, EditResult } from '../vera/VeraComposition'
 
 /** How the system prompt picks the std/ui components it describes: 'full', 'phrases' or 'prompt' (VeraUiSelect.ets). */
@@ -545,11 +548,23 @@ export struct GeneratePage {
   private metricPendingRuns: Set<number> = new Set<number>()
   private metricStaleRuns: Set<number> = new Set<number>()
 
-  private beginOperation(): OperationController {
+  private acceptedOperation?: OperationController
+
+  private beginOperation(title: string): OperationController {
     this.activeOperation.cancel()
     this.settleQuestion(null)
-    this.activeOperation = new OperationController()
-    return this.activeOperation
+    let context = generationMonitor.startRun(title, this.mode, settings.getApiKey())
+    let operation = new OperationController(context)
+    operation.onCancel((): void => { generationMonitor.endRun(context, 'cancelled') })
+    this.activeOperation = operation
+    return operation
+  }
+
+  private failOperation(operation: OperationController, error: string): void {
+    generationMonitor.endRun(operation.generationRun, 'failed', error)
+    if (this.activeOperation !== operation || operation.isCancelled()) { return }
+    this.generating = false
+    this.finishMetrics(this.runId)
   }
 
   private modelRequestHistory(): string {
@@ -755,7 +770,9 @@ export struct GeneratePage {
     return copy
   }
 
-  private acceptRequest(): void {
+  private acceptRequest(operation: OperationController): void {
+    if (this.activeOperation !== operation || operation.isCancelled()) { return }
+    this.acceptedOperation = operation
     this.requestHistory = this.pendingHistory
     this.acceptedRequest = this.pendingRequest
     this.acceptedBase = this.pendingBase
@@ -764,6 +781,8 @@ export struct GeneratePage {
     this.totalMs = Math.max(0, Date.now() - this.genStartTime)
     this.finishMetrics(this.runId)
     this.acceptedMetrics = this.copyMetrics(this.metricTotals)
+    generationMonitor.publishSource(this.compiledSource, operation.generationRun?.mode || this.mode, settings.getApiKey(), operation)
+    generationMonitor.endRun(operation.generationRun, 'accepted')
   }
 
   /** A new app has no project yet, so it has no versions; the id is empty until the first Save. */
@@ -798,6 +817,7 @@ export struct GeneratePage {
     this.pendingHistory = ''
     this.pendingRequest = ''
     this.acceptedRequest = ''
+    this.acceptedOperation = undefined
     this.pendingBase = null
     this.acceptedBase = null
     this.rewriting = false
@@ -1266,7 +1286,7 @@ export struct GeneratePage {
     }
     if (this.mode === MODE_LOCAL && !this.modelReady) { return }
     this.prepareRequest(this.prompt.trim())
-    let operation = this.beginOperation()
+    let operation = this.beginOperation(this.prompt.trim())
     this.generating = true
     this.generatedSource = ''
     this.compiled = false
@@ -1338,11 +1358,14 @@ export struct GeneratePage {
       outcome = await this.metricWork(run, (): Promise<RouteOutcome> => buildScreen(route, host))
     } catch (e) {
       if (run !== this.runId || operation.isCancelled()) { return }
+      this.failOperation(operation, (e as Error).message)
       throw (e as Error)
     }
     if (run !== this.runId || operation.isCancelled()) { return }
     if (outcome.kind === OUTCOME_CANCELLED) {
+      this.generating = false
       this.markMetricsPartial()
+      generationMonitor.endRun(operation.generationRun, 'cancelled')
       this.finishMetrics(run)
       return
     }
@@ -1351,7 +1374,7 @@ export struct GeneratePage {
       this.stages = this.stages.concat(outcome.agent!.stages)
     }
     if (outcome.kind === OUTCOME_AGENT) {
-      this.showAgent(outcome.agent!)
+      this.showAgent(outcome.agent!, operation)
       return
     }
     // Nothing built it: no generation from scratch, the reason is shown, to be seen and fixed.
@@ -1360,6 +1383,7 @@ export struct GeneratePage {
     this.status = 'Not built (' + (this.totalMs / 1000).toFixed(1) + ' s): ' + outcome.reason
     if (this.previewVbc2.length > 0) { this.previewNote = 'Preview from the sketch only — the app was not built' }
     this.traceEnd('not built: ' + outcome.reason)
+    generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
     this.finishMetrics(run)
   }
 
@@ -1382,7 +1406,7 @@ export struct GeneratePage {
     console.info('VERA-COMPOSE ' + (result.vbc2.length > 0 ? 'served' : 'fell through') + ' ' + result.note)
   }
 
-  private showAgent(result: AgentResult): void {
+  private showAgent(result: AgentResult, operation: OperationController): void {
     let hadProgram = this.compiledVbc2.length > 0
     let composed: ComposeResult = result.composed
     this.generatedSource = result.source
@@ -1419,7 +1443,7 @@ export struct GeneratePage {
     // Accept now that compiled, status and compositionJson are final, so the
     // finishMetrics call inside acceptRequest writes the run log with the run's
     // true outcome instead of the mid-run 'Composing...' state.
-    this.acceptRequest()
+    this.acceptRequest(operation)
     this.closeRun(true, 0)
     if (!hadProgram) { this.openWhole(true) }
   }
@@ -1435,45 +1459,51 @@ export struct GeneratePage {
       label: string = 'Generating', plan: string = ''): Promise<void> {
     if (this.disposed || operation.isCancelled()) { return }
     let run = this.runId
-    this.systemPrompt = this.promptTemplate
-    this.uiSelected = []
-    if (UI_SELECT_MODE !== UI_SELECT_FULL && this.mode === MODE_DEEPSEEK && this.skillText.length > 0) {
-      this.status = 'Choosing UI components...'
-      let selectStartedAt = Date.now()
-      let selected = await this.metricWork(run,
-        (): Promise<Set<string> | null> => selectUiForPrompt(UI_SELECT_MODE, userPrompt, this.previousSource))
-      logStep('ui-select', selectStartedAt, 'mode=' + UI_SELECT_MODE)
-      if (run !== this.runId || this.cancelRequested || operation.isCancelled()) { return }
-      if (selected === null) {
-        console.info('VERA-UI-SELECT fallback to the whole catalogue')
-      } else {
-        let names: string[] = []
-        selected.forEach((n: string) => { names.push(n) })
-        this.uiSelected = names
-        this.systemPrompt = this.skillText
-          .replace('{{UI_CATALOG}}', describeCatalogForPrompt(selected))
-          .replace('{{UI_TOOL_NOTE}}\n', UI_TOOL_NOTE)
-        let uiFields: Record<string, Object> = {}
-        uiFields['mode'] = UI_SELECT_MODE
-        uiFields['described'] = names
-        uiFields['promptChars'] = this.systemPrompt.length
-        uiFields['fullChars'] = this.promptTemplate.length
-        trace('ui-select', uiFields)
-        console.info('VERA-UI-SELECT mode=' + UI_SELECT_MODE + ' described=' + names.length.toString() +
-          ' promptChars=' + this.systemPrompt.length.toString() + ' fullChars=' + this.promptTemplate.length.toString())
+    try {
+      this.systemPrompt = this.promptTemplate
+      this.uiSelected = []
+      if (UI_SELECT_MODE !== UI_SELECT_FULL && this.mode === MODE_DEEPSEEK && this.skillText.length > 0) {
+        this.status = 'Choosing UI components...'
+        let selectStartedAt = Date.now()
+        let selected = await this.metricWork(run,
+          (): Promise<Set<string> | null> => selectUiForPrompt(UI_SELECT_MODE, userPrompt, this.previousSource))
+        logStep('ui-select', selectStartedAt, 'mode=' + UI_SELECT_MODE)
+        if (run !== this.runId || this.cancelRequested || operation.isCancelled()) { return }
+        if (selected === null) {
+          console.info('VERA-UI-SELECT fallback to the whole catalogue')
+        } else {
+          let names: string[] = []
+          selected.forEach((n: string) => { names.push(n) })
+          this.uiSelected = names
+          this.systemPrompt = this.skillText
+            .replace('{{UI_CATALOG}}', describeCatalogForPrompt(selected))
+            .replace('{{UI_TOOL_NOTE}}\n', UI_TOOL_NOTE)
+          let uiFields: Record<string, Object> = {}
+          uiFields['mode'] = UI_SELECT_MODE
+          uiFields['described'] = names
+          uiFields['promptChars'] = this.systemPrompt.length
+          uiFields['fullChars'] = this.promptTemplate.length
+          trace('ui-select', uiFields)
+          console.info('VERA-UI-SELECT mode=' + UI_SELECT_MODE + ' described=' + names.length.toString() +
+            ' promptChars=' + this.systemPrompt.length.toString() + ' fullChars=' + this.promptTemplate.length.toString())
+        }
       }
+      this.status = label + ' (attempt 1/' + MAX_RETRIES + ')...'
+      let history = this.modelRequestHistory()
+      let contextPrompt = history.length > 0 ?
+        'Version request history:\n' + history + '\n\nCurrent change request:\n' + userPrompt : userPrompt
+      await this.runAttempt(plan.length > 0 ? contextPrompt + '\n\n' + plan : contextPrompt, '', operation)
+    } catch (e) {
+      if (run !== this.runId || operation.isCancelled()) { return }
+      this.failOperation(operation, (e as Error).message)
+      throw (e as Error)
     }
-    this.status = label + ' (attempt 1/' + MAX_RETRIES + ')...'
-    let history = this.modelRequestHistory()
-    let contextPrompt = history.length > 0 ?
-      'Version request history:\n' + history + '\n\nCurrent change request:\n' + userPrompt : userPrompt
-    this.runAttempt(plan.length > 0 ? contextPrompt + '\n\n' + plan : contextPrompt, '', operation)
   }
 
   private async doServerGenerate(ask: string = ''): Promise<void> {
     let submitted = ask.length > 0 ? ask : this.prompt.trim()
     this.prepareRequest(submitted)
-    let operation = this.beginOperation()
+    let operation = this.beginOperation(submitted)
     this.cancelRequested = false
     let run = ++this.runId
     this.generating = true
@@ -1493,16 +1523,19 @@ export struct GeneratePage {
     let metrics = new AttemptMetrics()
     metrics.attempt = 1
     this.beginMetricAttempt(run)
-    let client = http.createHttp()
+    let client: http.HttpRequest | null = null
     let clientDestroyed = false
     let destroyClient = (): void => {
       if (clientDestroyed) { return }
       clientDestroyed = true
-      client.destroy()
+      if (client !== null) { try { client.destroy() } catch (_e) {} }
     }
+    let monitor: GenerationRequestLog | null = null
+    let credential = settings.getApiKey()
+    let cancelRequest = (): void => { monitor?.cancel(); destroyClient() }
     this.activeServerAbortRun = run
-    this.activeServerAbort = destroyClient
-    let unsubscribe = operation.onCancel(destroyClient)
+    this.activeServerAbort = cancelRequest
+    let unsubscribe = operation.onCancel(cancelRequest)
     try {
       let genStart = Date.now()
       // Refinement: send the base version's source so the server can edit it
@@ -1520,6 +1553,22 @@ export struct GeneratePage {
       // One model request for the app: the server may call its model more than
       // once inside it, but this is the one round trip the phone made.
       this.countModelCall(run)
+      let messages: Record<string, Object>[] = []
+      if (this.previousSource.length > 0) {
+        let previous: Record<string, Object> = {}
+        previous['role'] = 'assistant'
+        previous['content'] = this.previousSource
+        messages.push(previous)
+      }
+      let message: Record<string, Object> = {}
+      message['role'] = 'user'
+      message['content'] = requested
+      messages.push(message)
+      let prompt = ''
+      try { prompt = JSON.stringify(messages) } catch (_e) {}
+      monitor = generationMonitor.begin('server', 'program rewrite', '', run.toString(), prompt, undefined, credential, undefined, operation)
+      if (operation.isCancelled()) { monitor.cancel(); return }
+      client = http.createHttp()
       let resp = await client.request(serverUrl() + '/compile', {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': contentType },
@@ -1527,13 +1576,15 @@ export struct GeneratePage {
         connectTimeout: 10000,
         readTimeout: 180000
       })
-      if (run !== this.runId || this.cancelRequested) { return }
+      if (run !== this.runId || this.cancelRequested || operation.isCancelled()) { monitor.cancel(); return }
       metrics.genMs = Date.now() - genStart
 
       if (resp.responseCode === 200) {
         let body = resp.result as string
         let decoded = decodeServerResponse(body)
+        monitor.delta('content', decoded.source)
         if (decoded.source.trim().length === 0 || decoded.bytecode.trim().length === 0) {
+          monitor.fail('Server result has no source/bytecode pair')
           this.status = 'Server result has no source/bytecode pair; the previous successful result is unchanged'
           this.generating = false
           this.totalMs = Date.now() - this.genStartTime
@@ -1551,6 +1602,7 @@ export struct GeneratePage {
           if (validation.length > 0) { throw new Error(validation) }
           decoded.bytecode = local.vbc2
         }
+        if (run !== this.runId || operation.isCancelled()) { monitor.cancel(); return }
         this.serverBytecode = decoded.bytecode
         this.compiledVbc2 = decoded.bytecode
         this.compiledSource = decoded.source
@@ -1566,7 +1618,7 @@ export struct GeneratePage {
         // Accept once compiled and status are final: the finishMetrics inside
         // acceptRequest then logs the run's true outcome, not the mid-run
         // 'Server generating...' line.
-        this.acceptRequest()
+        this.acceptRequest(operation)
       } else {
         let body = resp.result as string
         try {
@@ -1586,9 +1638,16 @@ export struct GeneratePage {
         } catch (_e) {
           this.compileErrors = 'Server error: HTTP ' + resp.responseCode + ' — ' + body.substring(0, 200)
         }
+        monitor.delta('content', this.generatedSource)
+        monitor.fail(redactGenerationError('Server HTTP ' + resp.responseCode.toString() + ': ' + this.compileErrors, credential))
         this.status = 'Server generation failed'
       }
+      let end = new GenerationEnd()
+      end.finish = 'stop'
+      monitor.end(end)
     } catch (e) {
+      if (operation.isCancelled()) { monitor?.cancel() }
+      else { monitor?.fail(redactGenerationError((e as Error).message || 'Server request or validation failed', credential)) }
       if (run !== this.runId || this.cancelRequested) { return }
       this.compileErrors = 'Request failed: ' + (e as Error).message
       this.status = 'Server unreachable'
@@ -1601,6 +1660,8 @@ export struct GeneratePage {
       }
       unsubscribe()
       destroyClient()
+      generationMonitor.endRun(operation.generationRun, operation.isCancelled() ? 'cancelled' : 'failed',
+        !operation.isCancelled() && run === this.runId ? this.compileErrors || this.status : undefined)
       if (run === this.runId) { this.finishMetrics(run) }
     }
 
@@ -1629,7 +1690,7 @@ export struct GeneratePage {
     }
     let unsubscribe = operation.onCancel((): void => { engine.stop() })
     try {
-      return engine.generate(request, onToken)
+      return engine.generate(request, onToken, operation)
     } finally {
       unsubscribe()
     }
@@ -1714,6 +1775,7 @@ export struct GeneratePage {
       this.traceEnd('request: ' + (e as Error).message)
       this.status = 'Generation failed: ' + (e as Error).message
       this.generating = false
+      generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
       this.finishMetrics(run)
       return
     }
@@ -1725,6 +1787,7 @@ export struct GeneratePage {
       this.status = 'Stopped'
       this.generating = false
       this.markMetricsPartial()
+      generationMonitor.endRun(operation.generationRun, 'cancelled')
       this.finishMetrics(run)
       return
     }
@@ -1761,6 +1824,7 @@ export struct GeneratePage {
           this.traceEnd('compile')
           this.status = 'Compilation failed after ' + MAX_RETRIES + ' attempts'
           this.generating = false
+          generationMonitor.endRun(operation.generationRun, 'failed', repair.error)
           this.finishMetrics(run)
         }
         return
@@ -1776,6 +1840,7 @@ export struct GeneratePage {
       this.attempts = [...this.attempts, metrics]
       this.totalMs = Date.now() - this.genStartTime
       this.addToProgram(metrics)
+      generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
       this.finishMetrics(run)
       return
     }
@@ -1808,6 +1873,7 @@ export struct GeneratePage {
         errors = (e as Error).message
       }
     }
+    if (run !== this.runId || operation.isCancelled()) { return }
     if (errors.length > 0 && this.makeWidget) { errors = widgetRepairNote(errors) }
     metrics.compileMs = Date.now() - compileStart
     logStep('compile', compileStart, 'src=generate attempt=' + this.attempt.toString() + ' ok=' + (errors.length === 0).toString())
@@ -1855,7 +1921,7 @@ export struct GeneratePage {
       // Accept now that compiled, status, modelWrote and compositionJson are
       // final, so finishMetrics writes the run log with the run's true outcome
       // instead of the mid-run 'Compiling (attempt N/3)...' state.
-      this.acceptRequest()
+      this.acceptRequest(operation)
       this.closeRun(false, this.attempt)
       this.generating = false
       return
@@ -1883,6 +1949,7 @@ export struct GeneratePage {
       this.traceEnd('compile')
       this.status = (metrics.failLayer === 'runtime' ? 'Still stopping on its first run' : 'Compilation failed') +
         ' after ' + MAX_RETRIES + ' attempts'
+      generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
       this.finishMetrics(run)
     }
   }
@@ -2205,7 +2272,7 @@ export struct GeneratePage {
       return
     }
     this.prepareRequest(ask)
-    let operation = this.beginOperation()
+    let operation = this.beginOperation(ask)
     this.generating = true
     this.cancelRequested = false
     let run = ++this.runId
@@ -2226,6 +2293,7 @@ export struct GeneratePage {
       if (run !== this.runId || operation.isCancelled()) { return }
       this.status = 'Could not change the structure: ' + (e as Error).message
       this.generating = false
+      generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
       this.finishMetrics(run)
       return
     }
@@ -2252,7 +2320,7 @@ export struct GeneratePage {
     this.status = 'Changed the structure: ' + result.note
     // Accept after compiled and status are final, so the run log records the
     // structural change's true outcome instead of the mid-run 'Checking...'.
-    this.acceptRequest()
+    this.acceptRequest(operation)
   }
 
   private refineWithModel(ask: string, continuingOperation?: OperationController): void {
@@ -2284,7 +2352,7 @@ export struct GeneratePage {
       return
     }
     if (!continuing) { this.prepareRequest(ask) }
-    let operation = continuingOperation !== undefined ? continuingOperation : this.beginOperation()
+    let operation = continuingOperation !== undefined ? continuingOperation : this.beginOperation(ask)
     this.generating = true
     this.compiled = false
     this.compileErrors = ''
@@ -2309,7 +2377,7 @@ export struct GeneratePage {
     let continuing = continuingOperation !== undefined
     if (continuingOperation !== undefined && continuingOperation.isCancelled()) { return }
     if (!continuing) { this.prepareRequest(ask) }
-    let operation = continuingOperation !== undefined ? continuingOperation : this.beginOperation()
+    let operation = continuingOperation !== undefined ? continuingOperation : this.beginOperation(ask)
     this.generating = true
     this.cancelRequested = false
     let run = continuing ? this.runId : ++this.runId
@@ -2356,6 +2424,7 @@ export struct GeneratePage {
       }
     } catch (e) {
       if (run !== this.runId || operation.isCancelled()) { return }
+      this.failOperation(operation, (e as Error).message)
       throw (e as Error)
     }
     let fields: Record<string, Object> = {}
@@ -2371,6 +2440,7 @@ export struct GeneratePage {
       this.totalMs = Date.now() - this.genStartTime
       this.markMetricsPartial()
       this.status = cannot
+      generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
       this.finishMetrics(run)
       return
     }
@@ -2394,7 +2464,7 @@ export struct GeneratePage {
     this.compileErrors = ''
     this.refinePrompt = ''
     this.status = 'Changed in ' + (this.totalMs / 1000).toFixed(1) + ' s ' + how
-    this.acceptRequest()
+    this.acceptRequest(operation)
   }
 
   /**
@@ -2405,7 +2475,7 @@ export struct GeneratePage {
     let continuing = continuingOperation !== undefined
     if (continuingOperation !== undefined && continuingOperation.isCancelled()) { return }
     if (!continuing) { this.prepareRequest(ask) }
-    let operation = continuingOperation !== undefined ? continuingOperation : this.beginOperation()
+    let operation = continuingOperation !== undefined ? continuingOperation : this.beginOperation(ask)
     this.generating = true
     this.cancelRequested = false
     let run = continuing ? this.runId : ++this.runId
@@ -2422,6 +2492,7 @@ host.worldGuide = this.worldGuide
         (): Promise<SurfaceEdit> => editSurfaceProgram(base, ask, this.requestHistory, host))
     } catch (e) {
       if (run !== this.runId || operation.isCancelled()) { return }
+      this.failOperation(operation, (e as Error).message)
       throw (e as Error)
     }
     if (run !== this.runId || operation.isCancelled()) { return }
@@ -2441,6 +2512,7 @@ host.worldGuide = this.worldGuide
     if (made.source.length === 0) {
       this.markMetricsPartial()
       this.status = 'Could not make this change, the app is as it was: ' + made.failed
+      generationMonitor.endRun(operation.generationRun, 'failed', this.compileErrors || this.status)
       this.finishMetrics(run)
       return
     }
@@ -2461,7 +2533,7 @@ host.worldGuide = this.worldGuide
       (made.rounds > 0 ? ', ' + made.rounds.toString() + ' repair round(s)' : '') + ', played before serving'
     // Accept after compiled and status are final: the run log records the
     // surface change's true outcome instead of the mid-run status.
-    this.acceptRequest()
+    this.acceptRequest(operation)
   }
 
   /**
@@ -2473,7 +2545,7 @@ host.worldGuide = this.worldGuide
     this.generating = true
     this.cancelRequested = false
     let run = ++this.runId
-    let operation = this.beginOperation()
+    let operation = this.beginOperation(ask)
     this.resetRunMetrics()
     this.genStartTime = Date.now()
     this.markMetricsPartial()
@@ -2486,9 +2558,16 @@ host.worldGuide = this.worldGuide
     console.info('VERA-WIDGET ' + (this.widgetFresh ? 'redo' : 'refine') + ' base widget=' + hasWidgetFunction(base).toString() +
       ' history widget asks=' + (madeFor.split(WIDGET_ASK).length - 1).toString())
     let shows = ask.startsWith(WIDGET_ASK) ? ask.substring(WIDGET_ASK.length) : ask
-    let made: WidgetWrite = await this.metricWork(run,
-      (): Promise<WidgetWrite> => writeWidget(base, shows, madeFor, this.carriedState, host))
-    if (run !== this.runId) { return }
+    let made: WidgetWrite
+    try {
+      made = await this.metricWork(run,
+        (): Promise<WidgetWrite> => writeWidget(base, shows, madeFor, this.carriedState, host))
+    } catch (e) {
+      if (run !== this.runId || operation.isCancelled()) { return }
+      this.failOperation(operation, (e as Error).message)
+      throw (e as Error)
+    }
+    if (run !== this.runId || operation.isCancelled()) { return }
     let fields: Record<string, Object> = {}
     fields['shows'] = shows
     fields['attempts'] = made.attempts
@@ -2502,6 +2581,7 @@ host.worldGuide = this.worldGuide
       this.markMetricsPartial()
       this.status = 'Could not make this widget, the app is as it was'
       this.widgetFailure = made.failed.length > 0 ? made.failed : 'No answer passed the checks.'
+      generationMonitor.endRun(operation.generationRun, 'failed', this.widgetFailure)
       this.finishMetrics(run)
       return
     }
@@ -2524,7 +2604,7 @@ host.worldGuide = this.worldGuide
       (made.attempts > 1 ? ', on answer ' + made.attempts.toString() : '')
     // Accept after compiled and status are final: the run log records the
     // widget run's true outcome instead of the mid-run status.
-    this.acceptRequest()
+    this.acceptRequest(operation)
   }
 
   /** The open question goes with its default: stopping or starting again must not leave the agent waiting. */
@@ -2558,6 +2638,7 @@ host.worldGuide = this.worldGuide
     }
     if (!this.generating) { return }
     let run = this.runId
+    let operation = this.activeOperation
     this.markMetricsPartial()
     this.settleQuestion(null)
     this.cancelRequested = true
@@ -2572,7 +2653,8 @@ host.worldGuide = this.worldGuide
         console.warn('VERA server request abort failed: ' + (e as Error).message)
       }
     }
-    this.activeOperation.cancel()
+    operation.cancel()
+    generationMonitor.endRun(operation.generationRun, 'cancelled')
     this.generating = false
     this.totalMs = Date.now() - this.genStartTime
     this.status = 'Stopped'
@@ -2844,6 +2926,11 @@ host.worldGuide = this.worldGuide
         this.compiledSource = next
         this.generatedSource = next
         this.compiledVbc2 = compiled.vbc2
+        let mode = this.acceptedOperation?.generationRun?.mode || this.mode
+        let credential = settings.getApiKey()
+        let context = generationMonitor.startRun('Preserve widget', mode, credential)
+        generationMonitor.publishSource(this.compiledSource, mode, credential, new OperationController(context))
+        generationMonitor.endRun(context, 'accepted')
         return false
       }
     } catch (e) {
@@ -4068,14 +4155,17 @@ host.worldGuide = this.worldGuide
           .alignSelf(ItemAlign.Start)
           .onClick(() => { copyText(this.getUIContext(), this.compiledSource) })
         Scroll() {
-          Text(this.compiledSource)
-            .fontSize(12).fontFamily('monospace').fontColor(app.inkStrong).padding(10)
+          Column() {
+            VeraSourceView({ source: this.compiledSource })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding(10)
         }
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         .align(Alignment.TopStart)
         .width('100%')
-        .backgroundColor(app.background)
+        .backgroundColor(syntaxBackground())
         .borderRadius(10)
       }
     }

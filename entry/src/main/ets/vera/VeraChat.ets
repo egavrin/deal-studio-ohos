@@ -30,6 +30,7 @@ import { searchToolSchema, webSearch, SEARCH_TOOL_NAME, SEARCH_CHARS } from './V
 import { WidgetBuildContext, widgetContextPrompt } from './VeraWidgetContext'
 import { AttemptStat, ReplyStats, failureVerdict } from './VeraChatStats'
 import { OperationCancellation, isCancelled, throwIfCancelled } from './OperationCancellation'
+import { generationMonitor, GenerationRequestLog, GenerationEnd } from './GenerationMonitor'
 export { OperationCancellation } from './OperationCancellation'
 
 const APP_OPEN: string = '<<app:'
@@ -373,6 +374,9 @@ class PendingCall {
 }
 
 class ChatStep {
+  monitor?: GenerationRequestLog
+  usage: GenerationEnd = new GenerationEnd()
+  toolNames: Map<number, string> = new Map<number, string>()
   content: string = ''
   calls: PendingCall[] = []
   inputTokens: number = 0
@@ -596,70 +600,88 @@ async function streamStep(messages: Record<string, Object>[], tools: Record<stri
   if (tools.length > 0) { payload['tools'] = tools }
 
   let step = new ChatStep()
-  let pending: Map<number, PendingCall> = new Map<number, PendingCall>()
-  let buffer = ''
-  let body = ''
-  let client = http.createHttp()
-  let decoder = util.TextDecoder.create('utf-8')
-  client.on('dataReceive', (chunk: ArrayBuffer): void => {
-    if (isCancelled(cancellation)) { return }
-    let piece = ''
-    try {
-      piece = decoder.decodeToString(new Uint8Array(chunk), { stream: true })
-    } catch (_e) {
-      return
-    }
-    body += piece
-    buffer += piece
-    let nl = buffer.indexOf('\n')
-    while (nl >= 0) {
-      let line = buffer.substring(0, nl).trim()
-      buffer = buffer.substring(nl + 1)
-      if (readLine(line, step, pending)) { onText(step.content) }
-      nl = buffer.indexOf('\n')
-    }
-  })
-  let code = 0
-  let unregisterCancel: (() => void) | null = null
-  if (cancellation !== undefined) {
-    unregisterCancel = cancellation.onCancel((): void => {
-      // HarmonyOS HttpRequest.destroy() interrupts the active request task.
-      try { client.destroy() } catch (_e) {}
-    })
-  }
+  let credential = settings.getApiKey()
+  let prompt = ''
+  try { prompt = JSON.stringify(messages) } catch (_e) {}
+  let monitor = generationMonitor.begin('cloud', 'chat', payload['model'] as string, '', prompt,
+    4096, credential, undefined, cancellation)
+  step.monitor = monitor
+  let unregisterMonitor = cancellation !== undefined ? cancellation.onCancel((): void => { monitor.cancel() }) : (): void => {}
   try {
-    throwIfCancelled(cancellation)
-    let header: Record<string, string> = {}
-    header['Content-Type'] = 'application/json'
-    header['Accept'] = 'text/event-stream'
-    header['Authorization'] = 'Bearer ' + settings.getApiKey()
-    let requestBody = JSON.stringify(payload)
-    step.timing.bodyChars = requestBody.length
-    step.timing.sentAt = Date.now()
-    code = await client.requestInStream(settings.getBaseUrl() + '/chat/completions', {
-      method: http.RequestMethod.POST,
-      header: header,
-      extraData: requestBody,
-      connectTimeout: 15000,
-      readTimeout: 120000
+    let pending: Map<number, PendingCall> = new Map<number, PendingCall>()
+    let buffer = ''
+    let body = ''
+    let client = http.createHttp()
+    let decoder = util.TextDecoder.create('utf-8')
+    client.on('dataReceive', (chunk: ArrayBuffer): void => {
+      if (isCancelled(cancellation)) { return }
+      let piece = ''
+      try {
+        piece = decoder.decodeToString(new Uint8Array(chunk), { stream: true })
+      } catch (_e) {
+        return
+      }
+      body += piece
+      buffer += piece
+      let nl = buffer.indexOf('\n')
+      while (nl >= 0) {
+        let line = buffer.substring(0, nl).trim()
+        buffer = buffer.substring(nl + 1)
+        if (readLine(line, step, pending)) { onText(step.content) }
+        nl = buffer.indexOf('\n')
+      }
     })
+    let code = 0
+    let unregisterCancel: (() => void) | null = null
+    if (cancellation !== undefined) {
+      unregisterCancel = cancellation.onCancel((): void => {
+        try { client.destroy() } catch (_e) {}
+      })
+    }
+    try {
+      throwIfCancelled(cancellation)
+      let header: Record<string, string> = {}
+      header['Content-Type'] = 'application/json'
+      header['Accept'] = 'text/event-stream'
+      header['Authorization'] = 'Bearer ' + credential
+      let requestBody = JSON.stringify(payload)
+      step.timing.bodyChars = requestBody.length
+      step.timing.sentAt = Date.now()
+      code = await client.requestInStream(settings.getBaseUrl() + '/chat/completions', {
+        method: http.RequestMethod.POST,
+        header: header,
+        extraData: requestBody,
+        connectTimeout: 15000,
+        readTimeout: 120000
+      })
+      throwIfCancelled(cancellation)
+    } catch (e) {
+      throwIfCancelled(cancellation)
+      throw new Error('Chat request failed: ' + (e as Error).message)
+    } finally {
+      if (unregisterCancel !== null) { unregisterCancel() }
+      try { client.off('dataReceive') } catch (_e) {}
+      try { client.destroy() } catch (_e) {}
+    }
     throwIfCancelled(cancellation)
+    if (code !== 200) {
+      throw new Error('HTTP ' + code.toString() + ' ' + body.substring(0, 200))
+    }
+    pending.forEach((c: PendingCall) => { step.calls.push(c) })
+    step.timing.endAt = Date.now()
+    step.timing.toolCalls = step.calls.length
+    step.toolNames.forEach((name: string, index: number): void => {
+      monitor.delta('tool', 'index=' + index.toString() + ' name=' + name + '\n')
+    })
+    monitor.end(step.usage)
+    return step
   } catch (e) {
-    throwIfCancelled(cancellation)
-    throw new Error('Chat request failed: ' + (e as Error).message)
+    if (isCancelled(cancellation)) { monitor.cancel() }
+    else { monitor.fail((e as Error).message || 'Chat request failed') }
+    throw e as Error
   } finally {
-    if (unregisterCancel !== null) { unregisterCancel() }
-    try { client.off('dataReceive') } catch (_e) {}
-    try { client.destroy() } catch (_e) {}
+    unregisterMonitor()
   }
-  throwIfCancelled(cancellation)
-  if (code !== 200) {
-    throw new Error('HTTP ' + code.toString() + ' ' + body.substring(0, 200))
-  }
-  pending.forEach((c: PendingCall) => { step.calls.push(c) })
-  step.timing.endAt = Date.now()
-  step.timing.toolCalls = step.calls.length
-  return step
 }
 
 /** Applies one SSE line to the step. True when it added text. */
@@ -675,17 +697,29 @@ function readLine(line: string, step: ChatStep, pending: Map<number, PendingCall
       step.inputTokens = (usage['prompt_tokens'] as number) || 0
       step.outputTokens = (usage['completion_tokens'] as number) || 0
       step.cachedTokens = (usage['prompt_cache_hit_tokens'] as number) || 0
+      if (typeof usage['prompt_tokens'] === 'number') { step.usage.input_tokens = usage['prompt_tokens'] as number }
+      if (typeof usage['completion_tokens'] === 'number') { step.usage.output_tokens = usage['completion_tokens'] as number }
+      let cached = usage['prompt_cache_hit_tokens']
+      let details = usage['prompt_tokens_details'] as Record<string, Object>
+      if (typeof cached !== 'number' && details !== undefined && details !== null) { cached = details['cached_tokens'] }
+      if (typeof cached === 'number') { step.usage.cached_tokens = cached as number }
     }
     let choices = obj['choices'] as Object[]
     if (choices === null || choices === undefined || choices.length === 0) { return false }
     if (step.firstAt === 0) { step.firstAt = Date.now() }
-    let delta = (choices[0] as Record<string, Object>)['delta'] as Record<string, Object>
+    let choice = choices[0] as Record<string, Object>
+    let finish = choice['finish_reason']
+    if (typeof finish === 'string') { step.usage.finish = finish as string }
+    let delta = choice['delta'] as Record<string, Object>
     if (delta === null || delta === undefined) { return false }
     let added = false
+    let reasoning = delta['reasoning_content']
+    if (typeof reasoning === 'string') { step.monitor?.delta('reasoning', reasoning as string) }
     let content = delta['content']
     if (typeof content === 'string' && (content as string).length > 0) {
       step.timing.saw('content')
       step.content = step.content + (content as string)
+      step.monitor?.delta('content', content as string)
       added = true
     }
     let calls = delta['tool_calls'] as Object[]
@@ -704,7 +738,10 @@ function readLine(line: string, step: ChatStep, pending: Map<number, PendingCall
         let fn = tc['function'] as Record<string, Object>
         if (fn !== null && fn !== undefined) {
           let name = fn['name']
-          if (typeof name === 'string' && (name as string).length > 0) { acc!.name = name as string }
+          if (typeof name === 'string' && (name as string).length > 0) {
+            acc!.name = name as string
+            step.toolNames.set(index, (step.toolNames.get(index) || '') + (name as string))
+          }
           let args = fn['arguments']
           if (typeof args === 'string') { acc!.args = acc!.args + (args as string) }
         }

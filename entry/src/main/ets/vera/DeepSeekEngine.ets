@@ -51,6 +51,7 @@ import { searchToolSchema, webSearch, SEARCH_TOOL_NAME, SEARCH_CHARS } from './V
 import { OperationCancellation, OperationController, isCancelled, throwIfCancelled, cancellationError } from './OperationCancellation'
 import { noteService, httpFailure, SERVICE_DEEPSEEK } from './ServiceHealth'
 import { noteTool } from './ToolLog'
+import { generationMonitor, GenerationRequestLog, GenerationEnd, redactGenerationError } from './GenerationMonitor'
 
 // Application generation uses this budget for both reasoning and source on every attempt.
 export const DEEPSEEK_GENERATION_MAX_TOKENS: number = 32768
@@ -144,6 +145,9 @@ export class SideCall {
 
 /** What one HTTP request/response cycle produced. */
 class StreamTurn {
+  monitor?: GenerationRequestLog
+  usage: GenerationEnd = new GenerationEnd()
+  toolNames: Map<number, string> = new Map<number, string>()
   content: string = ''
   reasoning: string = ''
   finishReason: string = ''
@@ -528,6 +532,21 @@ export type ProgressCallback = (progress: GenerateProgress) => void
 
 function noProgress(_progress: GenerateProgress): void {}
 
+function programKind(request: GenerateRequest): string {
+  return request.repairByEdit ? 'program edit' : 'program rewrite'
+}
+
+function sideKind(purpose: string, user: string): string {
+  if (user.startsWith('The program:\n')) { return 'program edit' }
+  if (user.indexOf('Write the complete program for it on one ') >= 0) { return 'program rewrite' }
+  if (purpose.startsWith('A section of its own')) { return 'section' }
+  if (purpose === 'Text for the blocks') { return 'block text' }
+  if (purpose === 'Function bodies for the blocks') { return 'block functions' }
+  if (purpose === 'Live source') { return 'live source' }
+  if (purpose === 'Second opinion on a weak pick') { return 'pick verification' }
+  return purpose
+}
+
 export class DeepSeekEngine {
   private client: http.HttpRequest | null = null
   private progress: GenerateProgress = new GenerateProgress()
@@ -623,6 +642,7 @@ export class DeepSeekEngine {
     let worker = new DeepSeekEngine()
     worker.thinking = this.thinking
     worker.ownerCancellation = cancellation
+    worker.operationCancellation = new OperationController(cancellation?.generationRun)
     worker.generating = true
     this.activeOperations.push(worker)
     return worker
@@ -756,7 +776,7 @@ export class DeepSeekEngine {
         // offered tools, the model re-ran a search it already had (egg-3, 5 s).
         // Defined but not callable, so the cached prompt prefix still matches.
         turn = await this.streamOnce(messages, request.temperature, request.maxTokens, onToken,
-          request.repairByEdit || request.toolsOff ? TOOLS_NONE : TOOLS_AUTO, 'gen', round)
+          request.repairByEdit || request.toolsOff ? TOOLS_NONE : TOOLS_AUTO, 'gen', round, programKind(request))
       } catch (e) {
         this.generating = false
         throw e as Error
@@ -819,7 +839,7 @@ export class DeepSeekEngine {
         'Write the complete program now from the results you already have; where something is still unknown, ' +
         'use what the catalogue offers and show the limitation in the app.'))
       try {
-        let final = await this.streamOnce(messages, request.temperature, request.maxTokens, onToken, TOOLS_NONE, 'gen', round + 1)
+        let final = await this.streamOnce(messages, request.temperature, request.maxTokens, onToken, TOOLS_NONE, 'gen', round + 1, programKind(request))
         throwIfCancelled(this.operationCancellation)
         this.inputTokens = this.inputTokens + final.inputTokens
         this.outputTokens = this.outputTokens + final.outputTokens
@@ -957,7 +977,7 @@ export class DeepSeekEngine {
         if (isCancelled(this.operationCancellation)) { return }
         soFar += token
         onText(soFar)
-      }, TOOLS_OFF, 'sketch', 1)
+      }, TOOLS_OFF, 'sketch', 1, 'plan')
       throwIfCancelled(this.operationCancellation)
       console.info('VERA-COMPOSE sketch ms=' + (Date.now() - startedAt).toString())
       this.recordSideCall(thinking ? 'Plan of needs, thinking' : 'Plan of needs', startedAt, turn)
@@ -995,7 +1015,7 @@ export class DeepSeekEngine {
     this.generating = true
     let startedAt = Date.now()
     try {
-      let turn = await this.streamOnce(messages, 0, 300, (_token: string): void => {}, TOOLS_OFF, 'uineeds', 1)
+      let turn = await this.streamOnce(messages, 0, 300, (_token: string): void => {}, TOOLS_OFF, 'uineeds', 1, 'UI needs')
       throwIfCancelled(this.operationCancellation)
       this.recordSideCall('Pick the UI components', startedAt, turn)
       let text = extractVeraSource(turn.content)
@@ -1065,7 +1085,7 @@ export class DeepSeekEngine {
     this.generating = true
     let startedAt = Date.now()
     try {
-      let turn = await this.streamOnce(messages, 0.2, maxTokens, (_token: string): void => {}, TOOLS_OFF, 'template', 1)
+      let turn = await this.streamOnce(messages, 0.2, maxTokens, (_token: string): void => {}, TOOLS_OFF, 'template', 1, sideKind(purpose, userPrompt))
       throwIfCancelled(this.operationCancellation)
       this.recordSideCall(purpose, startedAt, turn)
       console.info('VERA-TEMPLATE-CONTENT ms=' + (Date.now() - startedAt).toString())
@@ -1121,79 +1141,100 @@ export class DeepSeekEngine {
 
   /** One request/response cycle: sends `messages`, returns what streamed back. */
   private async streamOnce(messages: Record<string, Object>[], temperature: number,
-      maxTokens: number, onToken: TokenCallback, tools: string, src: string, round: number): Promise<StreamTurn> {
+      maxTokens: number, onToken: TokenCallback, tools: string, src: string, round: number, kind: string = ''): Promise<StreamTurn> {
     throwIfCancelled(this.operationCancellation)
     let key = settings.getApiKey()
     this.buffer = ''
     this.rawBody = ''
     let turn = new StreamTurn()
     let pending: Map<number, ToolCallAccumulator> = new Map<number, ToolCallAccumulator>()
-
-    let client = http.createHttp()
-    this.client = client
-    let decoder = util.TextDecoder.create('utf-8')
-
-    client.on('dataReceive', (chunk: ArrayBuffer): void => {
-      if (isCancelled(this.operationCancellation) || this.client !== client) { return }
-      let piece = ''
-      try {
-        piece = decoder.decodeToString(new Uint8Array(chunk), { stream: true })
-      } catch (e) {
-        console.error('Stream decode failed: ' + (e as Error).message)
-        return
-      }
-      this.rawBody += piece
-      this.feed(piece, turn, pending, onToken)
-    })
-
-    let code = 0
-    let body = this.buildBody(messages, temperature, maxTokens, tools)
-    turn.timing.bodyChars = body.length
-    turn.timing.sentAt = Date.now()
+    let prompt = ''
+    try { prompt = JSON.stringify(messages) } catch (_e) {}
+    let monitor = generationMonitor.begin('cloud', kind.length > 0 ? kind : src,
+      settings.getModel(), round.toString(), prompt, maxTokens, key, undefined, this.operationCancellation)
+    turn.monitor = monitor
+    let unsubscribe = this.operationCancellation.onCancel((): void => { monitor.cancel() })
+    let client: http.HttpRequest | null = null
     try {
-      throwIfCancelled(this.operationCancellation)
-      let header: Record<string, string> = {}
-      header['Content-Type'] = 'application/json'
-      header['Accept'] = 'text/event-stream'
-      header['Authorization'] = 'Bearer ' + key
-      code = await client.requestInStream(settings.getBaseUrl() + '/chat/completions', {
-        method: http.RequestMethod.POST,
-        header: header,
-        extraData: body,
-        connectTimeout: 15000,
-        readTimeout: 300000
-      })
-      throwIfCancelled(this.operationCancellation)
-    } catch (e) {
-      throwIfCancelled(this.operationCancellation)
-      noteService(SERVICE_DEEPSEEK, false, (e as Error).message)
-      throw new Error(settings.providerLabel() + ' request failed: ' + (e as Error).message)
-    } finally {
-      this.cleanup(client)
-    }
-    throwIfCancelled(this.operationCancellation)
-    if (code !== 200) {
-      noteService(SERVICE_DEEPSEEK, false, httpFailure(code, this.rawBody))
-      throw new Error(httpErrorMessage(code, this.rawBody))
-    }
-    noteService(SERVICE_DEEPSEEK, true)
+      client = http.createHttp()
+      this.client = client
+      let requestClient = client
+      let decoder = util.TextDecoder.create('utf-8')
 
-    let toolCalls: ToolCallAccumulator[] = []
-    pending.forEach((tc: ToolCallAccumulator) => { toolCalls.push(tc) })
-    turn.toolCalls = toolCalls
-    turn.timing.endAt = Date.now()
-    turn.timing.finishReason = turn.finishReason
-    turn.timing.toolCalls = toolCalls.length
-    logTurn(src, round, turn.timing)
-    let calls: Object[] = []
-    for (let tc of toolCalls) {
-      let c: Record<string, Object> = {}
-      c['name'] = tc.name
-      c['arguments'] = tc.arguments
-      calls.push(c)
+      client.on('dataReceive', (chunk: ArrayBuffer): void => {
+        if (isCancelled(this.operationCancellation) || this.client !== requestClient) { return }
+        let piece = ''
+        try {
+          piece = decoder.decodeToString(new Uint8Array(chunk), { stream: true })
+        } catch (e) {
+          console.error('Stream decode failed: ' + (e as Error).message)
+          return
+        }
+        this.rawBody += piece
+        this.feed(piece, turn, pending, onToken)
+      })
+
+      let code = 0
+      let body = this.buildBody(messages, temperature, maxTokens, tools)
+      turn.timing.bodyChars = body.length
+      turn.timing.sentAt = Date.now()
+      try {
+        throwIfCancelled(this.operationCancellation)
+        let header: Record<string, string> = {}
+        header['Content-Type'] = 'application/json'
+        header['Accept'] = 'text/event-stream'
+        header['Authorization'] = 'Bearer ' + key
+        code = await client.requestInStream(settings.getBaseUrl() + '/chat/completions', {
+          method: http.RequestMethod.POST,
+          header: header,
+          extraData: body,
+          connectTimeout: 15000,
+          readTimeout: 300000
+        })
+        throwIfCancelled(this.operationCancellation)
+      } catch (e) {
+        throwIfCancelled(this.operationCancellation)
+        noteService(SERVICE_DEEPSEEK, false, (e as Error).message)
+        throw new Error(settings.providerLabel() + ' request failed: ' + (e as Error).message)
+      } finally {
+        this.cleanup(client)
+      }
+      throwIfCancelled(this.operationCancellation)
+      if (code !== 200) {
+        noteService(SERVICE_DEEPSEEK, false, httpFailure(code, this.rawBody))
+        throw new Error(httpErrorMessage(code, this.rawBody))
+      }
+      noteService(SERVICE_DEEPSEEK, true)
+
+      let toolCalls: ToolCallAccumulator[] = []
+      pending.forEach((tc: ToolCallAccumulator) => { toolCalls.push(tc) })
+      turn.toolCalls = toolCalls
+      turn.timing.endAt = Date.now()
+      turn.timing.finishReason = turn.finishReason
+      turn.timing.toolCalls = toolCalls.length
+      logTurn(src, round, turn.timing)
+      let calls: Object[] = []
+      for (let tc of toolCalls) {
+        let c: Record<string, Object> = {}
+        c['name'] = tc.name
+        c['arguments'] = tc.arguments
+        calls.push(c)
+      }
+      traceTurn(src, round, turn.timing, turn.reasoning, turn.content, calls, tools === TOOLS_AUTO)
+      turn.toolNames.forEach((name: string, index: number): void => {
+        monitor.delta('tool', 'index=' + index.toString() + ' name=' + name + '\n')
+      })
+      turn.usage.finish = turn.finishReason
+      monitor.end(turn.usage)
+      return turn
+    } catch (e) {
+      if (isCancelled(this.operationCancellation)) { monitor.cancel() }
+      else { monitor.fail(redactGenerationError((e as Error).message || 'Request failed', key)) }
+      throw e as Error
+    } finally {
+      unsubscribe()
+      if (client !== null) { this.cleanup(client) }
     }
-    traceTurn(src, round, turn.timing, turn.reasoning, turn.content, calls, tools === TOOLS_AUTO)
-    return turn
   }
 
   private buildBody(messages: Record<string, Object>[], temperature: number,
@@ -1280,6 +1321,7 @@ export class DeepSeekEngine {
         if (typeof reasoning === 'string' && (reasoning as string).length > 0) {
           turn.timing.saw('reasoning')
           turn.reasoning += reasoning as string
+          turn.monitor?.delta('reasoning', reasoning as string)
           if (this.firstAnyAt === 0) { this.firstAnyAt = Date.now() }
           if (this.progress.phase !== 'thinking') { this.report('thinking') }
           if (isCancelled(this.operationCancellation)) { return }
@@ -1292,6 +1334,7 @@ export class DeepSeekEngine {
             if (this.firstAnyAt === 0) { this.firstAnyAt = Date.now() }
             if (this.firstContentAt === 0) { this.firstContentAt = Date.now() }
             turn.content += token
+            turn.monitor?.delta('content', token)
             onToken(token)
           }
         }
@@ -1314,7 +1357,10 @@ export class DeepSeekEngine {
             let fn = tc['function'] as Record<string, Object>
             if (fn !== null && fn !== undefined) {
               let name = fn['name']
-              if (typeof name === 'string' && (name as string).length > 0) { acc!.name = name as string }
+              if (typeof name === 'string' && (name as string).length > 0) {
+                acc!.name = name as string
+                turn.toolNames.set(index, (turn.toolNames.get(index) || '') + (name as string))
+              }
               let args = fn['arguments']
               if (typeof args === 'string') { acc!.arguments = acc!.arguments + (args as string) }
             }
@@ -1329,11 +1375,14 @@ export class DeepSeekEngine {
     if (usage !== null && usage !== undefined) {
       turn.timing.readUsage(usage)
       let input = usage['prompt_tokens']
-      if (typeof input === 'number') { turn.inputTokens = input as number }
+      if (typeof input === 'number') { turn.inputTokens = input as number; turn.usage.input_tokens = input as number }
       let output = usage['completion_tokens']
-      if (typeof output === 'number') { turn.outputTokens = output as number }
+      if (typeof output === 'number') { turn.outputTokens = output as number; turn.usage.output_tokens = output as number }
       let cached = usage['prompt_cache_hit_tokens']
       if (typeof cached === 'number') { turn.cacheHitTokens = cached as number }
+      let details = usage['prompt_tokens_details'] as Record<string, Object>
+      if (typeof cached !== 'number' && details !== undefined && details !== null) { cached = details['cached_tokens'] }
+      if (typeof cached === 'number') { turn.usage.cached_tokens = cached as number }
     }
   }
 }

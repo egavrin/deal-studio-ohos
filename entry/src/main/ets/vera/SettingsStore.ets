@@ -27,6 +27,7 @@
 
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { localJev } from './LocalJev'
+import { generationMonitor } from './GenerationMonitor'
 
 export const DEFAULT_DEEPSEEK_BASE_URL: string = 'https://api.deepseek.com'
 export const DEFAULT_DEEPSEEK_MODEL: string = 'deepseek-flash'
@@ -148,6 +149,7 @@ export class SettingsStore {
     this.root = filesDir + '/vera'
     try { fs.mkdirSync(this.root, true) } catch (_e) {}
     this.load()
+    generationMonitor.init(filesDir, this.mode)
   }
 
   isReady(): boolean { return this.root.length > 0 }
@@ -212,6 +214,7 @@ export class SettingsStore {
     if (!this.loaded) { this.load() }
     if (mode !== MODE_DEEPSEEK && mode !== MODE_SERVER && mode !== MODE_LOCAL) { return }
     this.mode = mode
+    generationMonitor.setMode(mode)
     this.save()
   }
 

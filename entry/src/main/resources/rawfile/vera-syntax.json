@@ -1,0 +1,229 @@
+{
+  "version": 2,
+  "bold": ["function", "type", "namespace"],
+  "context": {
+    "skip_roles": ["comment"],
+    "space_roles": ["plain"],
+    "space_set": "space",
+    "sets": {"primitives": ["number", "boolean", "string", "void"], "namespaces": ["ui", "math", "time", "strings", "sdk", "gfx", "scene"]},
+    "collectors": [
+      {"set": "classes", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["class"]}]},
+      {"set": "namespaces", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["as"]}, {"offset": -2, "text": ["*"]}, {"offset": -3, "text": ["import"]}]},
+      {"set": "namespaces", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["import"]}]}
+    ],
+    "frames": [
+      {"open": "{", "close": "}", "name": "fields", "when": [{"offset": -2, "text": ["class"]}]},
+      {"open": "{", "close": "}", "name": "object", "when": [{"offset": -1, "text": ["=", "(", "[", ",", ":", "return"]}]},
+      {"open": "{", "close": "}", "name": "object", "when": [{"offset": 2, "text": [":"]}]},
+      {"open": "{", "close": "}", "name": "block", "when": []},
+      {"open": "(", "close": ")", "name": "parameters", "when": [{"offset": -2, "text": ["function"]}]},
+      {"open": "(", "close": ")", "name": "parameters", "when": [{"offset": -1, "text": ["function", ":", "async"]}]},
+      {"open": "(", "close": ")", "name": "parameters", "when": [{"offset": 1, "role": ["identifier"]}, {"offset": 2, "text": [":"]}]},
+      {"open": "(", "close": ")", "name": "group", "when": []},
+      {"open": "[", "close": "]", "name": "array", "when": []}
+    ],
+    "rules": [
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["."]}, {"offset": -2, "set": "namespaces"}, {"offset": -3, "text": ["new"]}]},
+      {"role": "method", "when": [{"role": ["identifier", "keyword", "literal"]}, {"offset": -1, "text": ["."]}, {"offset": 1, "text": ["("]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["."]}, {"offset": -2, "set": "namespaces"}, {"offset": -3, "text": [":"]}, {"frame": ["fields", "parameters"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["."]}, {"offset": -2, "set": "namespaces"}, {"offset": -3, "text": [":"]}, {"offset": -4, "text": [")"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["."]}, {"offset": -2, "set": "namespaces"}, {"offset": -3, "text": [":"]}, {"offset": -5, "text": ["let"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["."]}, {"offset": -2, "set": "namespaces"}, {"offset": -3, "text": [">"]}, {"offset": -4, "text": ["="]}]},
+      {"role": "property", "when": [{"role": ["identifier", "keyword", "literal"]}, {"offset": -1, "text": ["."]}]},
+      {"role": "property", "when": [{"role": ["identifier", "keyword", "literal"]}, {"offset": 1, "text": [":"]}, {"frame": ["object", "fields"]}]},
+      {"role": "function", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["function"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["class"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"offset": -1, "text": ["new"]}, {"offset": 1, "text": ["."], "not": true}]},
+      {"role": "namespace", "when": [{"role": ["identifier"]}, {"set": "namespaces"}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"set": "primitives"}, {"offset": -1, "text": [":"]}, {"frame": ["fields", "parameters"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"set": "primitives"}, {"offset": -1, "text": [":"]}, {"offset": -3, "text": ["let"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"set": "primitives"}, {"offset": -1, "text": [":"]}, {"offset": -2, "text": [")"]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"set": "primitives"}, {"offset": -1, "text": [">"]}, {"offset": -2, "text": ["="]}]},
+      {"role": "type", "when": [{"role": ["identifier"]}, {"set": "classes"}, {"offset": -1, "text": ["let"], "not": true}, {"offset": 1, "text": [":"], "not": true}]},
+      {"role": "function", "when": [{"role": ["identifier"]}, {"offset": 1, "text": ["("]}]}
+    ]
+  },
+  "classify_role": "identifier",
+  "keywords": ["import", "as", "from", "class", "function", "async", "let", "if", "else", "while", "for", "of", "break", "continue", "return", "try", "catch", "new"],
+  "literals": ["true", "false", "null"],
+  "sets": {
+    "alpha": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_",
+    "alnum": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789",
+    "digit": "0123456789",
+    "space": " \t\r\n",
+    "newline": "\n",
+    "punctuation": "(){}[],:;."
+  },
+  "theme_source": {
+    "repository": "https://github.com/primer/github-vscode-theme",
+    "commit": "cd78e5e4e7bcf132a6f428ae0f32264bb1b729cf",
+    "version": "6.3.5",
+    "theme_path": "src/theme.js",
+    "colors_path": "src/colors.js",
+    "primitives_package": "@primer/primitives",
+    "primitives_version": "7.10.0",
+    "primitives_path": "dist/json/colors/{light,dark}.json",
+    "license_notices": [
+      {
+        "source": "https://raw.githubusercontent.com/primer/github-vscode-theme/cd78e5e4e7bcf132a6f428ae0f32264bb1b729cf/LICENSE",
+        "license": "MIT",
+        "text": "MIT License\n\nCopyright (c) 2020 Primer\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+      },
+      {
+        "source": "https://unpkg.com/@primer/primitives@7.10.0/LICENSE",
+        "license": "MIT",
+        "text": "The MIT License (MIT)\n\nCopyright (c) 2018 GitHub Inc.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+      }
+    ],
+    "themes": {"light": "GitHub Light Default", "dark": "GitHub Dark Default"},
+    "foreground": "fg.default",
+    "background": "canvas.default",
+    "roles": {
+      "plain": {"scope": "", "light": "fg.default", "dark": "fg.default"},
+      "keyword": {"scope": "keyword", "light": "scale.red[5]", "dark": "scale.red[3]"},
+      "literal": {"scope": "constant.language", "light": "scale.blue[6]", "dark": "scale.blue[2]"},
+      "identifier": {"scope": "variable.other", "light": "fg.default", "dark": "fg.default"},
+      "string": {"scope": "string", "light": "scale.blue[8]", "dark": "scale.blue[1]"},
+      "number": {"scope": "constant.numeric", "light": "scale.blue[6]", "dark": "scale.blue[2]"},
+      "comment": {"scope": "comment", "light": "scale.gray[5]", "dark": "scale.gray[3]"},
+      "annotation": {"scope": "entity.name.function.decorator", "light": "scale.purple[5]", "dark": "scale.purple[2]"},
+      "operator": {"scope": "keyword.operator", "light": "scale.red[5]", "dark": "scale.red[3]"},
+      "punctuation": {"scope": "punctuation", "light": "fg.default", "dark": "fg.default"},
+      "function": {"scope": "entity.name.function", "light": "scale.purple[5]", "dark": "scale.purple[2]"},
+      "type": {"scope": "entity.name.type", "light": "scale.orange[6]", "dark": "scale.orange[2]"},
+      "namespace": {"scope": "meta.module-reference", "light": "scale.blue[6]", "dark": "scale.blue[2]"},
+      "method": {"scope": "entity.name.function.member", "light": "scale.purple[5]", "dark": "scale.purple[2]"},
+      "property": {"scope": "variable.other.property", "light": "fg.default", "dark": "fg.default"}
+    },
+    "ui": {
+      "surface": {"scope": "editorWidget.background", "light": "canvas.overlay", "dark": "canvas.overlay"},
+      "border": {"scope": "sideBar.border", "light": "border.default", "dark": "border.default"},
+      "accent": {"scope": "textLink.foreground", "light": "accent.fg", "dark": "accent.fg"},
+      "focus": {"scope": "focusBorder", "light": "accent.emphasis", "dark": "accent.emphasis"},
+      "muted": {"scope": "descriptionForeground", "light": "fg.muted", "dark": "fg.muted"},
+      "warning": {"scope": "notificationsWarningIcon.foreground", "light": "attention.fg", "dark": "attention.fg"},
+      "error": {"scope": "errorForeground", "light": "danger.fg", "dark": "danger.fg"},
+      "success": {"scope": "gitDecoration.addedResourceForeground", "light": "success.fg", "dark": "success.fg"},
+      "selection": {"scope": "list.activeSelectionBackground / list.inactiveSelectionBackground", "light": "neutral.muted", "dark": "neutral.muted"},
+      "search_background": {"scope": "Primer attention.subtle", "light": "attention.subtle", "dark": "attention.subtle"},
+      "search_foreground": {"scope": "editor.foreground", "light": "fg.default", "dark": "fg.default"}
+    }
+  },
+  "ui": {
+    "light": {
+      "surface": "#FFFFFF",
+      "border": "#D0D7DE",
+      "accent": "#0969DA",
+      "focus": "#0969DA",
+      "muted": "#656D76",
+      "warning": "#9A6700",
+      "error": "#CF222E",
+      "success": "#1A7F37",
+      "selection": "#AFB8C133",
+      "search_background": "#FFF8C5",
+      "search_foreground": "#1F2328"
+    },
+    "dark": {
+      "surface": "#161B22",
+      "border": "#30363D",
+      "accent": "#2F81F7",
+      "focus": "#1F6FEB",
+      "muted": "#7D8590",
+      "warning": "#D29922",
+      "error": "#F85149",
+      "success": "#3FB950",
+      "selection": "#6E768166",
+      "search_background": "#BB800926",
+      "search_foreground": "#E6EDF3"
+    }
+  },
+  "background": {"light": "#FFFFFF", "dark": "#0D1117"},
+  "palettes": {
+    "light": {
+      "plain": "#1F2328",
+      "keyword": "#CF222E",
+      "literal": "#0550AE",
+      "identifier": "#1F2328",
+      "string": "#0A3069",
+      "number": "#0550AE",
+      "comment": "#6E7781",
+      "annotation": "#8250DF",
+      "operator": "#CF222E",
+      "punctuation": "#1F2328",
+      "function": "#8250DF",
+      "type": "#953800",
+      "namespace": "#0550AE",
+      "method": "#8250DF",
+      "property": "#1F2328"
+    },
+    "dark": {
+      "plain": "#E6EDF3",
+      "keyword": "#FF7B72",
+      "literal": "#79C0FF",
+      "identifier": "#E6EDF3",
+      "string": "#A5D6FF",
+      "number": "#79C0FF",
+      "comment": "#8B949E",
+      "annotation": "#D2A8FF",
+      "operator": "#FF7B72",
+      "punctuation": "#E6EDF3",
+      "function": "#D2A8FF",
+      "type": "#FFA657",
+      "namespace": "#79C0FF",
+      "method": "#D2A8FF",
+      "property": "#E6EDF3"
+    }
+  },
+  "states": [
+    {"name": "start", "role": "plain", "edges": [
+      {"when": [{"text": "//"}], "take": 2, "next": "comment"},
+      {"when": [{"text": "\""}], "take": 1, "next": "string"},
+      {"when": [{"set": "alpha"}], "take": 1, "next": "identifier"},
+      {"when": [{"set": "digit"}], "take": 1, "next": "integer"},
+      {"when": [{"text": "@"}], "take": 1, "next": "annotation"},
+      {"when": [{"set": "space"}], "take": 1, "next": "space"},
+      {"when": [{"text": "==="}], "take": 3, "next": "operator"},
+      {"when": [{"text": "!=="}], "take": 3, "next": "operator"},
+      {"when": [{"text": "=="}], "take": 2, "next": "operator"},
+      {"when": [{"text": "!="}], "take": 2, "next": "operator"},
+      {"when": [{"text": "&&"}], "take": 2, "next": "operator"},
+      {"when": [{"text": "||"}], "take": 2, "next": "operator"},
+      {"when": [{"text": "<="}], "take": 2, "next": "operator"},
+      {"when": [{"text": ">="}], "take": 2, "next": "operator"},
+      {"when": [{"chars": "+-*/%=!<>&|?"}], "take": 1, "next": "operator"},
+      {"when": [{"set": "punctuation"}], "take": 1, "next": "punctuation"},
+      {"when": [], "take": 1, "next": "plain"}
+    ]},
+    {"name": "comment", "role": "comment", "edges": [
+      {"when": [{"set": "newline", "not": true}], "take": 1, "next": "comment"}
+    ]},
+    {"name": "string", "role": "string", "edges": [
+      {"when": [{"text": "\\"}], "take": 1, "next": "escape"},
+      {"when": [{"text": "\""}], "take": 1, "next": "done"},
+      {"when": [], "take": 1, "next": "string"}
+    ]},
+    {"name": "escape", "role": "string", "edges": [
+      {"when": [], "take": 1, "next": "string"}
+    ]},
+    {"name": "identifier", "role": "identifier", "edges": [
+      {"when": [{"set": "alnum"}], "take": 1, "next": "identifier"}
+    ]},
+    {"name": "integer", "role": "number", "edges": [
+      {"when": [{"set": "digit"}], "take": 1, "next": "integer"},
+      {"when": [{"text": "."}, {"set": "digit", "offset": 1}], "take": 1, "next": "fraction"}
+    ]},
+    {"name": "fraction", "role": "number", "edges": [
+      {"when": [{"set": "digit"}], "take": 1, "next": "fraction"}
+    ]},
+    {"name": "annotation", "role": "annotation", "edges": [
+      {"when": [{"set": "alnum"}], "take": 1, "next": "annotation"}
+    ]},
+    {"name": "space", "role": "plain", "edges": [
+      {"when": [{"set": "space"}], "take": 1, "next": "space"}
+    ]},
+    {"name": "operator", "role": "operator", "edges": []},
+    {"name": "punctuation", "role": "punctuation", "edges": []},
+    {"name": "plain", "role": "plain", "edges": []},
+    {"name": "done", "role": "", "edges": []}
+  ]
+}

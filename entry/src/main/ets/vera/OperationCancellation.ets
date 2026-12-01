@@ -1,4 +1,11 @@
+export interface GenerationRunContext {
+  readonly runId: string
+  readonly title: string
+  readonly mode: string
+}
+
 export interface OperationCancellation {
+  readonly generationRun?: GenerationRunContext
   isCancelled(): boolean
   onCancel(callback: () => void): () => void
 }
@@ -20,10 +27,12 @@ export function throwIfCancelled(cancellation?: OperationCancellation): void {
 export class PredicateCancellation implements OperationCancellation {
   private cancelled: () => boolean
   private cancellation?: OperationCancellation
+  readonly generationRun?: GenerationRunContext
 
   constructor(cancelled: () => boolean, cancellation?: OperationCancellation) {
     this.cancelled = cancelled
     this.cancellation = cancellation
+    this.generationRun = cancellation?.generationRun
   }
 
   isCancelled(): boolean {
@@ -42,6 +51,11 @@ export class PredicateCancellation implements OperationCancellation {
 export class OperationController implements OperationCancellation {
   private cancelled: boolean = false
   private callbacks: (() => void)[] = []
+  readonly generationRun?: GenerationRunContext
+
+  constructor(context?: GenerationRunContext) {
+    this.generationRun = context
+  }
 
   isCancelled(): boolean {
     return this.cancelled
