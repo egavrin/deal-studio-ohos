@@ -732,10 +732,12 @@ groups += 1;
             }
             let input = Tensor::from_vec(ids, (b, n), device).map_err(|e| e.to_string())?;
             let qmask = Tensor::from_vec(mask, (b, n), device).map_err(|e| e.to_string())?;
+            let enc_t = std::time::Instant::now();
             let hidden_q = self
                 .encoder
                 .forward_with_prefix(&input, &qmask, &layers)
                 .map_err(|e| e.to_string())?;
+            let enc_ms = enc_t.elapsed().as_millis();
             let dim = self.config.encoder_config.hidden_size;
             let kind_emb = self
                 .type_embedding
@@ -749,9 +751,17 @@ groups += 1;
             let q_h = hidden_q
                 .broadcast_add(&kind_emb)
                 .map_err(|e| e.to_string())?;
+            let head_t = std::time::Instant::now();
             let mut h = Tensor::cat(&[prefix_h, q_h], 1).map_err(|e| e.to_string())?;
             for layer in &self.head {
                 h = layer.forward(&h, Some(&lengths)).map_err(|e| e.to_string())?;
+            }
+            let head_ms = head_t.elapsed().as_millis();
+            if std::env::var_os("LOCAL_JEV_TRACE").is_some() {
+                eprintln!(
+                    "LOCAL_JEV_TRACE(group) rows={} seq={} enc_ms={} head_ms={}",
+                    b, n, enc_ms, head_ms
+                );
             }
             for (row, question) in group.iter().enumerate() {
                 let markers: Vec<usize> =
@@ -855,12 +865,21 @@ groups += 1;
     ) -> candle_core::Result<Tensor> {
         let b = input.dim(0)?;
         let kinds = kinds.reshape((b, 1, self.config.encoder_config.hidden_size))?;
+        let enc_t = std::time::Instant::now();
         let mut hidden = self
             .encoder
             .forward(input, mask, lengths)?
             .broadcast_add(&kinds)?;
+        let enc_ms = enc_t.elapsed().as_millis();
+        let head_t = std::time::Instant::now();
         for layer in &self.head {
             hidden = layer.forward(&hidden, lengths)?;
+        }
+        if std::env::var_os("LOCAL_JEV_TRACE").is_some() {
+            eprintln!(
+                "LOCAL_JEV_TRACE(stage) b={} n={} enc_ms={} head_ms={}",
+                b, input.dim(1)?, enc_ms, head_t.elapsed().as_millis()
+            );
         }
         Ok(hidden)
     }

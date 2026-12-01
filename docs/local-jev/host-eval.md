@@ -409,3 +409,33 @@ The FLOP arithmetic says the matmuls should cost ~0.5 s, not 27 s — the wall
 is not the dot, the pool, or the grouping. The next speed step needs an
 on-device stage profile (the engine's LOCAL_JEV_TRACE stderr is invisible
 through the NAPI), which is its own instrumentation round.
+
+## The wall found: the encoder is 92% of the forward (2026-12-01)
+
+Stage instrumentation in `forward()` (env-gated `LOCAL_JEV_TRACE(stage)`,
+host-visible) settles where the 19-question local call spends itself:
+
+```text
+group b=8 n=133:  encoder 7189 ms   head 541 ms
+group b=5 n=151:  encoder 5310 ms   head 423 ms
+group b=3 n=191:  encoder 3482 ms   head 258 ms
+group b=3 n=339:  encoder 5092 ms   head 364 ms
+                  -------           ------
+                  21073 ms (92%)    1586 ms (7%)
+```
+
+The corrected arithmetic: each encoder layer costs ~10 MFLOP per token
+(projections 4.4M MACs + GeGLU), x22 layers = ~220 MFLOP/token; the tip
+body's 19 questions carry ~3800 tokens through the full re-encode (the state
+must re-encode per question -- bidirectional attention, the coupling the
+prefix-state experiment measured as 27.7% answer changes). ~840 GFLOP at the
+measured ~31 GFLOPS phone / ~32 GFLOPS host aggregate = the 27 s. The head
+and the scorer are noise; the kernel experiments (SDOT, unroll, pool, batch)
+were neutral because they tune the periphery of a compute-bound core.
+
+What this means: the phone is at its practical CPU ceiling for this
+architecture (the NEON Q4 dot is ggml-parity; candle's AVX2 host kernel has
+a per-core gap but that affects host evals only). The remaining speed paths
+are the NPU (4x measured, blocked on the F16 tail drift -- the OS question)
+or reducing the re-encode itself (the prefix-state approximation, rejected
+for accuracy). Speed is now understood and closed on the CPU.
