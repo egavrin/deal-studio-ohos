@@ -486,3 +486,30 @@ banked** as the proof that the data growth moves the model (75->77% at
 +223 pairs, expr 22->53%). The next clearly-better deployment needs enough
 pairs that the improvement survives the threshold fit — roughly the sweep's
 1250, now at ~860.
+
+## ft6 deploys: the clean-test-set method and the 1093-pair breakthrough (2026-12-02)
+
+The fixed clean test set (records made after each model's training) is the
+only metric that doesn't lie once the models memorize: the 50/50 val split
+read ft6 at 69% while genuinely fresh data shows the opposite. The clean
+three-way on 80 pairs:
+
+```text
+ft2 (527 pairs, deployed):   31/80 (39%)
+ft5 (750 pairs, banked):     31/80 (39%)
+ft6 (1093 pairs):            43/80 (54%)   theme 9/10, within 5/5
+```
+
+The data doubling crossed a real threshold: `theme` — stuck at 49-62% the
+whole campaign — went 9/10 on clean data, `within` 5/5. Deployed with eight
+thresholds (the established seven plus `within` 0.50; `widget` raised to
+0.76 for this model's distribution). On-device: the tip body serves 12/19
+(its widgets sit under 0.76 — the one regression), but a fresh prompt
+serves **24/26 (92%)** with theme/asked/written/steps/show all fully
+served. The in-sample refit's `expr`/`show`/`theme` candidates again fail
+the clean evidence and stay gated; the clean-set method is now the
+deploy-decision instrument.
+
+(Also recorded this round: an earlier "fixed" test set was accidentally
+contaminated for ft6 — it trained on the very records used as the test.
+The rerun with post-167 records is the honest number above.)
