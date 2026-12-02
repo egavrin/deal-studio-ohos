@@ -439,3 +439,14 @@ a per-core gap but that affects host evals only). The remaining speed paths
 are the NPU (4x measured, blocked on the F16 tail drift -- the OS question)
 or reducing the re-encode itself (the prefix-state approximation, rejected
 for accuracy). Speed is now understood and closed on the CPU.
+
+## The temperature is not a lever for the fine-tuned model (2026-12-02)
+
+The deployed manifest carries T=2.2, fitted on the ORIGINAL model; the
+fine-tuned logits have a different scale, so the global temperature was
+re-swept offline over the same 647 recorded pairs. Across T=1.2..3.0 the
+served count moves 470 -> 431 with agreement flat at 94-95%: the best (T=1.2,
+470 served, 9 types) versus the current (T=2.2, 458 served, 11 types) is a
+2.6% difference for two fewer types. The fine-tuned model's confidence
+distribution is already well-scaled at T=2.2 — the temperature is closed as
+a non-lever, and the deployment keeps T=2.2.
