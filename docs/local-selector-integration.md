@@ -99,14 +99,24 @@ hdc shell aa start -a EntryAbility -b com.vera.probe.dyn --ps localJev 1
 hdc shell aa start -a EntryAbility -b com.vera.probe.dyn --ps localJev 0
 ```
 
-The phone's **Settings > Jev selector** now offers **TypeSafe**, **LLM approximation**
-(configured cloud model through JevProxy), and **Local experimental** (embedded model).
-This explicit choice persists across restarts and applies to generation and structural
-edits. The page shows missing credentials and local loading/readiness; the local option
-is labeled uncalibrated. Generation-provider settings are separate. There is no automatic
-selector-provider fallback. Older saved `jevProxy` settings migrate to LLM approximation;
-otherwise TypeSafe remains the default. Existing launch parameters still work, but only
-from trusted native callers; another app cannot change the selection through them.
+The phone's **Settings > Jev decisions** separates the two local features:
+
+- **On-device decision model** — the Laya hybrid route (`--ps jevLocal 1`, `0` turns it
+  off). When on, simple/confident decisions run on the phone; code reading and the
+  decisions it declines use the answer source below.
+- **Answers from** — **TypeSafe Jev** (hosted API), **Cloud model** (the configured
+  model through JevProxy, approximating Jev), or **On-device selector** (the embedded
+  shared-state Q8 model, experimental and uncalibrated). This is the source for every
+  decision when the decision model is off, and for the declined/hard half when it is on;
+  the on-device selector is not offered together with the decision model because it
+  cannot supply the cloud half.
+
+The choice persists across restarts and applies to generation and structural edits. The
+page shows missing credentials and local loading/readiness; generation-provider settings
+are separate. There is no automatic selector-provider fallback. Older saved `jevProxy`
+settings migrate to Cloud model; otherwise TypeSafe remains the default. Existing launch
+parameters still work, but only from trusted native callers; another app cannot change
+the selection through them.
 The selected local model is prepared asynchronously at startup or when chosen.
 Generate and Settings show the experimental status. Local unavailability blocks
 generation rather than silently bypassing selection.
@@ -133,31 +143,59 @@ The archive listing includes the HAP and all four notice and license files.
 
 ## Selector metrics
 
-`SelectorMetrics.ets` records every `askSelector` invocation under its operation owner,
-including initial choice, later verification, structural edits, surface edits and
-widget generation. It stores no prompts, answers or credentials. Finished UI/log
-records are snapshots: a cancelled operation's late native/HTTP completion cannot
-rewrite another run. The local model's eager preparation outside a run is not
-charged as inference time; preparation awaited inside a selector call is included.
+The hybrid route splits an easy half the engine's per-call token budget would
+reject into halves and merges the replies, so a big sketch still gets on-device
+answers instead of silently falling back to the cloud; the rejected attempt
+costs only its tokenization (the budget is checked before any inference).
 
-The Metrics tab separates **Writer model calls** from **Selector calls**. Selector
-rows name Local Jev (experimental), TypeSafe Jev or Cloud LLM Jev approximation,
-show batch wall time, answered/requested question counts and actual HTTP attempts
-(including proxy retries). Local calls show **$0 API cost** and zero HTTP requests;
-this does not mean cloud planning/writing is free. Sub-50ms and even zero-rounded
-selector calls are retained. Coarse agent Jev stages are replaced, not added to,
-with the measured boundary totals. `compose.jevMs` now sums all selector phases;
-`initialJevMs` preserves the earlier initial-selection-only diagnostic.
+`SelectorMetrics.ets` records every Jev invocation under its operation owner,
+including initial choice, later verification, structural edits, surface edits,
+widget generation, and the hybrid route's on-device Laya forward (`local-decision`
+— recorded even though it is native inference, not an HTTP selector call). It
+stores no prompts, answers or credentials. Finished UI/log records are snapshots:
+a cancelled operation's late native/HTTP completion cannot rewrite another run.
+The local model's eager preparation outside a run is not charged as inference
+time; preparation awaited inside a selector call is included.
+
+The Metrics tab separates **Writer model calls** from **Jev decision calls**. Jev
+rows name On-device Jev model (Laya), Local Jev selector (experimental), TypeSafe
+Jev or Cloud LLM Jev approximation, show batch wall time, answered/requested
+question counts and actual HTTP attempts (including proxy retries). A hybrid run
+therefore shows the local model's time and the questions it answered, next to the
+cloud calls that answered the rest, plus the served fraction the calibration
+trusts, broken down per question type (`theme 0/1 · steps 3/3 · …`), in the card
+and in the run log (`localDecisionQuestions`, `localDecisionAnswered`,
+`localDecisionTypes`). A cloud call that ran concurrently with the
+local forward is shown in full in the call rows but contributes only its residual
+to the wall-clock stage total, so the stages still sum to the run's elapsed time.
+Local calls show **$0 API cost** and zero HTTP requests; this does not mean cloud
+planning/writing is free. Sub-50ms and even
+zero-rounded calls are retained. Coarse agent Jev stages are replaced, not added
+to, with the measured boundary totals. `compose.jevMs` sums all Jev phases
+including local inference; `initialJevMs` preserves the earlier
+initial-selection-only diagnostic.
 
 Run-log records retain `modelCalls` as the total invocation count and add
-`writerCalls`, `selectorCalls`, `selectorMs`, `selectorHttpRequests` and
-`localSelectorCalls`. Selector usage/cost is added once to run/version totals with
+`writerCalls`, `selectorCalls`, `selectorMs`, `selectorHttpRequests`,
+`localSelectorCalls` and `localDecisionCalls`. Selector usage/cost is added once to run/version totals with
 its own tariff, never priced as writer tokens. TypeSafe estimates use $0.042/M
 input and free output; the approximation uses reported chat-completions usage and
 the existing official DeepSeek Flash peak/off-peak tariff. Other endpoints, missing
 usage and incomplete attempts remain **unknown/partial**, not free. These are
 published-rate estimates, not invoices. Writer cost is hidden for unpriced models.
 A failed proxy noul request is no longer counted as a confident negative answer.
+
+**Dev-only selector recording** (`--ps jevLocalLog 1`, trusted native callers
+only) keeps each Jev call's body and reply in the run log, and the on-device
+model's reply carries its raw per-option logits, so a recorded generation is
+exactly the calibration-refit datum: the local scores next to the answers the
+selected source gave for the same questions. It also scores the cloud-tier
+half (`does`/`expr`; `show` left the tier on 2026-11-30 and serves through
+its per-type threshold) on-device once, as a `local-diagnostic` call that
+counts toward no serving metric — the refit set grows hard-type labels without
+the pipeline using them yet. Recorded runs pay that extra forward pass in wall
+time. The recording is off by default; recorded text is prompt-derived, like
+the run log's own `prompt` field, and should not be published without review.
 
 ## Verification
 

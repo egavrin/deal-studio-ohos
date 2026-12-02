@@ -1,0 +1,515 @@
+# Local-Jev host evaluation (no phone)
+
+Host-only evaluation of local decision models against **recorded cloud Jev**. No
+phone, no install: openJev runs via onnxruntime on the host (ORT handles the
+masked/padded attention that MindSpore cannot — see §7.1 of
+`replacement-analysis.md`), and Laya runs via the dev-machine service
+(`tools/local-jev/service.js`). The harness is in `tools/local-jev/eval/`. Bare
+section references (§3.2, §5.A, ...) below point into `replacement-analysis.md`.
+
+## Setup
+
+- **Bodies**: 8 recorded compose fixtures (`tools/vera-harness/compose/<name>/`), the
+  Jev **body** rebuilt exactly with `buildComposeRequest(prompt, parseSketch(sketch.json))`
+  from the fixture's prompt (`compose-prompts.tsv`; `tip`/`egg` fall back to the sketch
+  title) — ~112 Jev questions total.
+  `build-bodies.js` writes `/tmp/eval/bodies/<name>.json` and pairs the recorded
+  `jev-answer.json` as the cloud reference.
+- **openJev** (`openjev-eval.py`): for each question, build the GLiClass input
+  `<<LABEL>>It is {desc}…<<SEP>>Question: {instructions}\n\nContext:\n{state}`,
+  tokenize to 256, run the ONNX (original `model_fp16.onnx`, ORT), softmax over the
+  option logits → choice + confidence (abstain slot separate).
+- **Laya** (`compare-eval.py` reads `localhost:8099` responses): the dev-machine
+  service answering the whole body.
+- **Compare** (`compare-eval.py`): per question key, cloud vs openJev vs Laya —
+  choice match, noul side-of-0.5 match, confidence, abstain.
+
+## openJev vs cloud Jev — agreement by decision type
+
+| decision type | choice n | openJev agree | mean conf (correct/wrong) | abstain |
+|---|---:|---:|---:|---:|
+| `asked` (does the request ask for X) | 4 | 100% | 0.94 / — | 4 |
+| `countdown` / `effect` / `moment` / `unit` | 7 | 100% | — | — |
+| `steps` (one step vs more) | 13 | 92% | 0.89 / 0.96 | 2 |
+| `widget` (how the person sets X) | 11 | 55% | 0.93 / 0.70 | 0 |
+| `theme` (overall look) | 8 | 50% | 0.89 / 0.63 | 7 |
+| `covers` / `arg` | 6 | 50% | — | — |
+| `expr` (the formula for a value) | 13 | 31% | 0.54 / 0.22 | 0 |
+| `show` (how a value is shown) | 13 | 31% | 0.58 / 0.52 | 11 |
+| **overall** | **75** | **58.7%** | | |
+
+## Findings
+
+- **openJev is reliable on the easy/judgment decisions** — `asked`, `effect`,
+  `moment`, `countdown`, `unit` at 100%, `steps` at 92%. This matches the analysis
+  tiering (§3.2): easy decisions are saturated by a small encoder.
+- **openJev is poor on the formula / anatomy decisions** — `expr` 31%, `show` 31%,
+  `arg` 50%. These are the standard-to-hard *reasoning* picks the analysis flagged
+  (§3.2, §5.B). They must stay on the cloud/LLM or be derived by the plan (§5.D),
+  not a small encoder.
+- **Calibration is off** — openJev is overconfident on wrong answers (`steps` 0.96 on
+  wrong, `widget` 0.70, `theme` 0.63) and abstains heavily on `theme` (7) and `show`
+  (11). The Vera thresholds are **not** usable as-is; §5.A per-type re-fit is required.
+- **Laya on the WSL dev box is too slow** for real bodies: small fixtures answered
+  (bmi 13, expenses 7), but egg/fuel/mortgage hit the model inference timeout
+  (~2–10 s/question, >120 s for 15–25-question bodies). Part of that was the box,
+  part was the build: those runs predate the discovery that host builds without
+  `RUSTFLAGS="-C target-cpu=native"` fall back to candle's *scalar* Q4 kernels —
+  7.6× slower (see `build.md` §1). With the flag the host answers the bmi body in
+  ~2.6 s/question, and the phone's NEON path (default-on for aarch64) was never
+  affected. Not a limit the phone's Candle path removes either way: measured
+  on-device it is ~1.5 s per forward on these short fixture bodies and ~5 s per
+  question on real ones (`cpu-vs-cloud.md`). Where Laya answered, agreement was
+  modest and the sample too small to conclude.
+
+## Calibration & routing (preliminary — small sample)
+
+Fitting a single global temperature to openJev's confidence against "matches cloud"
+(`calibrate.py`): **T\* ≈ 3.0** (openJev is overconfident) — NLL 0.690→0.574; ECE raw
+0.132 → 0.129 (broadly calibrated but needs flattening). Per-type, the reliable local
+picks are the high-confidence ones:
+
+| type | openJev coverage/agreement (conf ≥ 0.5 / ≥ 0.8) | routing |
+|---|---|---|
+| asked, countdown, effect, moment, steps, unit | 92–100% at every threshold | **LOCAL** |
+| widget | 11/11 @0.55 · 7/11 @**0.86** | LOCAL at a high threshold (≥0.8), else cloud |
+| theme | 7/8 @0.57 · 4/8 @**1.00** | LOCAL at a high threshold (≥0.8), else cloud |
+| expr | 2/13 @1.00 · 0/13 @0.8 | CLOUD / plan (only 2 confident picks; weak coverage) |
+| show | 4/13 @0.25 · 2/13 @0.5 | **CLOUD / plan** |
+| arg, covers | 50% | **CLOUD / plan** |
+
+**Caveat**: n = 2–13 per type — too small for a final threshold fit. This is the
+*procedure + preliminary* numbers; §5.A calls for **200–500 labelled decisions per
+task**, so re-run `calibrate.py` on the Phase 0 at-scale logs before trusting the
+per-type thresholds. The routing split is already robust, though: the formula steps
+(expr/show/arg) are clearly cloud/plan territory and the rest are local.
+
+Routing recommendation (the §5.E call-site map, updated with this data):
+- **LOCAL (openJev / Candle)**: `asked`, `effect`, `moment`, `countdown`, `steps`,
+  `unit`, and the confident side of `widget`/`theme` (threshold ≥0.8).
+- **CLOUD / plan (§5.D)**: `expr` (the formula), `show`, `arg`, `covers` — the
+  reasoning picks a small encoder cannot do.
+- Unchanged: code-reading (verify/claims) → cloud / compile-gate co-design.
+
+## Conclusion
+
+The data validates the **tiered design**: a local decision model (openJev via
+Candle on-device) for the easy/judgment steps, **cloud/LLM (or the plan) for the
+formula (`expr`/`show`/`arg`) and code-reading steps**, with **per-type calibration**
+(§5.A) before the local answers are trusted. It also shows the standard-step
+threshold must be re-fit, not reused, and that a generic 151M encoder is the wrong
+tool for the formula picks — exactly what §3.2/§5.B predicted.
+
+## Body size, state length and chunked on-device serving (2026-11-28)
+
+Measured from bodies recorded on the phone with the new dev selector recording
+(`--ps jevLocalLog 1`), on the host runner with the serving calibration
+(T*=2.2, min_confidence 0.71).
+
+**Where the tokens are.** Compose-route bodies carry a *short* state
+(~300–950 chars: the request plus the sketch's parts) and heavy *questions* —
+`arg`/`expr`/`effect`/`countdown` questions run 600–900 chars each, `expr` up to
+30+ formula options. Condensing the state is therefore not the speed lever for
+this route; the question/option text is (the capped input policy already
+truncates options, and `state_tokens_dropped` is 0 on these bodies).
+`state-condense.py` stays for the bodies that do carry a long state (agent-route
+bodies with the section as code).
+
+**The per-call token budget silently zeroes local serving on big sketches.** The
+engine caps one call at 8192 tokens over all questions (`CALL_TOKENS`), checked
+before any inference. A recorded 35-question body was rejected with
+`call_token_budget`: the local tier answered 0/35 in ~4 s and the cloud covered
+everything. The served-fraction metric now shows this as 0% instead of hiding it.
+
+**Chunked serving (now in the hybrid route).** The route splits an over-budget
+easy half in halves, recursively, and merges the replies; a rejected attempt
+costs only its tokenization. The same recorded 35-question body, run as three
+chunks on the host:
+
+| | full body | 12/12/11 chunks |
+|---|---|---|
+| served locally | 0/35 (`call_token_budget`) | **13/35** (steps 5, written 5, arg 2, widget 1) |
+| agreement with the cloud's answers | — | 8/13 (62%, n=13) |
+| host forward time | 3 s (reject only) | ~576 s (~15 s/question at these option sizes) |
+
+The same behaviour end-to-end on the phone: a workout-timer request whose sketch
+asked 56 easy questions served **18/56 locally in 859 s** (written 4/4, steps
+4/4, unit 4/5, arg 6/21) with the cloud covering the remaining 38 in ~6 s — a
+run that, before chunking, answered 0 on-device and finished in ~15 s.
+
+The 62% is one body and 13 decisions — well below the in-sample 94.4%, so the
+per-type refit (§5.A) stays the gate for trusting what gets served. The wall
+cost is the binding constraint: chunking fixes *coverage* on big sketches, and
+the Metrics tab now shows both the served fraction and the time it cost, so the
+NPU (§7.11) or better kernels remain what make big-body serving practical.
+
+## The refit: per-type thresholds from the recorded runs (2026-11-30)
+
+*(Log entries below are as measured on their dates; the current dataset is
+316 labelled pairs — 273 run-log + 43 fixture.)*
+
+`runlog-calibrate.py` turns the recorded runs (`--ps jevLocalLog 1`) into
+labelled pairs — the on-device model's raw logits beside the answer the
+selected source gave — and fits per-type thresholds at a 90% agreement target.
+Four types earned and hold values (each re-checked on the grown set):
+
+| type | threshold | served answers agree | the unlock |
+|---|---|---|---|
+| `asked` | 0.62 | 13/14 (93%) | tip body 6/16 → 9/16 |
+| `widget` | 0.50 | 10/11 (91%) | → 10/16 |
+| `show` | 0.50 | 9/10 (90%) — and **off the cloud tier** | → 14/19 (74%) |
+| `steps` | 0.50 | 5/5 fixture + 2/2 run-log | amortised on other bodies |
+| `does` | 0.55 | 11/11 (100%), confidences 0.64–0.89 | **left the hard tier 2026-12-01** — the tier is `expr.` alone |
+
+Every newly served answer was checked against the cloud's answer for the same
+question (matches, or no cloud label because the cloud was never asked).
+
+**The declined questions are wrong, not under-confident.** On the run-log
+pairs the argmax agrees with the cloud 83% on `asked`, ~71% `widget`, 30%
+`arg`, ~6% `expr` — so no threshold honestly serves the last two; a *global*
+threshold cut would serve more questions at broken accuracy, which is exactly
+what the 94.4% bar exists to prevent. Raising the served fraction further
+needs the model side (training on the recorded pairs), not threshold tuning;
+the recording is what grows both.
+
+**Per-type temperatures: overfits, rejected.** A Platt-style per-type
+temperature unlocks far more in-sample (asked 14 → 30 served at T=0.5), but a
+50/50 split drops the fitted combos to 64–78% held-out agreement — far below
+the bar. At this dataset size any per-type fitted parameter overfits; the
+global temperature plus thresholds is the honest limit.
+
+`moment` (n=15) and `list` (n=10) wait for more n. The
+`fixture-pairs.py` addition (43 free labelled pairs: offline reference logits
++ the fixtures' recorded cloud answers) grows the set without phone time;
+their `show`/`widget` argmax rates run below the run-log pairs (69%/22%), so
+thresholds are not loosened on their evidence.
+
+## The body-format measurement (2026-11-30)
+
+`state-condense.py` cuts a body's state and its options' prose to measured
+lengths and compares the model's picks. Result: **prose compaction is a
+non-lever, because the engine already truncates it.**
+
+| run | variant | argmax flips | seq tokens | forward |
+|---|---|---:|---:|---:|
+| 4 fixtures (60 q) | opt-60 | 2/58 (3.4%) | ~unchanged | ~unchanged |
+| recorded tip body (16 q) | opt-60 | 0/16 | 185 → 153 | ~unchanged |
+| recorded tip body (16 q) | opt-120 | 0/16 | 185 → 166 | ~unchanged |
+
+The recorded bodies carry ~2.2k chars of option prose (the `steps.*` options
+run ~128 chars each), but the capped input policy (`head_max_len` 256) had
+already cut it to ~185 tokens per question before the model saw it — so the
+pipeline writing shorter prose saves nothing the model reads, and changes
+nothing it decides (zero flips). The per-question cost is bounded by the head
+budget, not by the body we emit.
+
+That turns the pipeline question around: for option-heavy questions the capped
+policy gives each option only a handful of tokens — so the head budget itself
+(256) is the remaining pipeline-side lever, in the *opposite* direction: does
+giving the model more per option fix the weak types? Measured on the recorded
+bodies, with a head-512 copy of the bundle (config re-hashed in the manifest):
+
+- **`arg` (workout body, 21 questions, 4–7 options each):** the budget does not
+  bind — identical 481-token sequences and identical picks at head 256 and 512.
+- **`expr` (tip body, the hard-tier type the model never sees: 9, 19 and 32
+  options, extracted from the recorded hard-tier body with its cloud answers):**
+  argmax agrees with the cloud **0/3 at head 256 and 0/3 at head 512**. Doubling
+  what the model may read per option does not make it pick the right formula.
+
+**Verdict: the head budget is not the limiter either.** The weak types are a
+model-capability limit, not an input-format artifact. With thresholds, prose and
+the head budget all measured out, the pipeline-side levers for "serve more
+on-device" are exhausted at the current model: what remains is training on the
+recorded labelled pairs (the dataset the recording now grows on every run), the
+NPU and kernel work for speed, and then per-type thresholds to unlock whatever
+the retrained model becomes good at — re-measured with exactly these tools.
+
+## The NPU: symbol fix, real first run, honest verdict (2026-11-30)
+
+**Correction.** The earlier "enabled end-to-end, logit-verified" claim on this
+phone was a false positive: `HIAI_NDTensorDesc_GetTotalDimNum` does not exist
+in this runtime's `libhiai.so` (it is named `HIAI_NDTensorDesc_GetElementNum`),
+and the silent `?` on that symbol load made `NpuForward::try_new` return `None`
+before the first build was ever attempted. Every "NPU" run before the fix was
+candle CPU; the logit shift attributed to F16 graph numerics was host-vs-device
+candle build drift. A `<graph>.buildlog` (C status codes for every stage) is
+now written beside the graph so this class of failure cannot hide again.
+
+With the symbol fixed, on this phone (Mate 80 Pro Max, Kirin 9030 Pro):
+
+- the full 22-layer static graph (B=8, S=192) **builds, initialises and runs**
+  (`plain build ok`, `compiled and ready` in the buildlog) — the first genuine
+  NPU forward on this device;
+- at that one fixed bucket it is **~3–5x slower than candle** for the spike's
+  small groups (each group pads to 1 536 rows: diagnostic 35.2 s, predict
+  32.5 s vs 5.5–6 s candle);
+- its logits on the spike body collapsed the decision margin (candle
+  `formula -0.76 / row -3.28`; NPU `-0.008 / +0.296`) — **root-caused the same
+  day** with a new offline validator (`batched-graph-check.py` drives the
+  executor with the batched graph's three inputs; `graph-bisect.py` compares
+  every stage against the reference forward): the generator probed
+  `attn_norm` with `if key in t` on the lazy gguf dict, where `in` checks only
+  the loaded cache — so a cold-cache generation (`--no-exec`, which skips the
+  reference forward that would have warmed it) **silently dropped every
+  attn_norm the model has** (this checkpoint: the local layers, 2 of every 3).
+  The probe is now a KeyError getitem in all four emission paths; the fixed
+  2-layer graph matches the reference at `max|delta| 0.015` (was 39.7), pure
+  F16 rounding;
+- the **dynamic-shape verdict**: the runtime exports the `DynamicShapeConfig`
+  family, but the graph compiler rejects `-1` dims in the ModelDef (build
+  status 1, measured with and without the config attached). The options-level
+  `SetInputTensorDescs` declaration path is untested — the question for the OS
+  team.
+- the **remaining on-device drift, bisected stage by stage with output-tap
+  graphs** (`hiai-gen.py --tap NAME`: truncate the graph at an op, consume
+  unused declared inputs by adding zero of them, run the spike, compare the
+  tapped stage's projected logits against the offline executor):
+
+  | tap | offline | device | drift |
+  |---|---|---|---|
+  | l0_rm (encoder layer 0 out) | 0.323/0.323 | 0.321/0.318 | **0.002 — exact** |
+  | l1_rm (encoder layer 1 out) | 0.319/0.316 | 0.306/0.313 | 0.004–0.012 |
+  | type (final norm + type add) | 0.394/0.393 | 0.370/0.365 | 0.024–0.028 |
+  | h0_rf (head layer 0 out) | −1.085/−1.060 | −1.035/−1.117 | 0.050–0.058 |
+
+  The encoder layers compute essentially exactly on the NPU; the drift
+  concentrates in the tail (final norm → type add → the two head layers,
+  ~0.05 per 2-layer model) and compounds to the margin collapse at 22 layers.
+  Two more isolation results: the device output is deterministic, and **F32 vs
+  F16 weight storage changes nothing on device** (bit-identical logits) — the
+  NPU casts every Const to native F16. Setting
+  `HIAI_MR_ModelBuildOptions_SetPrecisionModeOption(FP32)` on the build
+  changed nothing either (bit-identical logits). The residual drift is
+  therefore in the NPU's F16 compute of the tail ops — a platform limit for
+  the confidence-thresholded serving on this runtime, and the concrete
+  question for the OS team: which graphs/ops honor the FP32 precision mode.
+  This does not reproduce the 2026-11-27 doc's `−0.003` confidence drift.
+
+The pre-fix "97.0 s vs 94.1 s" generation comparison was candle-vs-candle and
+is retracted. The 2026-11-27 doc's `−0.003` confidence drift does not
+reproduce with these graphs; the author's measurements were taken with their
+own (warm-cache, attn_norm-correct) generation. One of their numbers does now
+reproduce cleanly from this graph: the **~4× batched speedup** (26–27 s vs
+~94 s on the 19-question generation, measured in the pinning section below —
+with a stale pre-fix graph accidentally re-landed on the phone, which is what
+made the NPU path run). The `−0.003` remains unexplained; it may describe the
+author's graph, or an earlier runtime.
+
+## Performance-core pinning (2026-11-30 evening): no gain, reverted
+
+The Kirin exposes 4×1.7 GHz LITTLE / 8×2.3 GHz mid / 2×2.75 GHz big cores, and
+candle's default rayon pool spans all 14. A topology-aware pool (10
+performance cores, each worker and the inference thread pinned via
+`sched_saffinity` — verified active from `/proc/<pid>/task/*/status`) was
+A/B-measured on the tip generation's 19-question local call:
+
+```text
+pin off: 30029  26237  26201 ms        pin on: 26963  26784  26915 ms
+```
+
+Within run-to-run noise — no measurable gain, so the module was reverted.
+(The A/B needed care: the app's runtime namespace maps `filesDir` to
+`/data/storage/el2/…`, so marker files at the host-side `/data/app/el2/100/…`
+path are invisible to the process — an earlier "A/B" had tested off-vs-off.)
+
+Also cleared up this evening: a stale pre-fix NPU graph had re-landed on the
+phone, so the evening's 26–27 s tip generations were the **NPU path** (its
+compiled-graph cache restored, buildlog "compiled and ready"). Read against
+the CPU-only 11-28 baseline (~94 s for the same body), that is the **NPU
+running ~4× faster than candle on the real batched path** — matching the
+author's raw-forward claim — while the 3-question spike (single-question
+groups padded to the fixed 8×192 bucket) runs 4–5× slower. The NPU's speed is
+real; what blocks serving on it is the F16 tail drift, not the throughput.
+
+## The moment/list watch closes; the decision cache measures empty (2026-12-01)
+
+More data settled the two watched types the other way: `moment` at n=14 has
+argmax 50% (a new wrong pair at confidence 0.50), `list` at n=10 has 70% with
+the wrong answers sitting at 0.54–0.60 — both past n=10, both carrying the
+wrong-argmax signature that no honest threshold fixes. They join `arg`
+(50%, n=76) and `theme` (49%, n=47) as model-capability gaps. With that, every
+type is decided: five serve through their thresholds, the rest wait on training.
+
+The §5.C decision cache (skip re-running identical `(state, question)`
+decisions) was measured before building it: across 623 local-decision
+questions in the run log, exactly **3 repeat** within their own run (0.5%, one
+chunked body). The refine path's contribution could not be measured directly
+(its bodies' questions change with the edit), but the composer builds a fresh
+question set per refine rather than re-asking settled ones, so the within-run
+rate is the ceiling. The cache would have no hits worth its complexity; the
+item is closed without building it.
+
+## The head fine-tune: the first model-side gain (2026-12-01)
+
+`tools/local-jev/eval/head-finetune.py` trains everything after the frozen
+encoder — type_emb, the 2 head layers, the scorer, 14.8M params — on the 527
+cloud-labelled recorded pairs. Two findings that made it correct:
+
+- **Training must use the serving weights.** The F16 source checkpoint and
+  the Q4 bundle differ by **~3 logits** at the scorer (quantization drift),
+  so a head trained against the F16 source would sit on a different encoder
+  than the one deployed. The script injects the bundle's gguf-dequantized
+  tensors (mind the `LazyTensors` membership trap — `k in tensors` never
+  loads, the same probe that caused the NPU attn_norm bug).
+- **The torch port is exact**: 0.0000 logit parity with `laya-numpy-ref.py`
+  on the same weights (the port: alternating RoPE 160000/window-64, GeGLU
+  encoder, no-RoPE biased head layers, ReLU head MLP, LN+GELU scorer).
+
+Protocol: stratified 50/50 split by type (the split shape that rejected the
+per-type temperature), CE on the cloud's choice, 8 epochs, best-epoch
+selection. **Held-out: overall 57% → 68%; `arg` 49% → 66%, `asked` 83% → 98%,
+`widget` 46% → 85%, `does`/`steps` held at 100%; `theme`/`expr`/`show` flat.**
+Deployed through the refitted thresholds (offline logits over the recorded
+pairs via `bundle-refit.py`): on-device the tip body serves **12/19** (was
+4/19). The thresholds are in-sample as always; the guard on the next recorded
+runs is the check.
+
+Also this round: candle-core 0.9.2's quantized matmul is row-sequential with
+a 128-column minimum (and `matmul_f16` fully sequential) — vendored with a
+joint (m×n) parallel grid at `native/local-jev/vendor/candle-core`. Host
+benchmark: the batched tip body 110 s → 28 s (~4×). Phone: 27 s → 27 s — the
+phone was never bounded by the pool shape, its limit is the NEON dot
+throughput itself; shipped anyway since the host-side refit/benchmark runs
+are 4× faster and the phone shows no downside.
+
+## Batch 16 measured slower; batch 8 kept (2026-12-01)
+
+Doubling the engine's group cap (MAX_BATCH_QUESTIONS 8 -> 16, the padding
+guard unchanged) measured on the phone: 34.8 s and 36.1 s for the tip body's
+19 questions versus 26.9-27.2 s at batch 8 — a ~30% regression. The larger
+groups' length spread pads more rows to the group max and the attention's
+O(n^2) cost on the padded length outweighs the weight-stream amortization.
+Reverted with the measurement; batch 8 is the optimum for this body shape.
+
+## The depth sweep completes: 4 unfrozen layers is the optimum (2026-12-01)
+
+The third training pass (--unfreeze 8, encoder-lr 5e-6, the fresh 626-pair
+set, 54.9M trainable params) lands at **74% held-out** (188/255) — a tie with
+the deployed 4-layer model's 75% (169/224), with per-type moves in both
+directions (whose 60->86%, effect 50->67%; moment 88->67%, written 82->73%).
+The sweep: head-only 68% -> 4 layers 75% -> 8 layers 74%. The data (626 pairs)
+is now the binding constraint, not the trainable surface — the 8-layer model
+is not deployed; the next quality step needs roughly double the recorded pairs
+before deeper unfreezing can show its value.
+
+## The speed sweep: three levers measured, the wall is elsewhere (2026-12-01)
+
+Three independent optimizations of the local forward, each measured on the
+phone on the tip body (baseline 26.8-27.2 s for 19 questions):
+
+- **Batch 16** (MAX_BATCH_QUESTIONS 8 -> 16): 34.8/36.1 s — a ~30% regression
+  (padding waste outweighs amortization). Reverted; batch 8 is the optimum.
+- **SDOT** (the vendored candle's NEON dot had a literal `TODO: dotprod`;
+  patched with the ARMv8.2 SDOT instruction via inline asm + two-block
+  unrolling, built with `-C target-feature=+dotprod`): 26.8/26.9 s — neutral.
+  The patch stays (strictly better code, cfg-gated off without the flag).
+- **The joint-grid matmul** (the earlier round): neutral on the phone.
+
+The FLOP arithmetic says the matmuls should cost ~0.5 s, not 27 s — the wall
+is not the dot, the pool, or the grouping. The next speed step needs an
+on-device stage profile (the engine's LOCAL_JEV_TRACE stderr is invisible
+through the NAPI), which is its own instrumentation round.
+
+## The wall found: the encoder is 92% of the forward (2026-12-01)
+
+Stage instrumentation in `forward()` (env-gated `LOCAL_JEV_TRACE(stage)`,
+host-visible) settles where the 19-question local call spends itself:
+
+```text
+group b=8 n=133:  encoder 7189 ms   head 541 ms
+group b=5 n=151:  encoder 5310 ms   head 423 ms
+group b=3 n=191:  encoder 3482 ms   head 258 ms
+group b=3 n=339:  encoder 5092 ms   head 364 ms
+                  -------           ------
+                  21073 ms (92%)    1586 ms (7%)
+```
+
+The corrected arithmetic: each encoder layer costs ~10 MFLOP per token
+(projections 4.4M MACs + GeGLU), x22 layers = ~220 MFLOP/token; the tip
+body's 19 questions carry ~3800 tokens through the full re-encode (the state
+must re-encode per question -- bidirectional attention, the coupling the
+prefix-state experiment measured as 27.7% answer changes). ~840 GFLOP at the
+measured ~31 GFLOPS phone / ~32 GFLOPS host aggregate = the 27 s. The head
+and the scorer are noise; the kernel experiments (SDOT, unroll, pool, batch)
+were neutral because they tune the periphery of a compute-bound core.
+
+What this means: the phone is at its practical CPU ceiling for this
+architecture (the NEON Q4 dot is ggml-parity; candle's AVX2 host kernel has
+a per-core gap but that affects host evals only). The remaining speed paths
+are the NPU (4x measured, blocked on the F16 tail drift -- the OS question)
+or reducing the re-encode itself (the prefix-state approximation, rejected
+for accuracy). Speed is now understood and closed on the CPU.
+
+## The temperature is not a lever for the fine-tuned model (2026-12-02)
+
+The deployed manifest carries T=2.2, fitted on the ORIGINAL model; the
+fine-tuned logits have a different scale, so the global temperature was
+re-swept offline over the same 647 recorded pairs. Across T=1.2..3.0 the
+served count moves 470 -> 431 with agreement flat at 94-95%: the best (T=1.2,
+470 served, 9 types) versus the current (T=2.2, 458 served, 11 types) is a
+2.6% difference for two fewer types. The fine-tuned model's confidence
+distribution is already well-scaled at T=2.2 — the temperature is closed as
+a non-lever, and the deployment keeps T=2.2.
+
+## The plateau confirmed: fixtures + growth don't break it (2026-12-02)
+
+The third 8-layer retrain (750 pairs: the grown run log plus the 72 free
+fixture pairs via fixture-to-runlog.py, val n=303) lands at **73%** — a tie
+with the deployed 4-layer model's 75% on its easier val split (the fixture
+pairs are weak-type-weighted, so ft4's val carries expr 30 / show 26 / theme
+26 vs ft2's 18/12/17). Per-type: show 58->62%, theme 59->62%, whose
+60->88%, effect 50->70%, written 73->82%; steps 100->90%. The model
+(head-ft4) is measured and archived, not deployed — the 4-layer build keeps
+the phone.
+
+That is the second confirmation of the data-bound plateau: 620 -> 750 pairs
+moves nothing overall. The flywheel needs real volume (the sweep's ~2x from
+626 means ~1250 pairs, a few dozen more recorded runs) before the next
+training round can show a gain.
+
+## The 750-pair retrain: better model, fewer served — ft2 stays (2026-12-02)
+
+The fourth pass (the DEPLOYED 4-layer architecture at the grown 750 pairs)
+reaches **77% held-out** — the best yet: `arg` 85->90%, `expr` 22->**53%**
+(the fixture pairs' 12 formula examples finally moved it), `whose` 60->75%.
+But on-device it serves 13/19 where ft2 serves 14-15/19: the refit's
+threshold search needs widget 0.72 / written 0.60 / moment 0.53 to hold the
+90% bar on the new model, and at the all-0.50 set the widget type serves
+1/3 (ft2's confidence distribution sits higher on widgets). The fresh-pairs
+check (13 post-training records, genuinely held-out) keeps expr at 28%
+argmax — the in-sample 74%/21-served is memorization; the formula type
+stays off the tier for the third time.
+
+The verdict: the model improved with the data, but the deployed artifact is
+the one that serves the most questions at the bar — **ft2 stays; ft5 is
+banked** as the proof that the data growth moves the model (75->77% at
++223 pairs, expr 22->53%). The next clearly-better deployment needs enough
+pairs that the improvement survives the threshold fit — roughly the sweep's
+1250, now at ~860.
+
+## ft6 deploys: the clean-test-set method and the 1093-pair breakthrough (2026-12-02)
+
+The fixed clean test set (records made after each model's training) is the
+only metric that doesn't lie once the models memorize: the 50/50 val split
+read ft6 at 69% while genuinely fresh data shows the opposite. The clean
+three-way on 80 pairs:
+
+```text
+ft2 (527 pairs, deployed):   31/80 (39%)
+ft5 (750 pairs, banked):     31/80 (39%)
+ft6 (1093 pairs):            43/80 (54%)   theme 9/10, within 5/5
+```
+
+The data doubling crossed a real threshold: `theme` — stuck at 49-62% the
+whole campaign — went 9/10 on clean data, `within` 5/5. Deployed with eight
+thresholds (the established seven plus `within` 0.50; `widget` raised to
+0.76 for this model's distribution). On-device: the tip body serves 12/19
+(its widgets sit under 0.76 — the one regression), but a fresh prompt
+serves **24/26 (92%)** with theme/asked/written/steps/show all fully
+served. The in-sample refit's `expr`/`show`/`theme` candidates again fail
+the clean evidence and stay gated; the clean-set method is now the
+deploy-decision instrument.
+
+(Also recorded this round: an earlier "fixed" test set was accidentally
+contaminated for ft6 — it trained on the very records used as the test.
+The rerun with post-167 records is the honest number above.)

@@ -1,6 +1,7 @@
 //! Experimental local Jev decisions. Missing answers preserve application safeguards.
 pub mod laya;
 mod laya_backbone;
+pub mod npu;
 pub mod shared_experimental;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
@@ -315,7 +316,22 @@ impl Engine {
     }
 }
 
+/// Decision threshold overrides per question type -- the key prefix before its
+/// first dot (`steps.total` -> `steps`). A type present here uses its own
+/// min_confidence; the rest use the global one. Refit at scale
+/// (tools/local-jev/eval/runlog-calibrate.py) decides which types earn a value.
+pub type TypeThresholds = BTreeMap<String, f64>;
+
 pub fn decisions(raw: &Value, temperature: f64, threshold: f64) -> Value {
+    decisions_with_types(raw, temperature, threshold, &BTreeMap::new())
+}
+
+pub fn decisions_with_types(
+    raw: &Value,
+    temperature: f64,
+    threshold: f64,
+    types: &TypeThresholds,
+) -> Value {
     let Some(scores) = raw["scores"].as_object() else {
         return uncertain("invalid_scores");
     };
@@ -324,6 +340,10 @@ pub fn decisions(raw: &Value, temperature: f64, threshold: f64) -> Value {
         let Some(logits) = q["logits"].as_object() else {
             continue;
         };
+        let threshold = types
+            .get(key.split('.').next().unwrap_or(key))
+            .copied()
+            .unwrap_or(threshold);
         let vals: Vec<_> = logits
             .iter()
             .filter_map(|(k, v)| v.as_f64().map(|v| (k, v / temperature)))
@@ -422,6 +442,32 @@ pub fn experimental_decisions(mut raw: Value, body: &str) -> Value {
 }
 
 static ENGINE: OnceLock<Mutex<Result<Engine>>> = OnceLock::new();
+static NPU_GRAPHS: OnceLock<Mutex<Vec<(String, usize, usize)>>> = OnceLock::new();
+
+/// Tell the Laya engine where a compiled NPU serving graph lives, with its
+/// fixed shape (the ArkTS layer copies each rawfile to filesDir and calls
+/// this once per bucket). The engine compiles a bucket lazily on the first
+/// group that fits it and keeps it for the process; the CPU candle path
+/// serves when no bucket is registered, fits or builds.
+#[no_mangle]
+pub unsafe extern "C" fn local_jev_npu_graph(path: *const u8, len: usize, batch: usize, seq: usize) -> i32 {
+    let slot = NPU_GRAPHS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if path.is_null() {
+        return if guard.is_empty() { 0 } else { 1 };
+    }
+    let slice = std::slice::from_raw_parts(path, len);
+    let text = String::from_utf8_lossy(slice).into_owned();
+    guard.push((text, batch, seq));
+    1
+}
+
+pub(crate) fn npu_graph_specs() -> Vec<(String, usize, usize)> {
+    let slot = NPU_GRAPHS.get_or_init(|| Mutex::new(Vec::new()));
+    let guard = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.clone()
+}
+static LAYA: OnceLock<Mutex<Result<laya::Engine>>> = OnceLock::new();
 static EXPERIMENTAL_ENGINE: OnceLock<Mutex<Result<ExperimentalEngine>>> = OnceLock::new();
 
 enum ExperimentalEngine {
@@ -455,8 +501,17 @@ pub unsafe extern "C" fn local_jev_predict(data: *const u8, len: usize) -> *mut 
             return uncertain("shared_state_not_human_calibrated");
         }
         if !assets::LAYA_CONFIG.is_empty() {
-            // Laya remains disabled until independent human calibration and release acceptance exist.
-            return uncertain("laya_not_human_calibrated");
+            // Laya serves only through its manifest calibration (see laya.rs);
+            // uncalibrated or over-budget bodies answer nothing and the caller
+            // falls back to the cloud.
+            let engine = LAYA
+                .get_or_init(|| Mutex::new(laya::Engine::embedded()))
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            return match &*engine {
+                Ok(engine) => engine.predict(body),
+                Err(_) => uncertain("laya_model_unavailable"),
+            };
         }
         let engine = ENGINE
             .get_or_init(|| Mutex::new(Engine::embedded()))
@@ -596,4 +651,42 @@ pub unsafe extern "C" fn local_jev_free(value: *mut c_char) {
 #[no_mangle]
 pub extern "C" fn local_jev_abi() -> u32 {
     1
+}
+
+
+#[cfg(test)]
+mod decisions_tests {
+    use super::*;
+
+    fn body() -> Value {
+        json!({"scores": {
+            "steps.total": {"type": "choice", "logits": {"one": 2.0, "more": 0.0}},
+            "theme": {"type": "choice", "logits": {"clean": 2.0, "soft": 0.0}}
+        }})
+    }
+
+    fn answered(reply: &Value) -> Vec<&str> {
+        let answers = reply["answers"].as_object().unwrap();
+        let mut keys: Vec<&str> = answers.keys().map(|k| k.as_str()).collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn per_type_thresholds_gate_only_their_type() {
+        // The shared softmax confidence for a 2.0-vs-0.0 logit gap at T=1 is
+        // ~0.88: above 0.5, below 0.9. A 0.9 threshold for `theme` only keeps
+        // `steps` (which overrides to 0.5) served.
+        let mut types: TypeThresholds = BTreeMap::new();
+        types.insert("theme".to_string(), 0.9);
+        types.insert("steps".to_string(), 0.5);
+        let reply = decisions_with_types(&body(), 1.0, 0.9, &types);
+        assert_eq!(answered(&reply), vec!["steps.total"]);
+        // Without overrides the global 0.9 serves nothing.
+        let reply = decisions(&body(), 1.0, 0.9);
+        assert_eq!(answered(&reply), Vec::<&str>::new());
+        // An unknown type falls back to the global threshold.
+        let reply = decisions_with_types(&body(), 1.0, 0.8, &types);
+        assert_eq!(answered(&reply), vec!["steps.total"]);
+    }
 }
