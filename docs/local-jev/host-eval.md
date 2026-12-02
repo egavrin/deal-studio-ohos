@@ -466,3 +466,23 @@ That is the second confirmation of the data-bound plateau: 620 -> 750 pairs
 moves nothing overall. The flywheel needs real volume (the sweep's ~2x from
 626 means ~1250 pairs, a few dozen more recorded runs) before the next
 training round can show a gain.
+
+## The 750-pair retrain: better model, fewer served — ft2 stays (2026-12-02)
+
+The fourth pass (the DEPLOYED 4-layer architecture at the grown 750 pairs)
+reaches **77% held-out** — the best yet: `arg` 85->90%, `expr` 22->**53%**
+(the fixture pairs' 12 formula examples finally moved it), `whose` 60->75%.
+But on-device it serves 13/19 where ft2 serves 14-15/19: the refit's
+threshold search needs widget 0.72 / written 0.60 / moment 0.53 to hold the
+90% bar on the new model, and at the all-0.50 set the widget type serves
+1/3 (ft2's confidence distribution sits higher on widgets). The fresh-pairs
+check (13 post-training records, genuinely held-out) keeps expr at 28%
+argmax — the in-sample 74%/21-served is memorization; the formula type
+stays off the tier for the third time.
+
+The verdict: the model improved with the data, but the deployed artifact is
+the one that serves the most questions at the bar — **ft2 stays; ft5 is
+banked** as the proof that the data growth moves the model (75->77% at
++223 pairs, expr 22->53%). The next clearly-better deployment needs enough
+pairs that the improvement survives the threshold fit — roughly the sweep's
+1250, now at ~860.
