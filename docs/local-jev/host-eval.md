@@ -450,3 +450,19 @@ served count moves 470 -> 431 with agreement flat at 94-95%: the best (T=1.2,
 2.6% difference for two fewer types. The fine-tuned model's confidence
 distribution is already well-scaled at T=2.2 — the temperature is closed as
 a non-lever, and the deployment keeps T=2.2.
+
+## The plateau confirmed: fixtures + growth don't break it (2026-12-02)
+
+The third 8-layer retrain (750 pairs: the grown run log plus the 72 free
+fixture pairs via fixture-to-runlog.py, val n=303) lands at **73%** — a tie
+with the deployed 4-layer model's 75% on its easier val split (the fixture
+pairs are weak-type-weighted, so ft4's val carries expr 30 / show 26 / theme
+26 vs ft2's 18/12/17). Per-type: show 58->62%, theme 59->62%, whose
+60->88%, effect 50->70%, written 73->82%; steps 100->90%. The model
+(head-ft4) is measured and archived, not deployed — the 4-layer build keeps
+the phone.
+
+That is the second confirmation of the data-bound plateau: 620 -> 750 pairs
+moves nothing overall. The flywheel needs real volume (the sweep's ~2x from
+626 means ~1250 pairs, a few dozen more recorded runs) before the next
+training round can show a gain.
