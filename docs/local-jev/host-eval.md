@@ -513,3 +513,18 @@ deploy-decision instrument.
 (Also recorded this round: an earlier "fixed" test set was accidentally
 contaminated for ft6 — it trained on the very records used as the test.
 The rerun with post-167 records is the honest number above.)
+
+## ft7 ties: the data curve flattens at ~1350 pairs (2026-12-03)
+
+The seventh pass (1354 pairs, the newest 23 records reserved as the clean
+test) lands at **61% clean vs ft6's 63%** (n=122) — a tie. Per-type nearly
+identical (show 34/55 vs 39/55, theme 7/8 vs 6/8). The curve: 527 -> 39%,
+1093 -> 54-63% (the theme/within breakthrough), 1354 -> no gain. The big
+jump was the 527->1093 doubling; the next +261 pairs bought nothing.
+ft7 is banked; ft6 stays deployed.
+
+The honest read for the flywheel: its yield is now marginal at this
+architecture — the next expected step needs another full doubling
+(~2200 pairs, ~8 recording batches) with no guarantee the curve hasn't
+saturated. The decision is volume-vs-saturation; the measurement that
+settles it is the same clean-set instrument.
