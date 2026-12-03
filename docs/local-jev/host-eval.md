@@ -528,3 +528,25 @@ architecture — the next expected step needs another full doubling
 (~2200 pairs, ~8 recording batches) with no guarantee the curve hasn't
 saturated. The decision is volume-vs-saturation; the measurement that
 settles it is the same clean-set instrument.
+
+## The regularized variant: better argmax, worse serving — ft6 stays (2026-12-03)
+
+Stronger weight decay (0.05, 5x the default) trains a model with the best
+clean argmax yet — 69% vs ft6's 63% — but it wins the wrong metric. The
+deploy metric is correct-served-per-question on clean data (served fraction
+x served agreement, each model at its own thresholds):
+
+```text
+ft6:    served 26/122 (21%)  agreement 77%  correct-served 20/122
+ft7wd:  served 15/122 (12%)  agreement 80%  correct-served 12/122
+```
+
+The regularization shrinks the logits, the confidence distribution flattens,
+and the thresholds serve half as much. The temperature sweep confirms T is
+not the fix (516 vs 481 served across T=1.2..3.0, in-sample). ft7wd is
+banked with the finding; ft6 keeps the phone.
+
+**The honesty finding this round**: both models' CLEAN serving agreement is
+77-80%, not the in-sample 90-100% the thresholds were fitted to — the
+calibration gate's real-world precision is ~77-80%, still well above the
+~60% raw argmax but a fuller picture than the in-sample bar suggested.
