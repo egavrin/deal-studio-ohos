@@ -613,3 +613,18 @@ the risk-tiered manifest are validated by the clean data -- theme serves at
 90% real accuracy, show at 74%, widget at 83%, and the breaking types'
 gates are honest. Nothing to change; the deployment stands on measured
 ground.
+
+## The depth retry ties: the optimum is confirmed at 1093 pairs (2026-12-03)
+
+The 8-layer retrain at ~1500 pairs (991 sequences, the newest 27 records
+reserved as the clean test) lands at **81% clean vs the deployed 4-layer's
+79%** (n=167) -- a tie within noise; per-type differences are all small
+(expr 19/32 vs 17/32, theme 10/11 vs 11/11). Both the data increment
+(1093 -> 1354 -> 1500) and the depth increment (4 -> 8 layers) are flat
+beyond 1093 pairs. ft8 is banked; the deployed ft6 with the risk-tiered
+architecture is the confirmed optimum at this data scale.
+
+The clean accuracy itself varies hugely by batch composition (39-81%
+across the clean batches -- the reference-chart batches are show/expr
+heavy, the timer/workout batches asked/widget heavy); the model's quality
+is composition-dependent, the architecture's localness is not.
