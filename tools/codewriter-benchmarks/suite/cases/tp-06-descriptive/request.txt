@@ -1,0 +1,1 @@
+Save my odometer and litres at each full-tank refill. From the second refill onward, show distance since the previous fill and litres per 100 km.

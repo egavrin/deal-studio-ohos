@@ -1,0 +1,333 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "pf-01-terse",
+  "prompt": "Log my spending and chart it by category.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Log my spending and chart it by category."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Spending Chart\",\"eyebrow\":\"SPENDING\",\"subtitle\":\"Log expenses and see where your money goes\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"expenses\",\"label\":\"Expenses\",\"fields\":[{\"id\":\"amount\",\"label\":\"Amount\",\"kind\":\"number\",\"measure\":\"money\",\"unit\":\"$\",\"value\":0,\"decimals\":2},{\"id\":\"category\",\"label\":\"Category\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"note\",\"label\":\"Note\",\"kind\":\"text\",\"value\":\"\"}]},{\"type\":\"figure\",\"id\":\"totalSpent\",\"label\":\"Total spent\",\"means\":\"all logged expenses added up\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"expenses.total\",\"example\":{\"given\":{\"expenses.total\":84.5},\"result\":84.5}},{\"type\":\"figure\",\"id\":\"foodTotal\",\"label\":\"Food\",\"means\":\"money spent in the Food category\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"transportTotal\",\"label\":\"Transport\",\"means\":\"money spent in the Transport category\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"billsTotal\",\"label\":\"Bills\",\"means\":\"money spent in the Bills category\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"funTotal\",\"label\":\"Fun\",\"means\":\"money spent in the Fun category\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"otherTotal\",\"label\":\"Other\",\"means\":\"money spent in every other category\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"foodShare\",\"label\":\"Food share\",\"means\":\"Food spending as a share of the total\",\"format\":\"fraction\",\"formula\":\"foodTotal / totalSpent\",\"example\":{\"given\":{\"foodTotal\":30,\"totalSpent\":100},\"result\":0.3}},{\"type\":\"figure\",\"id\":\"transportShare\",\"label\":\"Transport share\",\"means\":\"Transport spending as a share of the total\",\"format\":\"fraction\",\"formula\":\"transportTotal / totalSpent\",\"example\":{\"given\":{\"transportTotal\":20,\"totalSpent\":100},\"result\":0.2}},{\"type\":\"figure\",\"id\":\"billsShare\",\"label\":\"Bills share\",\"means\":\"Bills spending as a share of the total\",\"format\":\"fraction\",\"formula\":\"billsTotal / totalSpent\",\"example\":{\"given\":{\"billsTotal\":40,\"totalSpent\":100},\"result\":0.4}},{\"type\":\"figure\",\"id\":\"funShare\",\"label\":\"Fun share\",\"means\":\"Fun spending as a share of the total\",\"format\":\"fraction\",\"formula\":\"funTotal / totalSpent\",\"example\":{\"given\":{\"funTotal\":10,\"totalSpent\":100},\"result\":0.1}},{\"type\":\"figure\",\"id\":\"otherShare\",\"label\":\"Other share\",\"means\":\"Other spending as a share of the total\",\"format\":\"fraction\",\"formula\":\"otherTotal / totalSpent\",\"example\":{\"given\":{\"otherTotal\":0,\"totalSpent\":100},\"result\":0}},{\"type\":\"content\",\"what\":\"A bar chart drawn by the app: one bar per category (Food, Transport, Bills, Fun, Other), each bar's height set by that category's share of total spending, with the category name and its dollar total under each bar. It redraws as expenses are added or removed.\",\"from\":\"chart it by category\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "value \"Total spent\": left to what the section that keeps the entries publishes",
+        "value \"Food share\": left to what the section that keeps the entries publishes",
+        "value \"Transport share\": left to what the section that keeps the entries publishes",
+        "value \"Bills share\": left to what the section that keeps the entries publishes",
+        "value \"Fun share\": left to what the section that keeps the entries publishes",
+        "value \"Other share\": left to what the section that keeps the entries publishes",
+        "\"Expenses\": a section does it, not a part"
+      ],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.71",
+        "ready.0=bar_chart@0.99",
+        "whose.0=own@0.88",
+        "show.totalSpent=stat@0.48",
+        "expr.totalSpent=copy:entryTotal:@1.00",
+        "steps.totalSpent=one@0.94",
+        "show.foodTotal=stat@0.91",
+        "expr.foodTotal=unavailable@0.83",
+        "steps.foodTotal=more@0.88",
+        "written.foodTotal=wrong@0.60",
+        "show.transportTotal=stat@0.86",
+        "expr.transportTotal=unavailable@0.95",
+        "steps.transportTotal=more@0.82",
+        "written.transportTotal=wrong@0.54",
+        "show.billsTotal=stat@0.88",
+        "expr.billsTotal=unavailable@0.93",
+        "steps.billsTotal=more@0.68",
+        "written.billsTotal=wrong@0.56",
+        "show.funTotal=stat@0.80",
+        "expr.funTotal=unavailable@0.92",
+        "steps.funTotal=more@0.42",
+        "written.funTotal=wrong@0.62",
+        "show.otherTotal=stat@0.92",
+        "expr.otherTotal=unavailable@0.97",
+        "steps.otherTotal=one@0.82",
+        "written.otherTotal=wrong@0.46",
+        "show.foodShare=stat@0.64",
+        "expr.foodShare=divide:foodTotal:totalSpent@0.96",
+        "steps.foodShare=one@0.92",
+        "show.transportShare=stat@0.72",
+        "expr.transportShare=divide:transportTotal:totalSpent@0.97",
+        "steps.transportShare=one@0.96",
+        "show.billsShare=stat@0.76",
+        "expr.billsShare=divide:billsTotal:totalSpent@0.93",
+        "steps.billsShare=one@0.94",
+        "show.funShare=stat@0.82",
+        "expr.funShare=divide:funTotal:totalSpent@0.97",
+        "steps.funShare=one@0.94",
+        "show.otherShare=stat@0.89",
+        "expr.otherShare=divide:otherTotal:totalSpent@0.93",
+        "steps.otherShare=one@0.94",
+        "list.part=record_log@0.92",
+        "asked.value.foodTotal=asked@0.78",
+        "within.value.foodTotal=ready.0@0.48",
+        "asked.value.transportTotal=asked@0.80",
+        "within.value.transportTotal=ready.0@0.78",
+        "asked.value.billsTotal=asked@0.80",
+        "within.value.billsTotal=ready.0@0.80",
+        "asked.value.funTotal=asked@0.88",
+        "within.value.funTotal=ready.0@0.74",
+        "asked.value.otherTotal=asked@0.54",
+        "within.value.otherTotal=ready.0@0.94"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "record_log",
+        "series_chart",
+        "number_strip"
+      ],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "shows Food share: Food spending as a share of the total",
+        "shows Transport share: Transport spending as a share of the total",
+        "shows Bills share: Bills spending as a share of the total",
+        "shows Fun share: Fun spending as a share of the total",
+        "shows Other share: Other spending as a share of the total",
+        "the figure \"Food\": money spent in the Food category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+        "the figure \"Transport\": money spent in the Transport category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+        "the figure \"Bills\": money spent in the Bills category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+        "the figure \"Fun\": money spent in the Fun category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+        "the figure \"Other\": money spent in every other category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [
+        {
+          "kind": "record_log",
+          "need": "Expenses",
+          "detail": ""
+        }
+      ],
+      "sketch": {
+        "title": "Spending Chart",
+        "eyebrow": "SPENDING",
+        "subtitle": "Log expenses and see where your money goes",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A bar chart drawn by the app: one bar per category (Food, Transport, Bills, Fun, Other), each bar's height set by that category's share of total spending, with the category name and its dollar total under each bar. It redraws as expenses are added or removed."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add Expense"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Category"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Amount"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            "$"
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Food\", \"Transport\", \"Bills\", \"Fun\", \"Other\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__USE_BALANCES_IDX__",
+            "false"
+          ],
+          [
+            "__CHART_LABEL_IDX__",
+            "Spending by Category"
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total Spent"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Average"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Expenses"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add Expense"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Category"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Amount"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            "$"
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Food\", \"Transport\", \"Bills\", \"Fun\", \"Other\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__USE_BALANCES_IDX__",
+            "false"
+          ],
+          [
+            "__CHART_LABEL_IDX__",
+            "Spending by Category"
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total Spent"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Average"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Expenses"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "shows Food share: Food spending as a share of the total",
+          ""
+        ],
+        [
+          "shows Transport share: Transport spending as a share of the total",
+          ""
+        ],
+        [
+          "shows Bills share: Bills spending as a share of the total",
+          ""
+        ],
+        [
+          "shows Fun share: Fun spending as a share of the total",
+          ""
+        ],
+        [
+          "shows Other share: Other spending as a share of the total",
+          ""
+        ],
+        [
+          "the figure \"Food\": money spent in the Food category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"Transport\": money spent in the Transport category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"Bills\": money spent in the Bills category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"Fun\": money spent in the Fun category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"Other\": money spent in every other category (money: show it with its currency sign $) (the plan works it out as 0; for its example that is 0)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

@@ -1,0 +1,326 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "gs-06-descriptive",
+  "prompt": "Let me choose how many sides each of two fair dice has. Show every possible sum with its number of outcomes and probability, without simulation.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Let me choose how many sides each of two fair dice has. Show every possible sum with its number of outcomes and probability, without simulation."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Two Dice Sums\",\"eyebrow\":\"DICE ODDS\",\"subtitle\":\"Every sum, its outcomes and its chance\",\"inputs\":[{\"id\":\"sidesA\",\"label\":\"Sides of die A\",\"kind\":\"count\",\"measure\":\"count\",\"min\":2,\"max\":20,\"value\":6,\"unit\":\"\"},{\"id\":\"sidesB\",\"label\":\"Sides of die B\",\"kind\":\"count\",\"measure\":\"count\",\"min\":2,\"max\":20,\"value\":6,\"unit\":\"\"}],\"constants\":[],\"needs\":[{\"type\":\"figure\",\"id\":\"totalOutcomes\",\"label\":\"Total outcomes\",\"means\":\"how many equally likely pairs of rolls there are\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"sidesA * sidesB\",\"example\":{\"given\":{\"sidesA\":6,\"sidesB\":6},\"result\":36}},{\"type\":\"figure\",\"id\":\"minSum\",\"label\":\"Lowest sum\",\"means\":\"the smallest sum the two dice can make\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"2\",\"example\":{\"given\":{},\"result\":2}},{\"type\":\"figure\",\"id\":\"maxSum\",\"label\":\"Highest sum\",\"means\":\"the largest sum the two dice can make\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"sidesA + sidesB\",\"example\":{\"given\":{\"sidesA\":6,\"sidesB\":6},\"result\":12}},{\"type\":\"content\",\"what\":\"Lists every possible sum from the lowest to the highest. For each sum it shows the number of ways the two dice can make it and that number as a percent of all outcomes, worked out exactly from the two side counts with no simulation. The list updates as the side counts change.\",\"from\":\"Show every possible sum with its number of outcomes and probability, without simulation.\"}]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "sidesA",
+            "stepper"
+          ],
+          [
+            "sidesB",
+            "stepper"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "totalOutcomes",
+            {
+              "formula": "multiply",
+              "a": "sidesA",
+              "b": "sidesB",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "minSum",
+            {
+              "formula": "written",
+              "a": "",
+              "b": "",
+              "expr": "2",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "maxSum",
+            {
+              "formula": "add",
+              "a": "sidesA",
+              "b": "sidesB",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "sidesA",
+          "label": "Sides of die A",
+          "kind": "count",
+          "min": 2,
+          "max": 20,
+          "value": 6,
+          "unit": "",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        },
+        {
+          "id": "sidesB",
+          "label": "Sides of die B",
+          "kind": "count",
+          "min": 2,
+          "max": 20,
+          "value": 6,
+          "unit": "",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.95",
+        "ready.0=data_table@0.86",
+        "whose.0=written@1.00",
+        "real_data=false@1.00",
+        "show.totalOutcomes=stat@0.85",
+        "within.value.totalOutcomes=none@0.70",
+        "expr.totalOutcomes=multiply:sidesA:sidesB@1.00",
+        "steps.totalOutcomes=one@0.98",
+        "show.minSum=stat@0.98",
+        "within.value.minSum=none@0.72",
+        "expr.minSum=unavailable@0.74",
+        "steps.minSum=one@0.36",
+        "written.minSum=right@0.76",
+        "written.minSum: 2",
+        "show.maxSum=stat@0.92",
+        "within.value.maxSum=none@0.58",
+        "expr.maxSum=add:sidesA:sidesB@0.99",
+        "steps.maxSum=one@0.92"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "data_table"
+      ],
+      "live": [],
+      "readyKinds": [
+        "data_table"
+      ],
+      "realData": false,
+      "custom": [],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Two Dice Sums",
+        "eyebrow": "DICE ODDS",
+        "subtitle": "Every sum, its outcomes and its chance",
+        "inputs": [
+          {
+            "id": "sidesA",
+            "label": "Sides of die A",
+            "kind": "count",
+            "min": 2,
+            "max": 20,
+            "value": 6,
+            "unit": "",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          },
+          {
+            "id": "sidesB",
+            "label": "Sides of die B",
+            "kind": "count",
+            "min": 2,
+            "max": 20,
+            "value": 6,
+            "unit": "",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [
+          {
+            "id": "totalOutcomes",
+            "label": "Total outcomes",
+            "means": "how many equally likely pairs of rolls there are",
+            "format": "count",
+            "unit": "",
+            "decimals": -1,
+            "formula": "sidesA * sidesB",
+            "given": {
+              "$preparedMap": [
+                [
+                  "sidesA",
+                  6
+                ],
+                [
+                  "sidesB",
+                  6
+                ]
+              ]
+            },
+            "result": 36,
+            "hidden": false,
+            "yesNo": false
+          },
+          {
+            "id": "minSum",
+            "label": "Lowest sum",
+            "means": "the smallest sum the two dice can make",
+            "format": "count",
+            "unit": "",
+            "decimals": -1,
+            "formula": "2",
+            "given": {
+              "$preparedMap": []
+            },
+            "result": 2,
+            "hidden": false,
+            "yesNo": false
+          },
+          {
+            "id": "maxSum",
+            "label": "Highest sum",
+            "means": "the largest sum the two dice can make",
+            "format": "count",
+            "unit": "",
+            "decimals": -1,
+            "formula": "sidesA + sidesB",
+            "given": {
+              "$preparedMap": [
+                [
+                  "sidesA",
+                  6
+                ],
+                [
+                  "sidesB",
+                  6
+                ]
+              ]
+            },
+            "result": 12,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists every possible sum from the lowest to the highest. For each sum it shows the number of ways the two dice can make it and that number as a percent of all outcomes, worked out exactly from the two side counts with no simulation. The list updates as the side counts change."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__H1_IDX__",
+            "Sum"
+          ],
+          [
+            "__H2_IDX__",
+            "Ways"
+          ],
+          [
+            "__H3_IDX__",
+            "Percent"
+          ],
+          [
+            "__ROWS_IDX__",
+            "ui.TableRow(\"default\", [\"2\", \"1\", \"2.8\"]),\n        ui.TableRow(\"default\", [\"3\", \"2\", \"5.6\"]),\n        ui.TableRow(\"default\", [\"4\", \"3\", \"8.3\"]),\n        ui.TableRow(\"default\", [\"5\", \"4\", \"11.1\"]),\n        ui.TableRow(\"default\", [\"6\", \"5\", \"13.9\"]),\n        ui.TableRow(\"default\", [\"7\", \"6\", \"16.7\"]),\n        ui.TableRow(\"default\", [\"8\", \"5\", \"13.9\"]),\n        ui.TableRow(\"default\", [\"9\", \"4\", \"11.1\"])"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__H1_IDX__",
+            "Sum"
+          ],
+          [
+            "__H2_IDX__",
+            "Ways"
+          ],
+          [
+            "__H3_IDX__",
+            "Percent"
+          ],
+          [
+            "__ROWS_IDX__",
+            "ui.TableRow(\"default\", [\"2\", \"1\", \"2.8\"]),\n        ui.TableRow(\"default\", [\"3\", \"2\", \"5.6\"]),\n        ui.TableRow(\"default\", [\"4\", \"3\", \"8.3\"]),\n        ui.TableRow(\"default\", [\"5\", \"4\", \"11.1\"]),\n        ui.TableRow(\"default\", [\"6\", \"5\", \"13.9\"]),\n        ui.TableRow(\"default\", [\"7\", \"6\", \"16.7\"]),\n        ui.TableRow(\"default\", [\"8\", \"5\", \"13.9\"]),\n        ui.TableRow(\"default\", [\"9\", \"4\", \"11.1\"])"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": []
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

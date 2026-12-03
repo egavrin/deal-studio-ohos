@@ -1,0 +1,408 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "ts-01-terse",
+  "prompt": "Alternate focus and break countdowns for a set number of rounds.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Alternate focus and break countdowns for a set number of rounds."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Focus & Break Rounds\",\"eyebrow\":\"POMODORO\",\"subtitle\":\"Alternate focus and break timers for a set number of rounds\",\"inputs\":[{\"id\":\"focusMinutes\",\"label\":\"Focus length\",\"kind\":\"amount\",\"measure\":\"minutes\",\"min\":1,\"max\":120,\"value\":25,\"unit\":\"minutes\"},{\"id\":\"breakMinutes\",\"label\":\"Break length\",\"kind\":\"amount\",\"measure\":\"minutes\",\"min\":1,\"max\":60,\"value\":5,\"unit\":\"minutes\"},{\"id\":\"rounds\",\"label\":\"Rounds\",\"kind\":\"count\",\"measure\":\"count\",\"min\":1,\"max\":20,\"value\":4,\"unit\":\"rounds\"}],\"constants\":[],\"needs\":[{\"type\":\"figure\",\"id\":\"focusSeconds\",\"label\":\"Focus length\",\"means\":\"the focus period converted to seconds\",\"format\":\"seconds\",\"unit\":\"seconds\",\"shown\":false,\"formula\":\"focusMinutes * 60\",\"example\":{\"given\":{\"focusMinutes\":25},\"result\":1500}},{\"type\":\"figure\",\"id\":\"breakSeconds\",\"label\":\"Break length\",\"means\":\"the break period converted to seconds\",\"format\":\"seconds\",\"unit\":\"seconds\",\"shown\":false,\"formula\":\"breakMinutes * 60\",\"example\":{\"given\":{\"breakMinutes\":5},\"result\":300}},{\"type\":\"countdown\",\"label\":\"Focus timer\",\"length\":\"focusSeconds\"},{\"type\":\"countdown\",\"label\":\"Break timer\",\"length\":\"breakSeconds\"},{\"type\":\"figure\",\"id\":\"roundsDone\",\"label\":\"Rounds done\",\"means\":\"how many focus periods have finished\",\"format\":\"count\",\"unit\":\"rounds\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"roundsLeft\",\"label\":\"Rounds left\",\"means\":\"focus rounds still to go\",\"format\":\"count\",\"unit\":\"rounds\",\"formula\":\"rounds - roundsDone\",\"example\":{\"given\":{\"rounds\":4,\"roundsDone\":1},\"result\":3}},{\"type\":\"action\",\"id\":\"focusEndAlert\",\"when\":\"the focus countdown reaches zero\",\"what\":\"the phone alerts the person that focus is over and the break begins\",\"asked\":true,\"on\":\"countdown_end\",\"from\":\"Alternate focus and break countdowns\"},{\"type\":\"action\",\"id\":\"breakEndAlert\",\"when\":\"the break countdown reaches zero\",\"what\":\"the phone alerts the person that the break is over and the next focus round begins\",\"asked\":true,\"on\":\"countdown_end\",\"from\":\"Alternate focus and break countdowns\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "focusMinutes",
+            "typed_number"
+          ],
+          [
+            "breakMinutes",
+            "typed_number"
+          ],
+          [
+            "rounds",
+            "stepper"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "focusSeconds",
+            {
+              "formula": "copy",
+              "a": "focusMinutes",
+              "b": "",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": " * 60"
+            }
+          ],
+          [
+            "breakSeconds",
+            {
+              "formula": "copy",
+              "a": "breakMinutes",
+              "b": "",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": " * 60"
+            }
+          ],
+          [
+            "roundsDone",
+            {
+              "formula": "divide_up",
+              "a": "elapsed",
+              "b": "focusSeconds",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "roundsLeft",
+            {
+              "formula": "subtract",
+              "a": "rounds",
+              "b": "roundsDone",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "focusSeconds",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": [
+          [
+            "focusEndAlert",
+            "beep"
+          ],
+          [
+            "breakEndAlert",
+            "beep"
+          ]
+        ]
+      },
+      "args": {
+        "$preparedMap": [
+          [
+            "focusEndAlert",
+            {
+              "$preparedMap": []
+            }
+          ],
+          [
+            "breakEndAlert",
+            {
+              "$preparedMap": []
+            }
+          ]
+        ]
+      },
+      "moments": {
+        "$preparedMap": [
+          [
+            "focusEndAlert",
+            "countdown_end"
+          ],
+          [
+            "breakEndAlert",
+            "countdown_end"
+          ]
+        ]
+      },
+      "events": [
+        {
+          "id": "focusEndAlert",
+          "when": "the focus countdown reaches zero",
+          "what": "the phone alerts the person that focus is over and the break begins",
+          "asked": true
+        },
+        {
+          "id": "breakEndAlert",
+          "when": "the break countdown reaches zero",
+          "what": "the phone alerts the person that the break is over and the next focus round begins",
+          "asked": true
+        }
+      ],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "focusMinutes",
+          "label": "Focus length",
+          "kind": "amount",
+          "min": 1,
+          "max": 120,
+          "value": 25,
+          "unit": "minutes",
+          "measure": "minutes",
+          "options": [],
+          "setting": false
+        },
+        {
+          "id": "breakMinutes",
+          "label": "Break length",
+          "kind": "amount",
+          "min": 1,
+          "max": 60,
+          "value": 5,
+          "unit": "minutes",
+          "measure": "minutes",
+          "options": [],
+          "setting": false
+        },
+        {
+          "id": "rounds",
+          "label": "Rounds",
+          "kind": "count",
+          "min": 1,
+          "max": 20,
+          "value": 4,
+          "unit": "rounds",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.30",
+        "widget.focusMinutes=typed_number@1.00",
+        "widget.breakMinutes=typed_number@1.00",
+        "show.focusSeconds=stat@0.96",
+        "expr.focusSeconds=copy:focusMinutes:@0.94",
+        "steps.focusSeconds=one@0.94",
+        "show.breakSeconds=stat@0.98",
+        "expr.breakSeconds=copy:breakMinutes:@0.94",
+        "steps.breakSeconds=one@0.84",
+        "show.roundsDone=stat@0.98",
+        "expr.roundsDone=divide_up:elapsed:focusSeconds@0.54",
+        "steps.roundsDone=more@0.12",
+        "show.roundsLeft=stat@0.97",
+        "expr.roundsLeft=subtract:rounds:roundsDone@0.97",
+        "steps.roundsLeft=one@0.92",
+        "countdown.length=focusSeconds@0.99",
+        "within.event.focusEndAlert=?",
+        "effect.focusEndAlert=beep@0.87",
+        "moment.focusEndAlert=countdown_end@1.00",
+        "within.event.breakEndAlert=?",
+        "effect.breakEndAlert=beep@0.87",
+        "moment.breakEndAlert=countdown_end@1.00",
+        "clock.part=interval_timer@1.00",
+        "within.other.0=?",
+        "covers.0=none@0.57",
+        "asked.other.0=asked@0.32"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [
+        "a second countdown: Break timer"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Focus & Break Rounds",
+        "eyebrow": "POMODORO",
+        "subtitle": "Alternate focus and break timers for a set number of rounds",
+        "inputs": [
+          {
+            "id": "focusMinutes",
+            "label": "Focus length",
+            "kind": "amount",
+            "min": 1,
+            "max": 120,
+            "value": 25,
+            "unit": "minutes",
+            "measure": "minutes",
+            "options": [],
+            "setting": false
+          },
+          {
+            "id": "breakMinutes",
+            "label": "Break length",
+            "kind": "amount",
+            "min": 1,
+            "max": 60,
+            "value": 5,
+            "unit": "minutes",
+            "measure": "minutes",
+            "options": [],
+            "setting": false
+          },
+          {
+            "id": "rounds",
+            "label": "Rounds",
+            "kind": "count",
+            "min": 1,
+            "max": 20,
+            "value": 4,
+            "unit": "rounds",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [
+          {
+            "id": "focusSeconds",
+            "label": "Focus length",
+            "means": "the focus period converted to seconds",
+            "format": "seconds",
+            "unit": "seconds",
+            "decimals": -1,
+            "formula": "focusMinutes * 60",
+            "given": {
+              "$preparedMap": [
+                [
+                  "focusMinutes",
+                  25
+                ]
+              ]
+            },
+            "result": 1500,
+            "hidden": true,
+            "yesNo": false
+          },
+          {
+            "id": "breakSeconds",
+            "label": "Break length",
+            "means": "the break period converted to seconds",
+            "format": "seconds",
+            "unit": "seconds",
+            "decimals": -1,
+            "formula": "breakMinutes * 60",
+            "given": {
+              "$preparedMap": [
+                [
+                  "breakMinutes",
+                  5
+                ]
+              ]
+            },
+            "result": 300,
+            "hidden": true,
+            "yesNo": false
+          },
+          {
+            "id": "roundsDone",
+            "label": "Rounds done",
+            "means": "how many focus periods have finished",
+            "format": "count",
+            "unit": "rounds",
+            "decimals": -1,
+            "formula": "0",
+            "given": {
+              "$preparedMap": []
+            },
+            "result": 0,
+            "hidden": false,
+            "yesNo": false
+          },
+          {
+            "id": "roundsLeft",
+            "label": "Rounds left",
+            "means": "focus rounds still to go",
+            "format": "count",
+            "unit": "rounds",
+            "decimals": -1,
+            "formula": "rounds - roundsDone",
+            "given": {
+              "$preparedMap": [
+                [
+                  "rounds",
+                  4
+                ],
+                [
+                  "roundsDone",
+                  1
+                ]
+              ]
+            },
+            "result": 3,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "Focus timer",
+        "hasCountdown": true,
+        "countdownLength": "focusSeconds",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [
+          {
+            "id": "focusEndAlert",
+            "when": "the focus countdown reaches zero",
+            "what": "the phone alerts the person that focus is over and the break begins",
+            "asked": true
+          },
+          {
+            "id": "breakEndAlert",
+            "when": "the break countdown reaches zero",
+            "what": "the phone alerts the person that the break is over and the next focus round begins",
+            "asked": true
+          }
+        ],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": [
+          "a second countdown: Break timer"
+        ]
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "a second countdown: Break timer",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

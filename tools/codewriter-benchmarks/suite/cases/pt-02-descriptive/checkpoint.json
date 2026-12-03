@@ -1,0 +1,168 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "pt-02-descriptive",
+  "prompt": "I'll give each task a benefit score and estimated minutes. Put the highest benefit per minute first so I can choose worthwhile quick wins.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "I'll give each task a benefit score and estimated minutes. Put the highest benefit per minute first so I can choose worthwhile quick wins."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Quick Wins Ranker\",\"eyebrow\":\"TASK RANKER\",\"subtitle\":\"Score tasks by benefit per minute and see the best quick wins first\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"label\":\"Tasks\",\"fields\":[{\"id\":\"taskName\",\"label\":\"Task\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"benefit\",\"label\":\"Benefit\",\"kind\":\"number\",\"measure\":\"number\",\"unit\":\"points\",\"value\":0,\"decimals\":0},{\"id\":\"minutes\",\"label\":\"Minutes\",\"kind\":\"number\",\"measure\":\"minutes\",\"unit\":\"minutes\",\"value\":0,\"decimals\":0}],\"id\":\"tasks\"},{\"type\":\"figure\",\"id\":\"benefitPerMinute\",\"label\":\"Benefit per minute\",\"means\":\"each task's benefit score divided by its estimated minutes\",\"format\":\"plain\",\"decimals\":2,\"formula\":\"benefit / minutes\",\"example\":{\"given\":{\"benefit\":8,\"minutes\":10},\"result\":0.8}},{\"type\":\"content\",\"what\":\"Lists the tasks sorted by benefit per minute from highest to lowest, showing each task's name, benefit score, estimated minutes and benefit per minute, so the person can pick worthwhile quick wins first.\",\"from\":\"Put the highest benefit per minute first so I can choose worthwhile quick wins.\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.65",
+        "ready.0=data_table@0.53",
+        "whose.0=own@0.80",
+        "show.benefitPerMinute=stat@1.00",
+        "expr.benefitPerMinute=unavailable@0.93",
+        "steps.benefitPerMinute=one@0.42",
+        "list.part=part@1.00",
+        "asked.field.taskName=added@0.48",
+        "asked.field.benefit=asked@0.52",
+        "asked.field.minutes=asked@0.60",
+        "asked.value.benefitPerMinute=asked@0.98",
+        "within.value.benefitPerMinute=ready.0@0.96"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists the tasks sorted by benefit per minute from highest to lowest, showing each task's name, benefit score, estimated minutes and benefit per minute, so the person can pick worthwhile quick wins first. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "the figure \"Benefit per minute\": each task's benefit score divided by its estimated minutes (the plan works it out as benefit / minutes; for benefit = 8, minutes = 10 that is 0.8)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Quick Wins Ranker",
+        "eyebrow": "TASK RANKER",
+        "subtitle": "Score tasks by benefit per minute and see the best quick wins first",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Tasks",
+          "fields": [
+            {
+              "id": "taskName",
+              "label": "Task",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "benefit",
+              "label": "Benefit",
+              "kind": "number",
+              "measure": "number",
+              "unit": "points",
+              "decimals": 0,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "minutes",
+              "label": "Minutes",
+              "kind": "number",
+              "measure": "minutes",
+              "unit": "minutes",
+              "decimals": 0,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists the tasks sorted by benefit per minute from highest to lowest, showing each task's name, benefit score, estimated minutes and benefit per minute, so the person can pick worthwhile quick wins first."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists the tasks sorted by benefit per minute from highest to lowest, showing each task's name, benefit score, estimated minutes and benefit per minute, so the person can pick worthwhile quick wins first. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ],
+        [
+          "the figure \"Benefit per minute\": each task's benefit score divided by its estimated minutes (the plan works it out as benefit / minutes; for benefit = 8, minutes = 10 that is 0.8)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

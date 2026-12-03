@@ -1,0 +1,191 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "gs-05-descriptive",
+  "prompt": "Enter player names and produce rounds where each pair meets exactly once and nobody plays twice in one round. Include byes for odd numbers.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Enter player names and produce rounds where each pair meets exactly once and nobody plays twice in one round. Include byes for odd numbers."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Round Robin\",\"eyebrow\":\"SCHEDULE\",\"subtitle\":\"Every pair meets once, no one plays twice a round\",\"inputs\":[{\"id\":\"playerCount\",\"label\":\"Players\",\"kind\":\"count\",\"measure\":\"count\",\"min\":2,\"max\":32,\"value\":8,\"unit\":\"\"}],\"constants\":[],\"needs\":[{\"type\":\"figure\",\"id\":\"rounds\",\"label\":\"Rounds\",\"means\":\"Number of rounds needed so every pair meets once\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"playerCount % 2 == 0 ? playerCount - 1 : playerCount\",\"example\":{\"given\":{\"playerCount\":8},\"result\":7}},{\"type\":\"figure\",\"id\":\"byesPerRound\",\"label\":\"Byes per round\",\"means\":\"Players sitting out each round\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"playerCount % 2\",\"example\":{\"given\":{\"playerCount\":8},\"result\":0}},{\"type\":\"content\",\"what\":\"Lists the full round-robin schedule: for each round, the pairings of players and any bye. The person enters player names, and the phone generates the rounds so each pair meets exactly once and nobody plays twice in one round, adding a bye when the number of players is odd.\",\"from\":\"produce rounds where each pair meets exactly once and nobody plays twice in one round. Include byes for odd numbers.\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "playerCount",
+            "stepper"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "byesPerRound",
+            {
+              "formula": "written",
+              "a": "",
+              "b": "",
+              "expr": "(playerCount % 2)",
+              "reads": [
+                "playerCount"
+              ],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "playerCount",
+          "label": "Players",
+          "kind": "count",
+          "min": 2,
+          "max": 32,
+          "value": 8,
+          "unit": "",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.47",
+        "ready.0=none@0.52",
+        "whose.0=written@0.94",
+        "show.rounds=stat@0.80",
+        "expr.rounds=unavailable@0.81",
+        "steps.rounds=one@0.68",
+        "show.byesPerRound=stat@0.97",
+        "expr.byesPerRound=unavailable@0.55",
+        "steps.byesPerRound=one@0.76",
+        "written.byesPerRound=right@0.78",
+        "written.byesPerRound: playerCount % 2",
+        "asked.value.rounds=asked@0.68",
+        "within.value.rounds=ready.0@0.04"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists the full round-robin schedule: for each round, the pairings of players and any bye. The person enters player names, and the phone generates the rounds so each pair meets exactly once and nobody plays twice in one round, adding a bye when the number of players is odd.",
+        "the figure \"Rounds\": Number of rounds needed so every pair meets once (the plan works it out as playerCount % 2 == 0 ? playerCount - 1 : playerCount; for playerCount = 8 that is 7)"
+      ],
+      "customReads": [
+        "playerCount"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Round Robin",
+        "eyebrow": "SCHEDULE",
+        "subtitle": "Every pair meets once, no one plays twice a round",
+        "inputs": [
+          {
+            "id": "playerCount",
+            "label": "Players",
+            "kind": "count",
+            "min": 2,
+            "max": 32,
+            "value": 8,
+            "unit": "",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [
+          {
+            "id": "byesPerRound",
+            "label": "Byes per round",
+            "means": "Players sitting out each round",
+            "format": "count",
+            "unit": "",
+            "decimals": -1,
+            "formula": "playerCount % 2",
+            "given": {
+              "$preparedMap": [
+                [
+                  "playerCount",
+                  8
+                ]
+              ]
+            },
+            "result": 0,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists the full round-robin schedule: for each round, the pairings of players and any bye. The person enters player names, and the phone generates the rounds so each pair meets exactly once and nobody plays twice in one round, adding a bye when the number of players is odd."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists the full round-robin schedule: for each round, the pairings of players and any bye. The person enters player names, and the phone generates the rounds so each pair meets exactly once and nobody plays twice in one round, adding a bye when the number of players is odd.",
+          ""
+        ],
+        [
+          "the figure \"Rounds\": Number of rounds needed so every pair meets once (the plan works it out as playerCount % 2 == 0 ? playerCount - 1 : playerCount; for playerCount = 8 that is 7)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

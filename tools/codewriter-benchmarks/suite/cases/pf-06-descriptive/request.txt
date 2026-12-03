@@ -1,0 +1,1 @@
+Let me record cash put into or taken out of named envelopes, and show each envelope's balance and the total cash left.

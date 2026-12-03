@@ -1,0 +1,404 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "si-05-descriptive",
+  "prompt": "For my stall, log incoming and sold T-shirts by size as positive and negative quantities. Show each size's balance, a size comparison chart, and total stock.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "For my stall, log incoming and sold T-shirts by size as positive and negative quantities. Show each size's balance, a size comparison chart, and total stock."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"T-Shirt Stock\",\"eyebrow\":\"STALL STOCK\",\"subtitle\":\"Log incoming and sold shirts by size and see each size's balance.\",\"inputs\":[{\"id\":\"size\",\"label\":\"Size\",\"kind\":\"choice\",\"measure\":\"count\",\"min\":0,\"max\":5,\"value\":0,\"unit\":\"\",\"options\":[{\"label\":\"XS\",\"value\":0},{\"label\":\"S\",\"value\":1},{\"label\":\"M\",\"value\":2},{\"label\":\"L\",\"value\":3},{\"label\":\"XL\",\"value\":4},{\"label\":\"XXL\",\"value\":5}]},{\"id\":\"quantity\",\"label\":\"Quantity\",\"kind\":\"count\",\"measure\":\"count\",\"min\":-999,\"max\":999,\"value\":1,\"unit\":\"shirts\"}],\"constants\":[{\"id\":\"sizeCount\",\"label\":\"Number of sizes\",\"value\":6,\"measure\":\"count\"}],\"needs\":[{\"type\":\"entries\",\"label\":\"Stock movements\",\"fields\":[{\"id\":\"size\",\"label\":\"Size\",\"kind\":\"text\",\"value\":\"M\"},{\"id\":\"quantity\",\"label\":\"Quantity\",\"kind\":\"number\",\"measure\":\"count\",\"unit\":\"shirts\",\"value\":1,\"decimals\":0}],\"id\":\"movements\"},{\"type\":\"figure\",\"id\":\"totalStock\",\"label\":\"Total stock\",\"means\":\"All shirts in stock across every size\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"entries.total\",\"example\":{\"given\":{\"entries.total\":42},\"result\":42}},{\"type\":\"figure\",\"id\":\"xsBalance\",\"label\":\"XS balance\",\"means\":\"Shirts in stock in size XS\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"sBalance\",\"label\":\"S balance\",\"means\":\"Shirts in stock in size S\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"mBalance\",\"label\":\"M balance\",\"means\":\"Shirts in stock in size M\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"lBalance\",\"label\":\"L balance\",\"means\":\"Shirts in stock in size L\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"xlBalance\",\"label\":\"XL balance\",\"means\":\"Shirts in stock in size XL\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"xxlBalance\",\"label\":\"XXL balance\",\"means\":\"Shirts in stock in size XXL\",\"format\":\"count\",\"unit\":\"shirts\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"content\",\"what\":\"A bar chart comparing the balance of each size, XS through XXL, drawn from the size balance figures and updating as movements are logged.\",\"from\":\"a size comparison chart\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "size",
+            "select"
+          ],
+          [
+            "quantity",
+            "typed_number"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "value \"Total stock\": left to what the section that keeps the entries publishes",
+        "\"Stock movements\": a section does it, not a part",
+        "input \"Quantity\": nothing on the screen uses it"
+      ],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "size",
+          "label": "Size",
+          "kind": "choice",
+          "min": 0,
+          "max": 5,
+          "value": 0,
+          "unit": "",
+          "measure": "count",
+          "options": [
+            {
+              "label": "XS",
+              "value": 0
+            },
+            {
+              "label": "S",
+              "value": 1
+            },
+            {
+              "label": "M",
+              "value": 2
+            },
+            {
+              "label": "L",
+              "value": 3
+            },
+            {
+              "label": "XL",
+              "value": 4
+            },
+            {
+              "label": "XXL",
+              "value": 5
+            }
+          ],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.90",
+        "ready.0=bar_chart@0.99",
+        "whose.0=own@0.22",
+        "show.totalStock=stat@0.74",
+        "expr.totalStock=copy:entryTotal:@0.60",
+        "steps.totalStock=one@0.86",
+        "show.xsBalance=stat@0.98",
+        "expr.xsBalance=unavailable@0.76",
+        "steps.xsBalance=more@0.70",
+        "written.xsBalance=wrong@0.54",
+        "show.sBalance=stat@1.00",
+        "expr.sBalance=unavailable@0.90",
+        "steps.sBalance=more@0.46",
+        "written.sBalance=wrong@0.62",
+        "show.mBalance=stat@1.00",
+        "expr.mBalance=unavailable@0.69",
+        "steps.mBalance=more@0.60",
+        "written.mBalance=wrong@0.52",
+        "show.lBalance=?",
+        "written.lBalance=wrong@0.52",
+        "show.xlBalance=?",
+        "written.xlBalance=wrong@0.52",
+        "show.xxlBalance=?",
+        "written.xxlBalance=wrong@0.36",
+        "list.part=record_log@0.94",
+        "asked.value.xsBalance=asked@0.98",
+        "within.value.xsBalance=none@0.24",
+        "asked.value.sBalance=asked@0.96",
+        "within.value.sBalance=none@0.06",
+        "asked.value.mBalance=asked@0.98",
+        "within.value.mBalance=none@0.02",
+        "asked.value.lBalance=asked@0.98",
+        "within.value.lBalance=ready.0@0.10",
+        "asked.value.xlBalance=asked@0.96",
+        "within.value.xlBalance=ready.0@0.18",
+        "asked.value.xxlBalance=asked@0.98",
+        "within.value.xxlBalance=ready.0@0.32",
+        "asked.size=asked@0.82",
+        "within.input.size=none@0.72",
+        "asked.quantity=asked@0.88",
+        "within.input.quantity=none@0.92"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "record_log",
+        "series_chart",
+        "number_strip"
+      ],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "the figure \"XS balance\": Shirts in stock in size XS (the plan works it out as 0; for its example that is 0)",
+        "the figure \"S balance\": Shirts in stock in size S (the plan works it out as 0; for its example that is 0)",
+        "the figure \"M balance\": Shirts in stock in size M (the plan works it out as 0; for its example that is 0)",
+        "the figure \"L balance\": Shirts in stock in size L (the plan works it out as 0; for its example that is 0)",
+        "the figure \"XL balance\": Shirts in stock in size XL (the plan works it out as 0; for its example that is 0)",
+        "the figure \"XXL balance\": Shirts in stock in size XXL (the plan works it out as 0; for its example that is 0)"
+      ],
+      "customReads": [
+        "size"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [
+        {
+          "kind": "record_log",
+          "need": "Stock movements",
+          "detail": ""
+        }
+      ],
+      "sketch": {
+        "title": "T-Shirt Stock",
+        "eyebrow": "STALL STOCK",
+        "subtitle": "Log incoming and sold shirts by size and see each size's balance.",
+        "inputs": [
+          {
+            "id": "size",
+            "label": "Size",
+            "kind": "choice",
+            "min": 0,
+            "max": 5,
+            "value": 0,
+            "unit": "",
+            "measure": "count",
+            "options": [
+              {
+                "label": "XS",
+                "value": 0
+              },
+              {
+                "label": "S",
+                "value": 1
+              },
+              {
+                "label": "M",
+                "value": 2
+              },
+              {
+                "label": "L",
+                "value": 3
+              },
+              {
+                "label": "XL",
+                "value": 4
+              },
+              {
+                "label": "XXL",
+                "value": 5
+              }
+            ],
+            "setting": false
+          },
+          {
+            "id": "quantity",
+            "label": "Quantity",
+            "kind": "count",
+            "min": -999,
+            "max": 999,
+            "value": 1,
+            "unit": "shirts",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [
+          {
+            "id": "sizeCount",
+            "label": "Number of sizes",
+            "value": 6,
+            "measure": "count"
+          }
+        ],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A bar chart comparing the balance of each size, XS through XXL, drawn from the size balance figures and updating as movements are logged."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Log Movement"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Size"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Quantity"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            ""
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"XS\", \"S\", \"M\", \"L\", \"XL\", \"XXL\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__USE_BALANCES_IDX__",
+            "false"
+          ],
+          [
+            "__CHART_LABEL_IDX__",
+            "Balance by Size"
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total Stock"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Average per Size"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Movements"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Log Movement"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Size"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Quantity"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            ""
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"XS\", \"S\", \"M\", \"L\", \"XL\", \"XXL\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__USE_BALANCES_IDX__",
+            "false"
+          ],
+          [
+            "__CHART_LABEL_IDX__",
+            "Balance by Size"
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total Stock"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Average per Size"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Movements"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "the figure \"XS balance\": Shirts in stock in size XS (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"S balance\": Shirts in stock in size S (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"M balance\": Shirts in stock in size M (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"L balance\": Shirts in stock in size L (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"XL balance\": Shirts in stock in size XL (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"XXL balance\": Shirts in stock in size XXL (the plan works it out as 0; for its example that is 0)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

@@ -1,0 +1,276 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "el-05-descriptive",
+  "prompt": "Save a topic and its learning date. Schedule reviews one, three, and seven days later, and show upcoming reviews in date order without sending notifications.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Save a topic and its learning date. Schedule reviews one, three, and seven days later, and show upcoming reviews in date order without sending notifications."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Review Scheduler\",\"eyebrow\":\"SPACED REVIEW\",\"subtitle\":\"Save a topic and see its reviews one, three and seven days out.\",\"inputs\":[],\"constants\":[{\"id\":\"firstGapDays\",\"label\":\"First review gap\",\"value\":1,\"measure\":\"number\",\"unit\":\"days\"},{\"id\":\"secondGapDays\",\"label\":\"Second review gap\",\"value\":3,\"measure\":\"number\",\"unit\":\"days\"},{\"id\":\"thirdGapDays\",\"label\":\"Third review gap\",\"value\":7,\"measure\":\"number\",\"unit\":\"days\"}],\"needs\":[{\"type\":\"entries\",\"id\":\"topics\",\"label\":\"Topics\",\"fields\":[{\"id\":\"topic\",\"label\":\"Topic\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"learnedOn\",\"label\":\"Learned on\",\"kind\":\"date\",\"value\":\"\"}]},{\"type\":\"figure\",\"id\":\"review1Date\",\"label\":\"Review 1\",\"means\":\"The day of the first review, one day after learning\",\"format\":\"plain\",\"decimals\":0,\"shown\":false,\"formula\":\"learnedOn + firstGapDays\",\"example\":{\"given\":{\"learnedOn\":20000,\"firstGapDays\":1},\"result\":20001}},{\"type\":\"figure\",\"id\":\"review2Date\",\"label\":\"Review 2\",\"means\":\"The day of the second review, three days after learning\",\"format\":\"plain\",\"decimals\":0,\"shown\":false,\"formula\":\"learnedOn + secondGapDays\",\"example\":{\"given\":{\"learnedOn\":20000,\"secondGapDays\":3},\"result\":20003}},{\"type\":\"figure\",\"id\":\"review3Date\",\"label\":\"Review 3\",\"means\":\"The day of the third review, seven days after learning\",\"format\":\"plain\",\"decimals\":0,\"shown\":false,\"formula\":\"learnedOn + thirdGapDays\",\"example\":{\"given\":{\"learnedOn\":20000,\"thirdGapDays\":7},\"result\":20007}},{\"type\":\"content\",\"what\":\"Lists every scheduled review for the saved topics, each with its topic and its review date, sorted by date from soonest to latest, so the person can see what is coming up.\",\"from\":\"show upcoming reviews in date order\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "review1Date",
+            {
+              "formula": "copy",
+              "a": "firstGapDays",
+              "b": "",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "review2Date",
+            {
+              "formula": "add",
+              "a": "secondGapDays",
+              "b": "review1Date",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "review3Date",
+            {
+              "formula": "add",
+              "a": "thirdGapDays",
+              "b": "review2Date",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.75",
+        "ready.0=timeline@0.66",
+        "whose.0=own@0.94",
+        "show.review1Date=stat@0.74",
+        "expr.review1Date=copy:firstGapDays:@0.68",
+        "steps.review1Date=one@0.86",
+        "show.review2Date=stat@0.86",
+        "expr.review2Date=add:secondGapDays:review1Date@0.79",
+        "steps.review2Date=one@0.20",
+        "show.review3Date=stat@0.92",
+        "expr.review3Date=add:thirdGapDays:review2Date@0.88",
+        "steps.review3Date=one@0.28",
+        "list.part=part@0.54",
+        "asked.field.topic=asked@0.86",
+        "asked.field.learnedOn=asked@0.94"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists every scheduled review for the saved topics, each with its topic and its review date, sorted by date from soonest to latest, so the person can see what is coming up. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Review Scheduler",
+        "eyebrow": "SPACED REVIEW",
+        "subtitle": "Save a topic and see its reviews one, three and seven days out.",
+        "inputs": [],
+        "constants": [
+          {
+            "id": "firstGapDays",
+            "label": "First review gap",
+            "value": 1,
+            "measure": "number"
+          },
+          {
+            "id": "secondGapDays",
+            "label": "Second review gap",
+            "value": 3,
+            "measure": "number"
+          },
+          {
+            "id": "thirdGapDays",
+            "label": "Third review gap",
+            "value": 7,
+            "measure": "number"
+          }
+        ],
+        "values": [
+          {
+            "id": "review1Date",
+            "label": "Review 1",
+            "means": "The day of the first review, one day after learning",
+            "format": "plain",
+            "unit": "",
+            "decimals": 0,
+            "formula": "learnedOn + firstGapDays",
+            "given": {
+              "$preparedMap": [
+                [
+                  "learnedOn",
+                  20000
+                ],
+                [
+                  "firstGapDays",
+                  1
+                ]
+              ]
+            },
+            "result": 20001,
+            "hidden": true,
+            "yesNo": false
+          },
+          {
+            "id": "review2Date",
+            "label": "Review 2",
+            "means": "The day of the second review, three days after learning",
+            "format": "plain",
+            "unit": "",
+            "decimals": 0,
+            "formula": "learnedOn + secondGapDays",
+            "given": {
+              "$preparedMap": [
+                [
+                  "learnedOn",
+                  20000
+                ],
+                [
+                  "secondGapDays",
+                  3
+                ]
+              ]
+            },
+            "result": 20003,
+            "hidden": true,
+            "yesNo": false
+          },
+          {
+            "id": "review3Date",
+            "label": "Review 3",
+            "means": "The day of the third review, seven days after learning",
+            "format": "plain",
+            "unit": "",
+            "decimals": 0,
+            "formula": "learnedOn + thirdGapDays",
+            "given": {
+              "$preparedMap": [
+                [
+                  "learnedOn",
+                  20000
+                ],
+                [
+                  "thirdGapDays",
+                  7
+                ]
+              ]
+            },
+            "result": 20007,
+            "hidden": true,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Topics",
+          "fields": [
+            {
+              "id": "topic",
+              "label": "Topic",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "learnedOn",
+              "label": "Learned on",
+              "kind": "date",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists every scheduled review for the saved topics, each with its topic and its review date, sorted by date from soonest to latest, so the person can see what is coming up."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists every scheduled review for the saved topics, each with its topic and its review date, sorted by date from soonest to latest, so the person can see what is coming up. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

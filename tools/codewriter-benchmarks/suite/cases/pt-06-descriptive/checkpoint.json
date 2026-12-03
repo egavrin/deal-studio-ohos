@@ -1,0 +1,210 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "pt-06-descriptive",
+  "prompt": "Let me say which tasks must finish before others. Suggest a valid work order and flag circular dependencies instead of pretending they're possible.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Let me say which tasks must finish before others. Suggest a valid work order and flag circular dependencies instead of pretending they're possible."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Task Order Planner\",\"eyebrow\":\"WORK ORDER\",\"subtitle\":\"List tasks and their prerequisites to get a valid order or a cycle warning\",\"inputs\":[{\"id\":\"taskCount\",\"label\":\"Number of tasks\",\"kind\":\"count\",\"measure\":\"count\",\"min\":1,\"max\":20,\"value\":5,\"unit\":\"\"}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"label\":\"Tasks\",\"fields\":[{\"id\":\"taskName\",\"label\":\"Task\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"prereqA\",\"label\":\"Prerequisite 1\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"prereqB\",\"label\":\"Prerequisite 2\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"prereqC\",\"label\":\"Prerequisite 3\",\"kind\":\"text\",\"value\":\"\"}]},{\"type\":\"figure\",\"id\":\"hasCycle\",\"label\":\"Circular dependency\",\"means\":\"1 if the prerequisites cannot be satisfied in any order, 0 if a valid order exists\",\"format\":\"yes_no\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"content\",\"what\":\"Lists the tasks in a suggested work order, each task shown after the tasks it depends on; when a circular dependency is found, it names the tasks caught in the cycle instead of showing an order\",\"from\":\"Suggest a valid work order and flag circular dependencies instead of pretending they're possible\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "taskCount",
+            "stepper"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "taskCount",
+          "label": "Number of tasks",
+          "kind": "count",
+          "min": 1,
+          "max": 20,
+          "value": 5,
+          "unit": "",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.44",
+        "ready.0=none@0.54",
+        "whose.0=written@0.48",
+        "show.hasCycle=stat@0.19",
+        "expr.hasCycle=unavailable@1.00",
+        "steps.hasCycle=more@1.00",
+        "written.hasCycle=right@0.30",
+        "list.part=part@1.00",
+        "asked.field.taskName=asked@0.38",
+        "asked.field.prereqA=asked@0.36",
+        "asked.field.prereqB=asked@0.16",
+        "asked.field.prereqC=added@0.18",
+        "asked.value.hasCycle=asked@0.98",
+        "within.value.hasCycle=none@0.32",
+        "asked.taskCount=asked@0.20",
+        "within.input.taskCount=none@0.96"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists the tasks in a suggested work order, each task shown after the tasks it depends on; when a circular dependency is found, it names the tasks caught in the cycle instead of showing an order",
+        "the figure \"Circular dependency\": 1 if the prerequisites cannot be satisfied in any order, 0 if a valid order exists (a yes or a no worked out as 1 or 0: show it as Yes or No, or as words that say which, never as the number) (the plan works it out as 0; for its example that is 0)"
+      ],
+      "customReads": [
+        "taskCount"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Task Order Planner",
+        "eyebrow": "WORK ORDER",
+        "subtitle": "List tasks and their prerequisites to get a valid order or a cycle warning",
+        "inputs": [
+          {
+            "id": "taskCount",
+            "label": "Number of tasks",
+            "kind": "count",
+            "min": 1,
+            "max": 20,
+            "value": 5,
+            "unit": "",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Tasks",
+          "fields": [
+            {
+              "id": "taskName",
+              "label": "Task",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "prereqA",
+              "label": "Prerequisite 1",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "prereqB",
+              "label": "Prerequisite 2",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "prereqC",
+              "label": "Prerequisite 3",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists the tasks in a suggested work order, each task shown after the tasks it depends on; when a circular dependency is found, it names the tasks caught in the cycle instead of showing an order"
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists the tasks in a suggested work order, each task shown after the tasks it depends on; when a circular dependency is found, it names the tasks caught in the cycle instead of showing an order",
+          ""
+        ],
+        [
+          "the figure \"Circular dependency\": 1 if the prerequisites cannot be satisfied in any order, 0 if a valid order exists (a yes or a no worked out as 1 or 0: show it as Yes or No, or as words that say which, never as the number) (the plan works it out as 0; for its example that is 0)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

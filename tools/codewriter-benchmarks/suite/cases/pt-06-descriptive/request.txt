@@ -1,0 +1,1 @@
+Let me say which tasks must finish before others. Suggest a valid work order and flag circular dependencies instead of pretending they're possible.

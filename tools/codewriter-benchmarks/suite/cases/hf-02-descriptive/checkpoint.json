@@ -1,0 +1,231 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "hf-02-descriptive",
+  "prompt": "I want to enter each workout's date, activity, and minutes, then compare activity totals in a chart and see total exercise time.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "I want to enter each workout's date, activity, and minutes, then compare activity totals in a chart and see total exercise time."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Workout Log\",\"eyebrow\":\"EXERCISE\",\"subtitle\":\"Log workouts and compare activity totals\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"workouts\",\"label\":\"Workouts\",\"fields\":[{\"id\":\"workoutDate\",\"label\":\"Date\",\"kind\":\"date\",\"value\":0},{\"id\":\"activity\",\"label\":\"Activity\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"minutes\",\"label\":\"Minutes\",\"kind\":\"number\",\"measure\":\"minutes\",\"unit\":\"minutes\",\"value\":30,\"decimals\":0}]},{\"type\":\"figure\",\"id\":\"totalExerciseTime\",\"label\":\"Total exercise time\",\"means\":\"All logged workout minutes added up\",\"format\":\"minutes\",\"unit\":\"minutes\",\"formula\":\"entries.total\",\"example\":{\"given\":{\"entries.total\":150},\"result\":150}},{\"type\":\"content\",\"what\":\"A bar chart comparing total minutes per activity, worked out from the logged workouts: each activity gets a bar whose length is its summed minutes, sorted from most to least, with the activity name and its total shown beside each bar. It updates as workouts are added or removed.\",\"from\":\"compare activity totals in a chart\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "value \"Total exercise time\": left to what the section that keeps the entries publishes",
+        "\"Workouts\": a section does it, not a part"
+      ],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.54",
+        "ready.0=bar_chart@0.99",
+        "whose.0=own@0.92",
+        "show.totalExerciseTime=stat@0.43",
+        "expr.totalExerciseTime=copy:entryTotal:@1.00",
+        "steps.totalExerciseTime=one@0.92",
+        "list.part=record_log@0.65"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "record_log",
+        "series_chart",
+        "number_strip"
+      ],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [
+        {
+          "kind": "record_log",
+          "need": "Workouts",
+          "detail": ""
+        }
+      ],
+      "sketch": {
+        "title": "Workout Log",
+        "eyebrow": "EXERCISE",
+        "subtitle": "Log workouts and compare activity totals",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A bar chart comparing total minutes per activity, worked out from the logged workouts: each activity gets a bar whose length is its summed minutes, sorted from most to least, with the activity name and its total shown beside each bar. It updates as workouts are added or removed."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Log Workout"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Activity"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Minutes"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            ""
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Running\", \"Cycling\", \"Swimming\", \"Yoga\", \"Strength\", \"Walking\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__USE_BALANCES_IDX__",
+            "false"
+          ],
+          [
+            "__CHART_LABEL_IDX__",
+            "Minutes by activity"
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total time"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Average per activity"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Workouts"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Log Workout"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Activity"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Minutes"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            ""
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Running\", \"Cycling\", \"Swimming\", \"Yoga\", \"Strength\", \"Walking\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__USE_BALANCES_IDX__",
+            "false"
+          ],
+          [
+            "__CHART_LABEL_IDX__",
+            "Minutes by activity"
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total time"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Average per activity"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Workouts"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": []
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

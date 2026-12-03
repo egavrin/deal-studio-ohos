@@ -1,0 +1,115 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "hf-05-descriptive",
+  "prompt": "I take one tablet a day. Let me tick the days I took it, correct missed ticks, and see consecutive completed days through today.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "I take one tablet a day. Let me tick the days I took it, correct missed ticks, and see consecutive completed days through today."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\": \"Daily Tablet\", \"eyebrow\": \"DAILY PILL\", \"subtitle\": \"Tick each day you took your tablet and see your streak.\", \"inputs\": [], \"constants\": [], \"needs\": [{\"type\": \"content\", \"what\": \"A calendar of days for the current month. Each day is a tick box: tapping a past or today's day marks it taken, tapping again clears it so a missed tick can be corrected. Future days cannot be ticked. The phone keeps the ticks between visits and shows the consecutive completed days counting back from today.\", \"from\": \"Let me tick the days I took it, correct missed ticks, and see consecutive completed days through today.\"}, {\"type\": \"figure\", \"id\": \"streakDays\", \"label\": \"Streak\", \"means\": \"How many days in a row, ending today, are ticked as taken\", \"format\": \"count\", \"unit\": \"days\", \"formula\": \"consecutiveTickedDays\", \"example\": {\"given\": {\"consecutiveTickedDays\": 5}, \"result\": 5}}], \"questions\": []}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.68",
+        "ready.0=none@0.65",
+        "whose.0=own@0.74",
+        "show.streakDays=?",
+        "asked.value.streakDays=asked@1.00",
+        "within.value.streakDays=ready.0@0.54"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "A calendar of days for the current month. Each day is a tick box: tapping a past or today's day marks it taken, tapping again clears it so a missed tick can be corrected. Future days cannot be ticked. The phone keeps the ticks between visits and shows the consecutive completed days counting back from today. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "the figure \"Streak\": How many days in a row, ending today, are ticked as taken (the plan works it out as consecutiveTickedDays; for consecutiveTickedDays = 5 that is 5)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Daily Tablet",
+        "eyebrow": "DAILY PILL",
+        "subtitle": "Tick each day you took your tablet and see your streak.",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A calendar of days for the current month. Each day is a tick box: tapping a past or today's day marks it taken, tapping again clears it so a missed tick can be corrected. Future days cannot be ticked. The phone keeps the ticks between visits and shows the consecutive completed days counting back from today."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "A calendar of days for the current month. Each day is a tick box: tapping a past or today's day marks it taken, tapping again clears it so a missed tick can be corrected. Future days cannot be ticked. The phone keeps the ticks between visits and shows the consecutive completed days counting back from today. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ],
+        [
+          "the figure \"Streak\": How many days in a row, ending today, are ticked as taken (the plan works it out as consecutiveTickedDays; for consecutiveTickedDays = 5 that is 5)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

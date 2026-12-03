@@ -1,0 +1,1 @@
+Enter player names and produce rounds where each pair meets exactly once and nobody plays twice in one round. Include byes for odd numbers.
