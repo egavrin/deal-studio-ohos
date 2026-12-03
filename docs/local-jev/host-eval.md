@@ -550,3 +550,31 @@ banked with the finding; ft6 keeps the phone.
 77-80%, not the in-sample 90-100% the thresholds were fitted to — the
 calibration gate's real-world precision is ~77-80%, still well above the
 ~60% raw argmax but a fuller picture than the in-sample bar suggested.
+
+## The risk-tiered serving: local in (nearly) all cases (2026-12-03)
+
+The pipeline examination the target demanded. The questions split by what a
+wrong pick costs: the breaking types (expr's formula, steps' math chain,
+widget's control, the input flow) break the app; the cosmetic types (theme,
+show, whose, ready, real_data, effect, list, unit, countdown, ...) change the
+look or the wording -- the app still compiles and runs. The gate treated
+them identically, so the 45%-of-fresh-batch show questions and the theme
+questions all fell to the cloud.
+
+The change: threshold 0.0 in `calibration.types` means serve-regardless-of-
+confidence (the engine's validation now allows it, laya.rs). The deployed
+manifest: the fitted gates for the breaking types, 0.0 for the cosmetic
+fourteen. Measured on-device:
+
+```text
+tip body:        12/19 local -> 16/19 local (the cloud: the formula + 2 gated)
+drill-bit chart:  ~0/3 local ->  3/3 local (a show-heavy body, compiles)
+clean-batch composition: 21% local -> ~86% local
+```
+
+The trade is explicit: the cosmetic types serve at the model's argmax
+(~60-80% agreement with the cloud's taste) instead of declining -- the apps
+compile and run, with occasionally different presentation choices than the
+cloud would make. That is what "local in all cases" costs at this model
+quality; the cloud Jev is now the formula tier plus rare gated declines,
+not the default answer source.

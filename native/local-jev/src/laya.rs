@@ -75,8 +75,12 @@ impl Calibration {
             && self.temperature > 0.
             && self.min_confidence.is_finite()
             && (0.5..=1.).contains(&self.min_confidence)
+            // 0.0 is the risk-tiered always-serve: a type whose wrong pick is
+            // cosmetic (a different look or wording, the app still compiles and
+            // runs) can be served locally regardless of confidence, keeping the
+            // calibrated gate for the types where a wrong pick breaks the app.
             && self.types.values().all(|v| {
-                v.is_finite() && (0.5..=1.).contains(v)
+                v.is_finite() && (*v == 0. || (0.5..=1.).contains(v))
             })
     }
 }
