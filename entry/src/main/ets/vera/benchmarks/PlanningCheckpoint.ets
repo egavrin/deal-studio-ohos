@@ -1,0 +1,173 @@
+import { BENCHMARK_CHECKPOINT_SCHEMA } from './BenchmarkProtocol'
+/** Frozen planning response capture and replay. Workflows, assembly and repair remain production code. */
+import { AgentHost, HoleRecord } from '../agent/AgentHost'
+import { AgentResult } from '../agent/VeraAgent'
+import { RouteOutcome, OUTCOME_AGENT, resumeScreen } from '../agent/VeraBuildRoute'
+import { AgentQuestion, PersonAnswer } from '../agent/AgentQuestions'
+import { BlockCalls, BlockRequest, BlockFill, PreparedSections, prepareSections, resumeSections } from '../SectionFill'
+import { OperationInput, PreparedOperation, prepareOperation, resumeOperation } from '../agent/PreparedOperation'
+import { CodewriterBenchmarkEnvironment, journalValue } from './BenchmarkEnvironment'
+import { CodeRequest, CodeResponse } from '../codewriter/routing/CodeRequestRouter'
+import { packPrepared, unpackPrepared } from '../PreparedData'
+import { ResolvedBuildPlan, restoreResolvedBuild } from './ResolvedBuildPlan'
+import { OperationController, throwIfCancelled } from '../OperationCancellation'
+
+export class PlanningResponse {
+  role: string = ''
+  /** Semantic lookup/person identity, no rendered planner or selector prompt. */
+  key: string = ''
+  value: string | number | null = null
+}
+
+export class PlanningCheckpoint {
+  schema: string = BENCHMARK_CHECKPOINT_SCHEMA
+  id: string = ''
+  prompt: string = ''
+  input: Object = {}
+  responses: PlanningResponse[] = []
+  /** Only for historical captures where the original Jev response bodies were not retained. */
+  resolved: Object | null = null
+}
+
+function validPlanningResponse(response: PlanningResponse): boolean {
+  if (response === undefined || response === null || typeof response.key !== 'string') { return false }
+  if (response.role === 'selector' || response.role === 'lookup') { return typeof response.value === 'string' }
+  if (response.role === 'plan' || response.role === 'content') { return response.value === null || typeof response.value === 'string' }
+  if (response.role === 'person') {
+    return response.value === null || typeof response.value === 'string' ||
+      (typeof response.value === 'number' && Number.isFinite(response.value))
+  }
+  return false
+}
+
+function responseKey(role: string, input: Record<string, Object>): string {
+  if (role === 'lookup') { return String(input['need'] ?? input['prompt'] ?? '') }
+  if (role === 'person') { return JSON.stringify(journalValue(input['question'])) }
+  if (role === 'selector') {
+    let body = JSON.parse(input['body'] as string) as Record<string, Object>
+    let questions = body['questions'] as Record<string, Object>
+    return questions !== undefined && questions !== null ? Object.keys(questions).sort().join(',') : ''
+  }
+  return ''
+}
+
+/** Each invocation owns its maps, controllers, callbacks and host. No live preparation fallback. */
+export function benchmarkHost(environment: CodewriterBenchmarkEnvironment, controller: OperationController): AgentHost {
+  let host = new AgentHost()
+  host.language = environment.language
+  host.surfaceGuide = environment.surfaceGuide
+  host.worldGuide = environment.worldGuide
+  host.cancellation = controller
+  host.cancelled = (): boolean => controller.isCancelled() || environment.cancelled()
+  host.askPlan = async (system: string, user: string, onText: (text: string) => void, thinking: boolean): Promise<string | null> => {
+    let answer = await environment.dependency('plan', { system: system, user: user, budget: thinking ? 6000 : 1500, thinking: thinking, json: true }) as string | null
+    if (answer !== null) { onText(answer) }
+    return answer
+  }
+  host.askJev = async (body: string): Promise<string> => await environment.dependency('selector', { body: body }) as string
+  host.lookup = async (need: string): Promise<string> => await environment.dependency('lookup', { need: need }) as string
+  host.ask = async (question: AgentQuestion): Promise<PersonAnswer> => await environment.dependency('person', { question: question })
+  host.onHole = (record: HoleRecord): void => environment.observe('hole', journalValue(record))
+  host.handleCodeRequest = environment.handleCodeRequest
+  let blocks = new BlockCalls()
+  blocks.handleCodeRequest = environment.handleCodeRequest
+  blocks.cancelled = host.cancelled
+  blocks.cancellation = controller
+  blocks.content = async (system: string, user: string, budget: number): Promise<string | null> =>
+    await environment.dependency('content', { system: system, user: user, budget: budget, thinking: false, json: false }) as string | null
+  blocks.sdkContext = async (prompt: string): Promise<string> => await environment.dependency('lookup', { prompt: prompt, tool: 'find_sdk_function' }) as string
+  host.prepareBlocks = (request: BlockRequest): Promise<PreparedSections> => prepareSections(request, blocks)
+  host.resumeBlocks = (prepared: PreparedSections, request: BlockRequest): Promise<BlockFill> => resumeSections(prepared, request, blocks)
+  return host
+}
+export async function prepareWriterCheckpoint(id: string, input: OperationInput,
+    environment: CodewriterBenchmarkEnvironment): Promise<PlanningCheckpoint> {
+  let controller = new OperationController()
+  let out = new PlanningCheckpoint()
+  out.id = id
+  out.prompt = input.prompt
+  out.input = packPrepared(input) as Object
+  let dependency = environment.dependency
+  let handler = environment.handleCodeRequest
+  let failure = ''
+  let noCode = async <R extends CodeResponse>(_request: CodeRequest<R>): Promise<R> => { failure = 'Coding during preparation'; throw new Error(failure) }
+  environment.handleCodeRequest = noCode
+  environment.dependency = async (role: string, request: Record<string, Object>): Promise<string | number | null> => {
+    let response = new PlanningResponse()
+    response.role = role
+    response.key = responseKey(role, request)
+    out.responses.push(response)
+    try { response.value = await dependency(role, request); if (!validPlanningResponse(response)) { throw new Error('Invalid planning response') }; return response.value }
+    catch (e) { failure = 'Preparation dependency failed: ' + role + ': ' + (e as Error).message; throw e }
+  }
+  try { await prepareOperation(input, benchmarkHost(environment, controller)); if (failure.length > 0) { throw new Error(failure) }; return out }
+  finally { environment.dependency = dependency; environment.handleCodeRequest = handler }
+}
+
+/** Replay only preparation calls. A new/missing decision fails before any codewriter executes. */
+export async function restoreWriterPreparation(checkpoint: PlanningCheckpoint,
+    environment: CodewriterBenchmarkEnvironment, controller: OperationController): Promise<PreparedOperation | PreparedScreen> {
+  if (checkpoint.schema !== BENCHMARK_CHECKPOINT_SCHEMA || !Array.isArray(checkpoint.responses) || checkpoint.input === undefined || checkpoint.resolved === undefined) {
+    throw new Error('Unsupported planning checkpoint')
+  }
+  let input = unpackPrepared(checkpoint.input) as OperationInput
+  if (input === null || input === undefined || typeof input.entry !== 'string' ||
+      input.prompt !== checkpoint.prompt || typeof checkpoint.id !== 'string' || typeof checkpoint.prompt !== 'string' ||
+      (checkpoint.resolved !== null && input.entry !== 'buildScreen')) {
+    throw new Error('Planning checkpoint identity differs')
+  }
+  if (checkpoint.responses.some((response: PlanningResponse): boolean => !validPlanningResponse(response))) {
+    throw new Error('Invalid frozen planning response')
+  }
+  let dependency = environment.dependency
+  let handler = environment.handleCodeRequest
+  let failure = ''
+  let noCode = async <R extends CodeResponse>(_request: CodeRequest<R>): Promise<R> => { failure = 'Coding during preparation'; throw new Error(failure) }
+  environment.handleCodeRequest = noCode
+  let cursor = 0
+  environment.dependency = async (role: string, request: Record<string, Object>): Promise<string | number | null> => {
+    if (checkpoint.resolved !== null) { failure = 'Missing frozen lookup: ' + role; throw new Error(failure) }
+    let expected = checkpoint.responses[cursor++]
+    if (expected === undefined || expected.role !== role || expected.key !== responseKey(role, request)) {
+      failure = 'Frozen planning response differs: ' + role + ' at ' + (cursor - 1).toString()
+      throw new Error(failure)
+    }
+    return expected.value
+  }
+  try {
+    let host = benchmarkHost(environment, controller)
+    let prepared: PreparedOperation | PreparedScreen
+    if (checkpoint.resolved !== null) {
+      if (checkpoint.responses.length > 0) { throw new Error('Resolved plan cannot contain replay responses') }
+      prepared = await restoreResolvedBuild(checkpoint.prompt, unpackPrepared(checkpoint.resolved) as ResolvedBuildPlan, host)
+    } else {
+      prepared = await prepareOperation(input, host)
+    }
+    if (failure.length > 0) { throw new Error(failure) }
+    if (cursor !== checkpoint.responses.length) { throw new Error('Unused frozen planning responses') }
+    throwIfCancelled(controller)
+    return prepared
+  } finally { environment.dependency = dependency; environment.handleCodeRequest = handler }
+}
+
+export async function resumeWriterCheckpoint(checkpoint: PlanningCheckpoint,
+    environment: CodewriterBenchmarkEnvironment, controller: OperationController = new OperationController()): Promise<Object> {
+  let prepared = await restoreWriterPreparation(checkpoint, environment, controller)
+  let host = benchmarkHost(environment, controller)
+  if (checkpoint.resolved !== null) { return resumeScreen(prepared as PreparedScreen, host) }
+  let state = prepared as PreparedOperation
+  let answer = await resumeOperation(state, host)
+  if (state.input.entry === 'buildScreen') { return answer }
+  // Direct operation fixtures are not prepared build plans.
+  if (state.input.entry === 'program' || state.input.entry === 'legacy-program') { return answer }
+  let outcome = new RouteOutcome()
+  if (answer !== null) {
+    let fields = answer as Record<string, Object>
+    let result = Object.assign(new AgentResult(), answer)
+    result.note = typeof fields['failed'] === 'string' ? fields['failed'] as string : result.note
+    result.composed.source = result.source
+    outcome.agent = result
+    if (result.vbc2.length > 0) { outcome.kind = OUTCOME_AGENT }
+  }
+  return outcome
+}

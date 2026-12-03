@@ -14,15 +14,16 @@
  */
 
 import { AgentHost, checkAgent, agentCancellation } from './AgentHost'
-import { AgentRequest, AgentResult, runAgent } from './VeraAgent'
-import { writeHole } from './AgentHole'
+import { AgentRequest, AgentResult, runAgent, PreparedAgent, prepareAgent, resumeAgent } from './VeraAgent'
+import { writeHole, PreparedHole, prepareHole, resumeHole } from './AgentHole'
+import { copyPrepared } from '../PreparedData'
 import { assemblePlan, ScreenPlan } from '../ScreenPlan'
 import { wholeScreenPlan, sketchConstants } from '../VeraCompose'
 import { settleProgram } from './AgentRepair'
 import { compositionFromPlan, rebuilds } from '../VeraComposition'
 import { addStage, WHO_MODEL, WHO_PHONE } from '../RunStages'
 import { toolCount, toolSpanSince } from '../ToolLog'
-import { briefSurface, writeSurfaceApp, SURFACE_WHOLE, SURFACE_PART, SURFACE_NONE } from './AgentSurface'
+import { SurfaceBrief, briefSurface, writeSurfaceApp, SURFACE_WHOLE, SURFACE_PART, SURFACE_NONE } from './AgentSurface'
 
 /** The agent's program is the result. */
 export const OUTCOME_AGENT: string = 'agent'
@@ -57,7 +58,8 @@ export class RouteOutcome {
  * The whole screen as one hole, against the agent's sketch of it (or the request alone when there is none): true when
  * it served, with the agent's result then holding the program.
  */
-async function writeWholeScreen(request: RouteRequest, host: AgentHost, outcome: RouteOutcome): Promise<boolean> {
+async function writeWholeScreen(request: RouteRequest, host: AgentHost, outcome: RouteOutcome,
+    prepared: PreparedHole | null = null): Promise<boolean> {
   checkAgent(host)
   let agent = outcome.agent
   if (!wholeScreen || request.agent === null || agent === null || request.mode !== 'deepseek') { return false }
@@ -74,13 +76,14 @@ async function writeWholeScreen(request: RouteRequest, host: AgentHost, outcome:
     plan.globals.set('__HEADER_STYLE__', 'none')
     plan.addToWrite('screen.0', 'everything the request asks', true)
   }
+  if (prepared !== null) { plan = prepared.plan }
   plan.prompt = prompt
   host.status('Writing the whole screen...')
   let facts: string[] = sketch !== null ? sketchConstants(sketch!) : []
   if (plan.widget) { facts.push('This is a small widget inside a chat reply: no header of its own, at most two sections, compact') }
   let writeStart = Date.now()
   let writeTools = toolCount()
-  let written = await writeHole(plan, prompt, [], host, facts)
+  let written = prepared !== null ? await resumeHole(prepared, host) : await writeHole(plan, prompt, [], host, facts)
   checkAgent(host)
   let wrote = Date.now() - writeStart
   let lookups = Math.min(toolSpanSince(writeTools), wrote)
@@ -163,10 +166,116 @@ async function buildSurface(request: RouteRequest, host: AgentHost): Promise<Rou
   return outcome
 }
 
+export class PreparedScreen {
+  schema: string = 'vera-prepared-screen-v1'
+  request: RouteRequest = new RouteRequest()
+  brief: SurfaceBrief | null = null
+  briefMs: number = 0
+  agent: PreparedAgent | null = null
+  whole: PreparedHole | null = null
+  cannot: Map<string, string> = new Map<string, string>()
+  looked: Map<string, string> = new Map<string, string>()
+  language: string = ''
+  surfaceGuide: string = ''
+  worldGuide: string = ''
+}
+
+/** Returns data only after every preparation promise has settled. No coding is invoked here. */
+export async function prepareScreen(request: RouteRequest, host: AgentHost): Promise<PreparedScreen> {
+  checkAgent(host)
+  let out = new PreparedScreen()
+  out.request = copyPrepared(request)
+  out.language = host.language
+  out.surfaceGuide = host.surfaceGuide
+  out.worldGuide = host.worldGuide
+  if (out.request.agent !== null) {
+    if (!out.request.agent!.widget && request.mode === 'deepseek') {
+      let began = Date.now()
+      out.brief = await briefSurface(out.request.agent!.prompt, host)
+      out.briefMs = Date.now() - began
+      checkAgent(host)
+      if (out.brief !== null && out.brief!.kind === SURFACE_PART) { out.request.agent!.scene = out.brief!.scene }
+      if (out.brief !== null && out.brief!.kind === SURFACE_NONE) { out.request.agent!.sceneAllowed = false }
+    }
+    if (out.brief === null || out.brief!.kind !== SURFACE_WHOLE) {
+      try { out.agent = await prepareAgent(out.request.agent!, host) }
+      catch (e) {
+        checkAgent(host)
+        out.agent = new PreparedAgent()
+        out.agent!.request = out.request.agent!
+        out.agent!.phase = 'done'
+        out.agent!.result.note = 'agent failed: ' + ((e as Error).message ?? String(e))
+      }
+    }
+  }
+  if (out.agent !== null && out.agent!.phase === 'done' && out.agent!.result.vbc2.length === 0 && wholeScreen &&
+      out.agent!.result.composed.appPlan === null && !out.agent!.result.composed.appPlanFailed && request.mode === 'deepseek') {
+    let sketch = out.agent!.result.composed.parsed
+    let plan = sketch !== null ? wholeScreenPlan(sketch!, out.request.agent!.widget) : new ScreenPlan()
+    if (sketch === null) { plan.addToWrite('screen.0', 'everything the request asks', true); plan.globals.set('__HEADER_STYLE__', 'none') }
+    plan.prompt = out.request.agent!.prompt
+    let facts = sketch !== null ? sketchConstants(sketch!) : []
+    if (plan.widget) { facts.push('This is a small widget inside a chat reply: no header of its own, at most two sections, compact') }
+    out.whole = await prepareHole(plan, plan.prompt, [], host, facts)
+  }
+  out.cannot = new Map(host.cannot)
+  out.looked = new Map(host.looked)
+  return out
+}
+
+/** Resume a private copy; callbacks, checks and assembly are reconstructed by their owning workflow. */
+export async function resumeScreen(prepared: PreparedScreen, host: AgentHost): Promise<RouteOutcome> {
+  let state = copyPrepared(prepared)
+  host.language = state.language
+  host.surfaceGuide = state.surfaceGuide
+  host.worldGuide = state.worldGuide
+  host.cannot = state.cannot
+  host.looked = state.looked
+  checkAgent(host)
+  let out = new RouteOutcome()
+  if (state.brief !== null && state.brief!.kind === SURFACE_WHOLE) {
+    let began = Date.now()
+    let written = await writeSurfaceApp(state.request.agent!.prompt, state.brief!, host)
+    let result = new AgentResult()
+    addStage(result.stages, 'Model designs the game', WHO_MODEL, state.briefMs, state.brief!.title)
+    addStage(result.stages, 'Model writes the game', WHO_MODEL, written.writeMs, written.attempts.toString() + ' attempt(s)')
+    addStage(result.stages, 'Compile and play it', WHO_PHONE, written.checkMs)
+    result.ms = state.briefMs + Date.now() - began
+    result.source = written.source
+    result.vbc2 = written.vbc2
+    result.composed.source = written.source
+    result.composed.sketch = JSON.stringify(state.brief)
+    result.note = written.note
+    out.agent = result
+    out.kind = written.source.length > 0 ? OUTCOME_AGENT : OUTCOME_NOT_BUILT
+    out.reason = written.note
+    return out
+  }
+  if (state.whole !== null) {
+    state.whole!.plan = Object.assign(new ScreenPlan(), state.whole!.plan)
+    out.agent = Object.assign(new AgentResult(), state.agent!.result)
+  } else if (state.agent !== null) {
+    try { out.agent = await resumeAgent(state.agent!, host) }
+    catch (e) {
+      checkAgent(host)
+      out.agent = new AgentResult()
+      out.agent!.note = 'agent failed: ' + ((e as Error).message ?? String(e))
+    }
+  }
+  checkAgent(host)
+  if (out.agent !== null && out.agent!.vbc2.length > 0) { out.kind = OUTCOME_AGENT; return out }
+  if (await writeWholeScreen(state.request, host, out, state.whole)) { out.kind = OUTCOME_AGENT; return out }
+  out.reason = notBuiltReason(out)
+  return out
+}
+
 export async function buildScreen(request: RouteRequest, host: AgentHost): Promise<RouteOutcome> {
   let outcome = new RouteOutcome()
   try {
     checkAgent(host)
+    if (host.prepareBlocks !== null && host.resumeBlocks !== null) {
+      return await resumeScreen(await prepareScreen(request, host), host)
+    }
     let surface = await buildSurface(request, host)
     checkAgent(host)
     if (surface !== null) { return surface }

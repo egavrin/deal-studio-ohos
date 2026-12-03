@@ -1,0 +1,188 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "ts-06-descriptive",
+  "prompt": "Let me enter appointment start and end times for one day. List conflicting pairs and overlapping minutes; appointments that merely touch at an endpoint aren't conflicts.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Let me enter appointment start and end times for one day. List conflicting pairs and overlapping minutes; appointments that merely touch at an endpoint aren't conflicts."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\": \"Appointment Conflicts\", \"eyebrow\": \"DAY PLANNER\", \"subtitle\": \"Spot overlapping appointments for one day\", \"inputs\": [], \"constants\": [], \"needs\": [{\"type\": \"entries\", \"id\": \"appointments\", \"label\": \"Appointments\", \"fields\": [{\"id\": \"name\", \"label\": \"Appointment\", \"kind\": \"text\", \"value\": \"\"}, {\"id\": \"startTime\", \"label\": \"Start\", \"kind\": \"time\", \"value\": 540}, {\"id\": \"endTime\", \"label\": \"End\", \"kind\": \"time\", \"value\": 600}]}, {\"type\": \"figure\", \"id\": \"conflictPairs\", \"label\": \"Conflicting pairs\", \"means\": \"How many pairs of appointments overlap by more than zero minutes\", \"format\": \"count\", \"formula\": \"0\", \"example\": {\"given\": {}, \"result\": 0}}, {\"type\": \"figure\", \"id\": \"overlapMinutes\", \"label\": \"Overlapping minutes\", \"means\": \"Total minutes of overlap summed over all conflicting pairs\", \"format\": \"minutes\", \"formula\": \"0\", \"example\": {\"given\": {}, \"result\": 0}}, {\"type\": \"content\", \"what\": \"Lists each conflicting pair of appointments with both names and the minutes they overlap, worked out from the appointments the person entered; touching endpoints are not listed.\", \"from\": \"List conflicting pairs and overlapping minutes; appointments that merely touch at an endpoint aren't conflicts\"}], \"questions\": []}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "conflictPairs",
+            {
+              "formula": "written",
+              "a": "",
+              "b": "",
+              "expr": "0",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.84",
+        "ready.0=data_table@0.46",
+        "whose.0=own@0.18",
+        "show.conflictPairs=stat@0.73",
+        "expr.conflictPairs=unavailable@1.00",
+        "steps.conflictPairs=more@0.92",
+        "written.conflictPairs=right@0.52",
+        "written.conflictPairs: 0",
+        "show.overlapMinutes=?",
+        "written.overlapMinutes=right@0.62",
+        "written.overlapMinutes: 0",
+        "list.part=part@0.73",
+        "asked.field.name=asked@0.54",
+        "asked.field.startTime=asked@1.00",
+        "asked.field.endTime=asked@1.00"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists each conflicting pair of appointments with both names and the minutes they overlap, worked out from the appointments the person entered; touching endpoints are not listed."
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Appointment Conflicts",
+        "eyebrow": "DAY PLANNER",
+        "subtitle": "Spot overlapping appointments for one day",
+        "inputs": [],
+        "constants": [],
+        "values": [
+          {
+            "id": "conflictPairs",
+            "label": "Conflicting pairs",
+            "means": "How many pairs of appointments overlap by more than zero minutes",
+            "format": "count",
+            "unit": "",
+            "decimals": -1,
+            "formula": "0",
+            "given": {
+              "$preparedMap": []
+            },
+            "result": 0,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Appointments",
+          "fields": [
+            {
+              "id": "name",
+              "label": "Appointment",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "startTime",
+              "label": "Start",
+              "kind": "time",
+              "measure": "clock",
+              "unit": "",
+              "decimals": -1,
+              "value": 540,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "endTime",
+              "label": "End",
+              "kind": "time",
+              "measure": "clock",
+              "unit": "",
+              "decimals": -1,
+              "value": 600,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists each conflicting pair of appointments with both names and the minutes they overlap, worked out from the appointments the person entered; touching endpoints are not listed."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists each conflicting pair of appointments with both names and the minutes they overlap, worked out from the appointments the person entered; touching endpoints are not listed.",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

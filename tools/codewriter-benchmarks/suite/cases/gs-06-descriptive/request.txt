@@ -1,0 +1,1 @@
+Let me choose how many sides each of two fair dice has. Show every possible sum with its number of outcomes and probability, without simulation.

@@ -1,0 +1,154 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "tp-06-descriptive",
+  "prompt": "Save my odometer and litres at each full-tank refill. From the second refill onward, show distance since the previous fill and litres per 100 km.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Save my odometer and litres at each full-tank refill. From the second refill onward, show distance since the previous fill and litres per 100 km."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Fuel Log\",\"eyebrow\":\"FUEL LOG\",\"subtitle\":\"Track odometer and litres at each full-tank refill\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"refills\",\"label\":\"Refills\",\"fields\":[{\"id\":\"odometer\",\"label\":\"Odometer\",\"kind\":\"number\",\"measure\":\"number\",\"unit\":\"km\",\"value\":0,\"decimals\":0},{\"id\":\"litres\",\"label\":\"Litres\",\"kind\":\"number\",\"measure\":\"number\",\"unit\":\"L\",\"value\":0,\"decimals\":2}],\"uses\":[]},{\"type\":\"figure\",\"id\":\"distanceSincePrevious\",\"label\":\"Distance since previous\",\"means\":\"kilometres driven since the previous refill\",\"format\":\"plain\",\"unit\":\"km\",\"decimals\":0,\"formula\":\"odometer - previousOdometer\",\"example\":{\"given\":{\"odometer\":45230,\"previousOdometer\":44800},\"result\":430}},{\"type\":\"figure\",\"id\":\"litresPer100km\",\"label\":\"Litres per 100 km\",\"means\":\"fuel used per 100 km since the previous refill\",\"format\":\"plain\",\"unit\":\"L/100km\",\"decimals\":2,\"formula\":\"litres / (odometer - previousOdometer) * 100\",\"example\":{\"given\":{\"litres\":32.5,\"odometer\":45230,\"previousOdometer\":44800},\"result\":7.56}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.96",
+        "show.distanceSincePrevious=stat@0.92",
+        "expr.distanceSincePrevious=unavailable@1.00",
+        "steps.distanceSincePrevious=more@0.18",
+        "show.litresPer100km=stat@0.92",
+        "expr.litresPer100km=unavailable@0.97",
+        "steps.litresPer100km=more@0.60",
+        "list.part=part@0.97",
+        "asked.field.odometer=asked@0.94",
+        "asked.field.litres=asked@0.94",
+        "asked.value.distanceSincePrevious=asked@1.00",
+        "within.value.distanceSincePrevious=?",
+        "asked.value.litresPer100km=asked@1.00",
+        "within.value.litresPer100km=?"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [
+        "the figure \"Distance since previous\": kilometres driven since the previous refill (the plan works it out as odometer - previousOdometer; for odometer = 45230, previousOdometer = 44800 that is 430)",
+        "the figure \"Litres per 100 km\": fuel used per 100 km since the previous refill (the plan works it out as litres / (odometer - previousOdometer) * 100; for litres = 32.5, odometer = 45230, previousOdometer = 44800 that is 7.56)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Fuel Log",
+        "eyebrow": "FUEL LOG",
+        "subtitle": "Track odometer and litres at each full-tank refill",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Refills",
+          "fields": [
+            {
+              "id": "odometer",
+              "label": "Odometer",
+              "kind": "number",
+              "measure": "number",
+              "unit": "km",
+              "decimals": 0,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "litres",
+              "label": "Litres",
+              "kind": "number",
+              "measure": "number",
+              "unit": "L",
+              "decimals": 2,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "the figure \"Distance since previous\": kilometres driven since the previous refill (the plan works it out as odometer - previousOdometer; for odometer = 45230, previousOdometer = 44800 that is 430)",
+          ""
+        ],
+        [
+          "the figure \"Litres per 100 km\": fuel used per 100 km since the previous refill (the plan works it out as litres / (odometer - previousOdometer) * 100; for litres = 32.5, odometer = 45230, previousOdometer = 44800 that is 7.56)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

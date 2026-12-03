@@ -9,7 +9,7 @@ import { localMessages } from './LocalPrompt'
 import { withSignatures } from './LocalSignatures'
 import { withCallHints } from './LocalCallHints'
 
-export function localRequest(messages: Record<string, Object>[], requestsV2: boolean): Record<string, Object>[] {
-  let cut = localMessages(messages)
+export function localRequest(messages: Record<string, Object>[], requestsV2: boolean, knownLanguages?: string[]): Record<string, Object>[] {
+  let cut = localMessages(messages, knownLanguages)
   return requestsV2 ? withCallHints(withSignatures(cut)) : cut
 }

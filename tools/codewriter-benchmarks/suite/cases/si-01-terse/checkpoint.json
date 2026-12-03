@@ -1,0 +1,129 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "si-01-terse",
+  "prompt": "Make a grocery list I can tick off at the shop.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Make a grocery list I can tick off at the shop."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Grocery List\",\"eyebrow\":\"SHOPPING\",\"subtitle\":\"Tick items off as you shop\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"content\",\"what\":\"A starter grocery list of common items (milk, eggs, bread, butter, apples, bananas, rice, pasta, tomatoes, onions, chicken, coffee). Each item can be ticked off with a tap at the shop, and the list shows how many items are still left to get and how many are done. The person can add their own items and remove ones they no longer need.\",\"from\":\"Make a grocery list I can tick off at the shop.\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.79",
+        "ready.0=checklist@0.99",
+        "whose.0=written@0.82",
+        "real_data=false@0.96"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "checklist"
+      ],
+      "live": [],
+      "readyKinds": [
+        "checklist"
+      ],
+      "realData": false,
+      "custom": [],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Grocery List",
+        "eyebrow": "SHOPPING",
+        "subtitle": "Tick items off as you shop",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A starter grocery list of common items (milk, eggs, bread, butter, apples, bananas, rice, pasta, tomatoes, onions, chicken, coffee). Each item can be ticked off with a tap at the shop, and the list shows how many items are still left to get and how many are done. The person can add their own items and remove ones they no longer need."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__LIST_STYLE_IDX__",
+            "default"
+          ],
+          [
+            "__ITEMS_IDX__",
+            "{label: \"Milk\", detail: \"\", done: false},\n    {label: \"Eggs\", detail: \"\", done: false},\n    {label: \"Bread\", detail: \"\", done: false},\n    {label: \"Butter\", detail: \"\", done: false},\n    {label: \"Apples\", detail: \"\", done: false},\n    {label: \"Bananas\", detail: \"\", done: false},\n    {label: \"Rice\", detail: \"\", done: false},\n    {label: \"Coffee\", detail: \"\", done: false}"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__LIST_STYLE_IDX__",
+            "default"
+          ],
+          [
+            "__ITEMS_IDX__",
+            "{label: \"Milk\", detail: \"\", done: false},\n    {label: \"Eggs\", detail: \"\", done: false},\n    {label: \"Bread\", detail: \"\", done: false},\n    {label: \"Butter\", detail: \"\", done: false},\n    {label: \"Apples\", detail: \"\", done: false},\n    {label: \"Bananas\", detail: \"\", done: false},\n    {label: \"Rice\", detail: \"\", done: false},\n    {label: \"Coffee\", detail: \"\", done: false}"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": []
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

@@ -1,0 +1,183 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "el-01-terse",
+  "prompt": "Track books I plan to read, am reading, or have finished.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Track books I plan to read, am reading, or have finished."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Reading List\",\"eyebrow\":\"BOOK TRACKER\",\"subtitle\":\"Keep track of what you plan to read, are reading, and have finished.\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"books\",\"label\":\"Books\",\"fields\":[{\"id\":\"title\",\"label\":\"Title\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"author\",\"label\":\"Author\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"status\",\"label\":\"Status\",\"kind\":\"choice\",\"value\":0,\"options\":[{\"label\":\"Plan to read\",\"value\":0},{\"label\":\"Reading\",\"value\":1},{\"label\":\"Finished\",\"value\":2}]},{\"id\":\"pages\",\"label\":\"Pages\",\"kind\":\"number\",\"measure\":\"count\",\"unit\":\"pages\",\"value\":0,\"decimals\":0}]},{\"type\":\"figure\",\"id\":\"finishedCount\",\"label\":\"Finished\",\"means\":\"How many books have been marked finished\",\"format\":\"count\",\"unit\":\"books\",\"formula\":\"books.count\",\"example\":{\"given\":{\"books.count\":5},\"result\":5}},{\"type\":\"figure\",\"id\":\"readingCount\",\"label\":\"Reading\",\"means\":\"How many books are currently being read\",\"format\":\"count\",\"unit\":\"books\",\"formula\":\"books.count\",\"example\":{\"given\":{\"books.count\":5},\"result\":5}},{\"type\":\"figure\",\"id\":\"plannedCount\",\"label\":\"Plan to read\",\"means\":\"How many books are waiting to be read\",\"format\":\"count\",\"unit\":\"books\",\"formula\":\"books.count\",\"example\":{\"given\":{\"books.count\":5},\"result\":5}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.69",
+        "show.finishedCount=stat@1.00",
+        "expr.finishedCount=unavailable@0.90",
+        "steps.finishedCount=more@0.94",
+        "show.readingCount=stat@1.00",
+        "expr.readingCount=unavailable@0.77",
+        "steps.readingCount=more@0.48",
+        "show.plannedCount=stat@1.00",
+        "expr.plannedCount=unavailable@0.88",
+        "steps.plannedCount=one@0.58",
+        "list.part=part@1.00",
+        "asked.field.title=asked@0.72",
+        "asked.field.author=asked@0.04",
+        "asked.field.statusItem=asked@0.88",
+        "asked.field.pages=added@0.26",
+        "asked.value.finishedCount=asked@0.24",
+        "within.value.finishedCount=?",
+        "asked.value.readingCount=asked@0.36",
+        "within.value.readingCount=?",
+        "asked.value.plannedCount=asked@0.62",
+        "within.value.plannedCount=?"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [
+        "the figure \"Finished\": How many books have been marked finished (the plan works it out as books.count; for books.count = 5 that is 5)",
+        "the figure \"Reading\": How many books are currently being read (the plan works it out as books.count; for books.count = 5 that is 5)",
+        "the figure \"Plan to read\": How many books are waiting to be read (the plan works it out as books.count; for books.count = 5 that is 5)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Reading List",
+        "eyebrow": "BOOK TRACKER",
+        "subtitle": "Keep track of what you plan to read, are reading, and have finished.",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Books",
+          "fields": [
+            {
+              "id": "title",
+              "label": "Title",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "author",
+              "label": "Author",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "statusItem",
+              "label": "Status",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "pages",
+              "label": "Pages",
+              "kind": "number",
+              "measure": "count",
+              "unit": "pages",
+              "decimals": 0,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "the figure \"Finished\": How many books have been marked finished (the plan works it out as books.count; for books.count = 5 that is 5)",
+          ""
+        ],
+        [
+          "the figure \"Reading\": How many books are currently being read (the plan works it out as books.count; for books.count = 5 that is 5)",
+          ""
+        ],
+        [
+          "the figure \"Plan to read\": How many books are waiting to be read (the plan works it out as books.count; for books.count = 5 that is 5)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

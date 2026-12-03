@@ -1,0 +1,148 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "pt-01-terse",
+  "prompt": "Move my work tasks from planned to doing to finished.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Move my work tasks from planned to doing to finished."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Task Board\",\"eyebrow\":\"TASK FLOW\",\"subtitle\":\"Move tasks from planned to doing to finished\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"tasks\",\"label\":\"Tasks\",\"fields\":[{\"id\":\"taskName\",\"label\":\"Task\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"stage\",\"label\":\"Stage\",\"kind\":\"number\",\"measure\":\"count\",\"unit\":\"\",\"value\":0,\"decimals\":0}],\"from\":\"Move my work tasks from planned to doing to finished\"},{\"type\":\"content\",\"what\":\"Shows the three stages Planned, Doing and Finished as columns or sections, each listing the tasks currently in that stage. The person taps a task to move it forward one stage (Planned to Doing, Doing to Finished); a task in Finished can be moved back if tapped again. The phone keeps each task's stage and remembers it between visits.\",\"from\":\"from planned to doing to finished\"},{\"type\":\"other\",\"what\":\"Tap a task to advance its stage\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.87",
+        "ready.0=none@0.63",
+        "whose.0=own@0.86",
+        "list.part=part@1.00",
+        "within.other.0=ready.0@1.00",
+        "covers.0=none@0.43",
+        "asked.other.0=asked@0.84",
+        "asked.field.taskName=added@0.94",
+        "asked.field.stage=added@0.76"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Shows the three stages Planned, Doing and Finished as columns or sections, each listing the tasks currently in that stage. The person taps a task to move it forward one stage (Planned to Doing, Doing to Finished); a task in Finished can be moved back if tapped again. The phone keeps each task's stage and remembers it between visits. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "Tap a task to advance its stage"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Task Board",
+        "eyebrow": "TASK FLOW",
+        "subtitle": "Move tasks from planned to doing to finished",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Tasks",
+          "fields": [
+            {
+              "id": "taskName",
+              "label": "Task",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "stage",
+              "label": "Stage",
+              "kind": "number",
+              "measure": "count",
+              "unit": "",
+              "decimals": 0,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Shows the three stages Planned, Doing and Finished as columns or sections, each listing the tasks currently in that stage. The person taps a task to move it forward one stage (Planned to Doing, Doing to Finished); a task in Finished can be moved back if tapped again. The phone keeps each task's stage and remembers it between visits."
+        ],
+        "questions": [],
+        "other": [
+          "Tap a task to advance its stage"
+        ]
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Shows the three stages Planned, Doing and Finished as columns or sections, each listing the tasks currently in that stage. The person taps a task to move it forward one stage (Planned to Doing, Doing to Finished); a task in Finished can be moved back if tapped again. The phone keeps each task's stage and remembers it between visits. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ],
+        [
+          "Tap a task to advance its stage",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

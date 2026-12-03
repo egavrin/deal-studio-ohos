@@ -1,0 +1,171 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "tp-02-descriptive",
+  "prompt": "I'll enter the places and visit times for a day out. Show them in time order, let me mark each visited, and show progress without routing.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "I'll enter the places and visit times for a day out. Show them in time order, let me mark each visited, and show progress without routing."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Day Out Plan\",\"eyebrow\":\"DAY OUT\",\"subtitle\":\"Plan your stops, tick them off as you go\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"stops\",\"label\":\"Places to visit\",\"fields\":[{\"id\":\"place\",\"label\":\"Place\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"visitTime\",\"label\":\"Visit time\",\"kind\":\"time\",\"value\":540},{\"id\":\"visited\",\"label\":\"Visited\",\"kind\":\"toggle\",\"value\":0}]},{\"type\":\"figure\",\"id\":\"visitedCount\",\"label\":\"Visited\",\"means\":\"how many stops have been marked visited\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"entries.total\",\"example\":{\"given\":{\"entries.total\":2},\"result\":2}},{\"type\":\"figure\",\"id\":\"progress\",\"label\":\"Progress\",\"means\":\"share of stops marked visited\",\"format\":\"fraction\",\"unit\":\"\",\"formula\":\"entries.count > 0 ? entries.total / entries.count : 0\",\"example\":{\"given\":{\"entries.total\":2,\"entries.count\":5},\"result\":0.4}},{\"type\":\"content\",\"what\":\"Shows the stops in time order of their visit time, each with its place, visit time and a visited tick; the person ticks a stop once they have been there and the list re-sorts by time.\",\"from\":\"Show them in time order, let me mark each visited, and show progress\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.55",
+        "ready.0=itinerary@0.98",
+        "whose.0=own@0.82",
+        "show.visitedCount=stat@0.82",
+        "expr.visitedCount=unavailable@0.97",
+        "steps.visitedCount=one@0.02",
+        "show.progress=progress@0.96",
+        "expr.progress=divide:visitedCount:entryCount@0.97",
+        "steps.progress=one@0.84",
+        "list.part=part@0.60",
+        "asked.field.place=asked@0.96",
+        "asked.field.visitTime=asked@0.98",
+        "asked.field.visited=asked@0.78",
+        "asked.value.visitedCount=asked@0.62",
+        "within.value.visitedCount=none@0.84",
+        "asked.value.progress=asked@1.00",
+        "within.value.progress=none@0.88"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Shows the stops in time order of their visit time, each with its place, visit time and a visited tick; the person ticks a stop once they have been there and the list re-sorts by time. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "the figure \"Visited\": how many stops have been marked visited (the plan works it out as entryTotal; for entryTotal = 2 that is 2)",
+        "the figure \"Progress\": share of stops marked visited (the plan works it out as entryCount > 0 ? entryTotal / entryCount : 0; for entryTotal = 2, entryCount = 5 that is 0.4)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Day Out Plan",
+        "eyebrow": "DAY OUT",
+        "subtitle": "Plan your stops, tick them off as you go",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Places to visit",
+          "fields": [
+            {
+              "id": "place",
+              "label": "Place",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "visitTime",
+              "label": "Visit time",
+              "kind": "time",
+              "measure": "clock",
+              "unit": "",
+              "decimals": -1,
+              "value": 540,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "visited",
+              "label": "Visited",
+              "kind": "toggle",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Shows the stops in time order of their visit time, each with its place, visit time and a visited tick; the person ticks a stop once they have been there and the list re-sorts by time."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Shows the stops in time order of their visit time, each with its place, visit time and a visited tick; the person ticks a stop once they have been there and the list re-sorts by time. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ],
+        [
+          "the figure \"Visited\": how many stops have been marked visited (the plan works it out as entryTotal; for entryTotal = 2 that is 2)",
+          ""
+        ],
+        [
+          "the figure \"Progress\": share of stops marked visited (the plan works it out as entryCount > 0 ? entryTotal / entryCount : 0; for entryTotal = 2, entryCount = 5 that is 0.4)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

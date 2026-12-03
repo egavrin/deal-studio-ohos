@@ -539,8 +539,81 @@ async function cancelledDiscoveryCannotResumeGeneration() {
   }
 }
 
+async function typedWriterTurns() {
+  const {ConversationTurnResponse: CodeResponse} = loadVera('codewriter/routing/CodeRequestRouter');
+  const engine=new DeepSeekEngine(),requests=[],tokens=[]
+  const selected=async task=>{
+    requests.push(structuredClone(task))
+    const answer=new CodeResponse()
+    answer.text='return source only'
+    answer.finishReason='stop'
+    answer.metadata.inputTokens=7;answer.metadata.outputTokens=3
+    return answer
+  }
+  await patched([[globalThis,'__veraHttp',()=>assert.fail('Injected writer must not use default inference')]],async()=>{
+    const prepared=JSON.parse(JSON.stringify(engine.prepareCodeWorkflow(request('typed generation'))))
+    const result=await engine.resumeCodeWorkflow(prepared,t=>tokens.push(t),()=>{},undefined,selected)
+    assert.equal(requests.length,1)
+    assert.equal('kind' in requests[0],false)
+    assert.equal(requests[0].conversation.messages.at(-1).content,'typed generation')
+    assert.equal(result.inputTokens,7);assert.equal(result.outputTokens,3)
+    await engine.resumeCodeWorkflow(prepared,()=>{},()=>{},undefined,selected)
+    assert.deepEqual(requests[0],requests[1],'Legacy tool workflow JSON resumes must match until coder response')
+  })
+}
+
+async function inferenceServerContract() {
+  const {inferencePrompt: chatPrefix, InferenceOptions} = loadVera('codewriter/inference/InferenceServer')
+  const {createApplicationCodeRequestHandler} = loadVera('codewriter/CodeRequestHandlers')
+  const {SectionInitialRequest} = loadVera('codewriter/routing/CodeRequestRouter')
+  const {SectionWriterRequest} = loadVera('codewriter/routing/CodeRequestRouter')
+  const engine = new DeepSeekEngine(), owner = new OperationController(), seen = []
+  const server = engine.codeInferenceServer(owner)
+  const task = Object.assign(new SectionInitialRequest(4321, true), {
+    section: Object.assign(new SectionWriterRequest(), {language: 'language', prompt: 'task'})
+  })
+  await patched([[globalThis, '__veraHttp', () => {
+    let receive
+    return {
+      on(_event, listener) { receive = listener }, off() {}, destroy() {},
+      async requestInStream(_url, options) {
+        seen.push(JSON.parse(options.extraData))
+        const bytes = Buffer.from(sse({content: '```vera\nraw code\n```'}, 'length', {prompt_tokens: 11, completion_tokens: 5}))
+        receive(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+        return 200
+      }
+    }
+  }]], async () => {
+    const raw = await server.complete(chatPrefix('system', 'user'), new InferenceOptions(321))
+    assert.equal(raw.text, '```vera\nraw code\n```', 'HTTP server must not decode code')
+    assert.equal(raw.inputTokens, 11)
+    assert.equal(raw.outputTokens, 5)
+    assert.equal(raw.finishReason, 'length')
+    const decoded = await createApplicationCodeRequestHandler(server, owner)(task)
+    assert.equal(decoded.text, 'raw code', 'application pipeline retains historical source extraction')
+    assert.equal(seen.at(-1).max_tokens, 4321)
+    assert.equal(seen.at(-1).stream, true)
+    assert.equal(seen.at(-1).temperature, .2)
+  })
+  await patched([[globalThis, '__veraHttp', () => ({on() {}, off() {}, destroy() {},
+    async requestInStream() { throw Error('HTTP offline') }})]], async () => {
+    await assert.rejects(server.complete(chatPrefix('s', 'u'), new InferenceOptions(100)), /HTTP offline/)
+    assert.equal((await createApplicationCodeRequestHandler(server, owner)(task)).text, null, 'historical application failure policy stays in pipeline')
+  })
+  const waiting = deferred(), started = deferred(); let destroyed = 0
+  await patched([[globalThis, '__veraHttp', () => ({on() {}, off() {}, destroy() { destroyed++ },
+    async requestInStream() { started.resolve(); return waiting.promise }})]], async () => {
+    const pending = observe(server.complete(chatPrefix('s', 'u'), new InferenceOptions(100)))
+    await started.promise
+    owner.cancel()
+    await cancelled(pending, 'inference cancellation')
+    assert.equal(destroyed, 1)
+    waiting.resolve(200)
+  })
+}
+
 ;(async () => {
-  const tests = [cancellationContract, searchBudget, overlappingGenerations, sideCallsOverlap,
+  const tests = [inferenceServerContract,typedWriterTurns,cancellationContract, searchBudget, overlappingGenerations, sideCallsOverlap,
     cancellationDestroysTransport, oldCancellationCannotStopNew, scopedStop, cancellationBeforeStart,
     cancellationInsideCallbacks, staleSideCalls, discoveryBoundaries, cancelledDiscoveryCannotResumeGeneration]
   let failures = 0

@@ -1,0 +1,267 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "hf-01-terse",
+  "prompt": "Track my glasses of water against a daily goal.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Track my glasses of water against a daily goal."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Water Tracker\",\"eyebrow\":\"DAILY HYDRATION\",\"subtitle\":\"Log each glass and see how close you are to your goal.\",\"inputs\":[{\"id\":\"dailyGoal\",\"label\":\"Daily goal\",\"kind\":\"count\",\"measure\":\"count\",\"min\":1,\"max\":30,\"value\":8,\"unit\":\"glasses\",\"setting\":true}],\"constants\":[{\"id\":\"glassSize\",\"label\":\"Glass size\",\"value\":250,\"measure\":\"number\"}],\"needs\":[{\"type\":\"entries\",\"label\":\"Glasses of water\",\"fields\":[{\"id\":\"amount\",\"label\":\"Glasses\",\"kind\":\"number\",\"measure\":\"count\",\"unit\":\"glasses\",\"value\":1,\"decimals\":0}]},{\"type\":\"figure\",\"id\":\"glassesToday\",\"label\":\"Glasses today\",\"means\":\"how many glasses have been logged today\",\"format\":\"count\",\"unit\":\"glasses\",\"formula\":\"entries.total\",\"example\":{\"given\":{\"entries.total\":5},\"result\":5}},{\"type\":\"figure\",\"id\":\"goalProgress\",\"label\":\"Goal progress\",\"means\":\"share of the daily goal reached\",\"format\":\"fraction\",\"unit\":\"\",\"formula\":\"min(1, entries.total / dailyGoal)\",\"example\":{\"given\":{\"entries.total\":5,\"dailyGoal\":8},\"result\":0.625}},{\"type\":\"figure\",\"id\":\"glassesLeft\",\"label\":\"Glasses left\",\"means\":\"how many more glasses to reach the goal\",\"format\":\"count\",\"unit\":\"glasses\",\"formula\":\"max(0, dailyGoal - entries.total)\",\"example\":{\"given\":{\"entries.total\":5,\"dailyGoal\":8},\"result\":3}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "soft",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "dailyGoal",
+            "stepper"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "glassesToday",
+            {
+              "formula": "copy",
+              "a": "entryCount",
+              "b": "",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "goalProgress",
+            {
+              "formula": "divide",
+              "a": "glassesToday",
+              "b": "dailyGoal",
+              "expr": "",
+              "reads": [],
+              "show": "progress",
+              "scale": ""
+            }
+          ],
+          [
+            "glassesLeft",
+            {
+              "formula": "subtract",
+              "a": "dailyGoal",
+              "b": "glassesToday",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "dailyGoal",
+          "label": "Daily goal",
+          "kind": "count",
+          "min": 1,
+          "max": 30,
+          "value": 8,
+          "unit": "glasses",
+          "measure": "count",
+          "options": [],
+          "setting": true
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=soft@0.26",
+        "show.glassesToday=stat@0.85",
+        "expr.glassesToday=copy:entryCount:@0.73",
+        "steps.glassesToday=one@0.74",
+        "show.goalProgress=progress@0.94",
+        "expr.goalProgress=divide:glassesToday:dailyGoal@0.92",
+        "steps.goalProgress=one@0.64",
+        "written.goalProgress=right@0.10",
+        "show.glassesLeft=stat@0.94",
+        "expr.glassesLeft=subtract:dailyGoal:glassesToday@0.92",
+        "steps.glassesLeft=one@0.88",
+        "written.glassesLeft=right@0.26",
+        "list.part=quick_log@0.48",
+        "asked.field.amount=asked@0.48"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Water Tracker",
+        "eyebrow": "DAILY HYDRATION",
+        "subtitle": "Log each glass and see how close you are to your goal.",
+        "inputs": [
+          {
+            "id": "dailyGoal",
+            "label": "Daily goal",
+            "kind": "count",
+            "min": 1,
+            "max": 30,
+            "value": 8,
+            "unit": "glasses",
+            "measure": "count",
+            "options": [],
+            "setting": true
+          }
+        ],
+        "constants": [
+          {
+            "id": "glassSize",
+            "label": "Glass size",
+            "value": 250,
+            "measure": "number"
+          }
+        ],
+        "values": [
+          {
+            "id": "glassesToday",
+            "label": "Glasses today",
+            "means": "how many glasses have been logged today",
+            "format": "count",
+            "unit": "glasses",
+            "decimals": -1,
+            "formula": "entryTotal",
+            "given": {
+              "$preparedMap": [
+                [
+                  "entryTotal",
+                  5
+                ]
+              ]
+            },
+            "result": 5,
+            "hidden": false,
+            "yesNo": false
+          },
+          {
+            "id": "goalProgress",
+            "label": "Goal progress",
+            "means": "share of the daily goal reached",
+            "format": "fraction",
+            "unit": "",
+            "decimals": -1,
+            "formula": "min(1, entryTotal / dailyGoal)",
+            "given": {
+              "$preparedMap": [
+                [
+                  "entryTotal",
+                  5
+                ],
+                [
+                  "dailyGoal",
+                  8
+                ]
+              ]
+            },
+            "result": 0.625,
+            "hidden": false,
+            "yesNo": false
+          },
+          {
+            "id": "glassesLeft",
+            "label": "Glasses left",
+            "means": "how many more glasses to reach the goal",
+            "format": "count",
+            "unit": "glasses",
+            "decimals": -1,
+            "formula": "max(0, dailyGoal - entryTotal)",
+            "given": {
+              "$preparedMap": [
+                [
+                  "entryTotal",
+                  5
+                ],
+                [
+                  "dailyGoal",
+                  8
+                ]
+              ]
+            },
+            "result": 3,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Glasses of water",
+          "fields": [
+            {
+              "id": "amount",
+              "label": "Glasses",
+              "kind": "number",
+              "measure": "count",
+              "unit": "glasses",
+              "decimals": 0,
+              "value": 1,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": []
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

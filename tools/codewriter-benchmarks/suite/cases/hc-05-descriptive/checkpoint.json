@@ -1,0 +1,181 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "hc-05-descriptive",
+  "prompt": "Save dated electricity meter readings and a price per kWh. Show the usage between consecutive readings and its cost, without connecting to the meter.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Save dated electricity meter readings and a price per kWh. Show the usage between consecutive readings and its cost, without connecting to the meter."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Meter Readings\",\"eyebrow\":\"ELECTRICITY LOG\",\"subtitle\":\"Track usage and cost between meter readings\",\"inputs\":[{\"id\":\"pricePerKwh\",\"label\":\"Price per kWh\",\"kind\":\"amount\",\"measure\":\"money\",\"min\":0,\"max\":10,\"value\":0.3,\"unit\":\"$\",\"setting\":true}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"label\":\"Meter readings\",\"fields\":[{\"id\":\"readingDate\",\"label\":\"Date\",\"kind\":\"date\",\"value\":0},{\"id\":\"meterReading\",\"label\":\"Meter reading\",\"kind\":\"number\",\"measure\":\"number\",\"unit\":\"kWh\",\"value\":0,\"decimals\":1}]},{\"type\":\"figure\",\"id\":\"usageKwh\",\"label\":\"Usage\",\"means\":\"electricity used between the latest two readings\",\"format\":\"plain\",\"unit\":\"kWh\",\"decimals\":1,\"formula\":\"entries.count > 1 ? entries[entries.count-1].meterReading - entries[entries.count-2].meterReading : 0\",\"example\":{\"given\":{\"entries.count\":2,\"entries[1].meterReading\":1500,\"entries[0].meterReading\":1200},\"result\":300}},{\"type\":\"figure\",\"id\":\"usageCost\",\"label\":\"Cost\",\"means\":\"what the usage between the latest two readings costs at the price per kWh\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"usageKwh * pricePerKwh\",\"example\":{\"given\":{\"usageKwh\":300,\"pricePerKwh\":0.3},\"result\":90}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "pricePerKwh",
+            "typed_number"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "pricePerKwh",
+          "label": "Price per kWh",
+          "kind": "amount",
+          "min": 0,
+          "max": 10,
+          "value": 0.3,
+          "unit": "$",
+          "measure": "money",
+          "options": [],
+          "setting": true
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.95",
+        "widget.pricePerKwh=typed_number@1.00",
+        "show.usageKwh=stat@0.31",
+        "expr.usageKwh=unavailable@1.00",
+        "steps.usageKwh=more@0.52",
+        "show.usageCost=stat@0.43",
+        "expr.usageCost=multiply:pricePerKwh:usageKwh@0.99",
+        "steps.usageCost=one@0.80",
+        "list.part=part@0.79",
+        "asked.field.readingDate=asked@0.98",
+        "asked.field.meterReading=asked@0.98",
+        "asked.value.usageKwh=asked@1.00",
+        "within.value.usageKwh=?",
+        "asked.value.usageCost=asked@1.00",
+        "within.value.usageCost=?"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [
+        "the figure \"Usage\": electricity used between the latest two readings (the plan works it out as entryCount > 1 ? entries[entryCount-1].meterReading - entries[entryCount-2].meterReading : 0; for entryCount = 2, entries[1].meterReading = 1500, entries[0].meterReading = 1200 that is 300)",
+        "the figure \"Cost\": what the usage between the latest two readings costs at the price per kWh (money: show it with its currency sign $) (the plan works it out as usageKwh * pricePerKwh; for usageKwh = 300, pricePerKwh = 0.3 that is 90)"
+      ],
+      "customReads": [
+        "pricePerKwh"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Meter Readings",
+        "eyebrow": "ELECTRICITY LOG",
+        "subtitle": "Track usage and cost between meter readings",
+        "inputs": [
+          {
+            "id": "pricePerKwh",
+            "label": "Price per kWh",
+            "kind": "amount",
+            "min": 0,
+            "max": 10,
+            "value": 0.3,
+            "unit": "$",
+            "measure": "money",
+            "options": [],
+            "setting": true
+          }
+        ],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Meter readings",
+          "fields": [
+            {
+              "id": "readingDate",
+              "label": "Date",
+              "kind": "date",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "meterReading",
+              "label": "Meter reading",
+              "kind": "number",
+              "measure": "number",
+              "unit": "kWh",
+              "decimals": 1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "the figure \"Usage\": electricity used between the latest two readings (the plan works it out as entryCount > 1 ? entries[entryCount-1].meterReading - entries[entryCount-2].meterReading : 0; for entryCount = 2, entries[1].meterReading = 1500, entries[0].meterReading = 1200 that is 300)",
+          ""
+        ],
+        [
+          "the figure \"Cost\": what the usage between the latest two readings costs at the price per kWh (money: show it with its currency sign $) (the plan works it out as usageKwh * pricePerKwh; for usageKwh = 300, pricePerKwh = 0.3 that is 90)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

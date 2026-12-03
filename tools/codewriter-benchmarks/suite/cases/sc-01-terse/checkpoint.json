@@ -1,0 +1,198 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "sc-01-terse",
+  "prompt": "Keep a searchable directory of my club members.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Keep a searchable directory of my club members."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Club Directory\",\"eyebrow\":\"MEMBERS\",\"subtitle\":\"Keep and search your club's member list\",\"inputs\":[{\"id\":\"searchText\",\"label\":\"Search\",\"kind\":\"text\",\"value\":\"\"}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"members\",\"label\":\"Members\",\"fields\":[{\"id\":\"memberName\",\"label\":\"Name\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"memberPhone\",\"label\":\"Phone\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"memberEmail\",\"label\":\"Email\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"memberRole\",\"label\":\"Role\",\"kind\":\"text\",\"value\":\"\"}]},{\"type\":\"content\",\"what\":\"Lists the members whose name, phone, email or role contains the search text, updating as the person types; clearing the search shows everyone again.\",\"from\":\"searchable directory of my club members\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "searchText",
+            "text_field"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "searchText",
+          "label": "Search",
+          "kind": "text",
+          "min": 0,
+          "max": 100,
+          "value": 0,
+          "unit": "",
+          "measure": "number",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.90",
+        "ready.0=search_list@0.98",
+        "whose.0=own@0.96",
+        "list.part=part@1.00",
+        "asked.field.memberName=asked@0.54",
+        "asked.field.memberPhone=added@0.02",
+        "asked.field.memberEmail=asked@0.34",
+        "asked.field.memberRole=asked@0.02",
+        "within.input.searchText=ready.0@0.90"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists the members whose name, phone, email or role contains the search text, updating as the person types; clearing the search shows everyone again. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up"
+      ],
+      "customReads": [
+        "searchText"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Club Directory",
+        "eyebrow": "MEMBERS",
+        "subtitle": "Keep and search your club's member list",
+        "inputs": [
+          {
+            "id": "searchText",
+            "label": "Search",
+            "kind": "text",
+            "min": 0,
+            "max": 100,
+            "value": 0,
+            "unit": "",
+            "measure": "number",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Members",
+          "fields": [
+            {
+              "id": "memberName",
+              "label": "Name",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "memberPhone",
+              "label": "Phone",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "memberEmail",
+              "label": "Email",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "memberRole",
+              "label": "Role",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists the members whose name, phone, email or role contains the search text, updating as the person types; clearing the search shows everyone again."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists the members whose name, phone, email or role contains the search text, updating as the person types; clearing the search shows everyone again. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

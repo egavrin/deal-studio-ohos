@@ -1,0 +1,252 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "pf-03-terse",
+  "prompt": "Work out who owes whom after our shared expenses.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Work out who owes whom after our shared expenses."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Split Settler\",\"eyebrow\":\"SHARED COSTS\",\"subtitle\":\"Log shared expenses and see who owes whom\",\"inputs\":[{\"id\":\"peopleCount\",\"label\":\"People\",\"kind\":\"count\",\"measure\":\"count\",\"min\":2,\"max\":20,\"value\":4,\"unit\":\"\"}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"expenses\",\"label\":\"Expenses\",\"fields\":[{\"id\":\"payer\",\"label\":\"Paid by\",\"kind\":\"text\",\"measure\":\"count\",\"unit\":\"\",\"value\":\"\"},{\"id\":\"amount\",\"label\":\"Amount\",\"kind\":\"number\",\"measure\":\"money\",\"unit\":\"$\",\"value\":0,\"decimals\":2},{\"id\":\"splitWith\",\"label\":\"Split with\",\"kind\":\"text\",\"measure\":\"count\",\"unit\":\"\",\"value\":\"\"}],\"uses\":[]},{\"type\":\"figure\",\"id\":\"totalSpent\",\"label\":\"Total spent\",\"means\":\"All shared expenses added up\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"expenses.total\",\"example\":{\"given\":{\"expenses.total\":240},\"result\":240}},{\"type\":\"figure\",\"id\":\"fairShare\",\"label\":\"Fair share each\",\"means\":\"Total spent divided evenly among the people\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"totalSpent / peopleCount\",\"example\":{\"given\":{\"totalSpent\":240,\"peopleCount\":4},\"result\":60}},{\"type\":\"content\",\"id\":\"settlementGuide\",\"what\":\"Shows a short plain-language guide to settling up: each person's share is the total spent divided by the number of people, whoever paid more than their share is owed the difference, and whoever paid less owes it; the phone lists the expenses with who paid and how much so the group can compare and pay each other back.\",\"from\":\"Work out who owes whom after our shared expenses.\"}],\"questions\":[{\"id\":\"currency\",\"ask\":\"Which currency are the expenses in?\",\"options\":[\"$\",\"€\",\"£\"],\"default\":0}]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "peopleCount",
+            "stepper"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "value \"Total spent\": left to what the section that keeps the entries publishes",
+        "value \"Fair share each\": left to what the section that keeps the entries publishes",
+        "\"Expenses\": a section does it, not a part"
+      ],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "peopleCount",
+          "label": "People",
+          "kind": "count",
+          "min": 2,
+          "max": 20,
+          "value": 4,
+          "unit": "",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.36",
+        "ready.0=spotlight@0.40",
+        "whose.0=written@0.98",
+        "show.totalSpent=stat@0.55",
+        "expr.totalSpent=copy:entryTotal:@0.99",
+        "steps.totalSpent=one@0.92",
+        "show.fairShare=stat@0.66",
+        "expr.fairShare=divide:totalSpent:peopleCount@1.00",
+        "steps.fairShare=one@0.98",
+        "list.part=record_log@0.95",
+        "asked.peopleCount=added@0.20",
+        "within.input.peopleCount=none@0.82"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "record_log",
+        "number_strip"
+      ],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Shows a short plain-language guide to settling up: each person's share is the total spent divided by the number of people, whoever paid more than their share is owed the difference, and whoever paid less owes it; the phone lists the expenses with who paid and how much so the group can compare and pay each other back."
+      ],
+      "customReads": [
+        "peopleCount"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [
+        {
+          "kind": "record_log",
+          "need": "Expenses",
+          "detail": ""
+        }
+      ],
+      "sketch": {
+        "title": "Split Settler",
+        "eyebrow": "SHARED COSTS",
+        "subtitle": "Log shared expenses and see who owes whom",
+        "inputs": [
+          {
+            "id": "peopleCount",
+            "label": "People",
+            "kind": "count",
+            "min": 2,
+            "max": 20,
+            "value": 4,
+            "unit": "",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Shows a short plain-language guide to settling up: each person's share is the total spent divided by the number of people, whoever paid more than their share is owed the difference, and whoever paid less owes it; the phone lists the expenses with who paid and how much so the group can compare and pay each other back."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add Expense"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Paid by"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Amount"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            "$"
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Person 1\", \"Person 2\", \"Person 3\", \"Person 4\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total spent"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Each share"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Expenses"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add Expense"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Paid by"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Amount"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            "$"
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Person 1\", \"Person 2\", \"Person 3\", \"Person 4\""
+          ]
+        ]
+      },
+      {
+        "$preparedMap": [
+          [
+            "__SHOW_COUNT_IDX__",
+            "false"
+          ],
+          [
+            "__TOTAL_LABEL_IDX__",
+            "Total spent"
+          ],
+          [
+            "__AVERAGE_LABEL_IDX__",
+            "Each share"
+          ],
+          [
+            "__COUNT_LABEL_IDX__",
+            "Expenses"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Shows a short plain-language guide to settling up: each person's share is the total spent divided by the number of people, whoever paid more than their share is owed the difference, and whoever paid less owes it; the phone lists the expenses with who paid and how much so the group can compare and pay each other back.",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

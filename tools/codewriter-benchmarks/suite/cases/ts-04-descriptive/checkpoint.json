@@ -1,0 +1,241 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "ts-04-descriptive",
+  "prompt": "Enter each shift's start and end date and time, unpaid break minutes, and hourly rate. Show paid hours and earnings, including overnight shifts, without tax calculations.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Enter each shift's start and end date and time, unpaid break minutes, and hourly rate. Show paid hours and earnings, including overnight shifts, without tax calculations."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Shift Pay Tracker\",\"eyebrow\":\"SHIFT PAY\",\"subtitle\":\"Log shifts and see paid hours and earnings\",\"inputs\":[{\"id\":\"hourlyRate\",\"label\":\"Hourly rate\",\"kind\":\"amount\",\"measure\":\"money\",\"min\":0,\"max\":500,\"value\":20,\"unit\":\"$\",\"setting\":true}],\"constants\":[{\"id\":\"minutesPerHour\",\"label\":\"Minutes per hour\",\"value\":60,\"measure\":\"minutes\"}],\"needs\":[{\"type\":\"entries\",\"label\":\"Shifts\",\"fields\":[{\"id\":\"startDate\",\"label\":\"Start date\",\"kind\":\"date\",\"value\":\"\"},{\"id\":\"startTime\",\"label\":\"Start time\",\"kind\":\"time\",\"value\":540},{\"id\":\"endDate\",\"label\":\"End date\",\"kind\":\"date\",\"value\":\"\"},{\"id\":\"endTime\",\"label\":\"End time\",\"kind\":\"time\",\"value\":1020},{\"id\":\"breakMinutes\",\"label\":\"Unpaid break\",\"kind\":\"number\",\"measure\":\"minutes\",\"unit\":\"min\",\"value\":30,\"decimals\":0}],\"uses\":[]},{\"type\":\"figure\",\"id\":\"shiftMinutes\",\"label\":\"Shift length\",\"means\":\"Minutes from start to end, across midnight if needed\",\"format\":\"minutes\",\"unit\":\"min\",\"shown\":false,\"formula\":\"(endDate - startDate) * 1440 + endTime - startTime\",\"example\":{\"given\":{\"endDate\":1,\"startDate\":0,\"endTime\":1020,\"startTime\":540},\"result\":480}},{\"type\":\"figure\",\"id\":\"paidMinutes\",\"label\":\"Paid minutes\",\"means\":\"Shift length minus the unpaid break\",\"format\":\"minutes\",\"unit\":\"min\",\"shown\":false,\"formula\":\"shiftMinutes - breakMinutes\",\"example\":{\"given\":{\"shiftMinutes\":480,\"breakMinutes\":30},\"result\":450}},{\"type\":\"figure\",\"id\":\"paidHours\",\"label\":\"Paid hours\",\"means\":\"Paid minutes as hours\",\"format\":\"plain\",\"unit\":\"hours\",\"decimals\":2,\"formula\":\"paidMinutes / minutesPerHour\",\"example\":{\"given\":{\"paidMinutes\":450,\"minutesPerHour\":60},\"result\":7.5}},{\"type\":\"figure\",\"id\":\"earnings\",\"label\":\"Earnings\",\"means\":\"Paid hours times the hourly rate\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"paidHours * hourlyRate\",\"example\":{\"given\":{\"paidHours\":7.5,\"hourlyRate\":20},\"result\":150}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "hourlyRate",
+            "typed_number"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "hourlyRate",
+          "label": "Hourly rate",
+          "kind": "amount",
+          "min": 0,
+          "max": 500,
+          "value": 20,
+          "unit": "$",
+          "measure": "money",
+          "options": [],
+          "setting": true
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.94",
+        "widget.hourlyRate=typed_number@1.00",
+        "show.shiftMinutes=stat@0.94",
+        "expr.shiftMinutes=unavailable@1.00",
+        "steps.shiftMinutes=more@0.84",
+        "show.paidMinutes=stat@0.97",
+        "expr.paidMinutes=unavailable@0.98",
+        "steps.paidMinutes=one@0.16",
+        "show.paidHours=stat@0.96",
+        "expr.paidHours=divide:paidMinutes:minutesPerHour@1.00",
+        "steps.paidHours=one@0.88",
+        "show.earnings=stat@0.82",
+        "expr.earnings=multiply:hourlyRate:paidHours@0.99",
+        "steps.earnings=one@0.98",
+        "list.part=part@0.95",
+        "asked.field.startDate=asked@1.00",
+        "asked.field.startTime=asked@1.00",
+        "asked.field.endDate=asked@1.00",
+        "asked.field.endTime=asked@1.00",
+        "asked.value.shiftMinutes=added@0.34",
+        "within.value.shiftMinutes=?",
+        "asked.value.paidMinutes=added@0.22",
+        "within.value.paidMinutes=?",
+        "asked.value.paidHours=asked@1.00",
+        "within.value.paidHours=?",
+        "asked.value.earnings=asked@1.00",
+        "within.value.earnings=?"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [
+        "the figure \"Shift length\": Minutes from start to end, across midnight if needed (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as (endDate - startDate) * 1440 + endTime - startTime; for endDate = 1, startDate = 0, endTime = 1020, startTime = 540 that is 480)",
+        "the figure \"Paid minutes\": Shift length minus the unpaid break (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as shiftMinutes - breakMinutes; for shiftMinutes = 480, breakMinutes = 30 that is 450)",
+        "the figure \"Paid hours\": Paid minutes as hours (the plan works it out as paidMinutes / minutesPerHour; for paidMinutes = 450, minutesPerHour = 60 that is 7.5)",
+        "the figure \"Earnings\": Paid hours times the hourly rate (money: show it with its currency sign $) (the plan works it out as paidHours * hourlyRate; for paidHours = 7.5, hourlyRate = 20 that is 150)"
+      ],
+      "customReads": [
+        "hourlyRate"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Shift Pay Tracker",
+        "eyebrow": "SHIFT PAY",
+        "subtitle": "Log shifts and see paid hours and earnings",
+        "inputs": [
+          {
+            "id": "hourlyRate",
+            "label": "Hourly rate",
+            "kind": "amount",
+            "min": 0,
+            "max": 500,
+            "value": 20,
+            "unit": "$",
+            "measure": "money",
+            "options": [],
+            "setting": true
+          }
+        ],
+        "constants": [
+          {
+            "id": "minutesPerHour",
+            "label": "Minutes per hour",
+            "value": 60,
+            "measure": "minutes"
+          }
+        ],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Shifts",
+          "fields": [
+            {
+              "id": "startDate",
+              "label": "Start date",
+              "kind": "date",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "startTime",
+              "label": "Start time",
+              "kind": "time",
+              "measure": "clock",
+              "unit": "",
+              "decimals": -1,
+              "value": 540,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "endDate",
+              "label": "End date",
+              "kind": "date",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "endTime",
+              "label": "End time",
+              "kind": "time",
+              "measure": "clock",
+              "unit": "",
+              "decimals": -1,
+              "value": 1020,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "the figure \"Shift length\": Minutes from start to end, across midnight if needed (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as (endDate - startDate) * 1440 + endTime - startTime; for endDate = 1, startDate = 0, endTime = 1020, startTime = 540 that is 480)",
+          ""
+        ],
+        [
+          "the figure \"Paid minutes\": Shift length minus the unpaid break (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as shiftMinutes - breakMinutes; for shiftMinutes = 480, breakMinutes = 30 that is 450)",
+          ""
+        ],
+        [
+          "the figure \"Paid hours\": Paid minutes as hours (the plan works it out as paidMinutes / minutesPerHour; for paidMinutes = 450, minutesPerHour = 60 that is 7.5)",
+          ""
+        ],
+        [
+          "the figure \"Earnings\": Paid hours times the hourly rate (money: show it with its currency sign $) (the plan works it out as paidHours * hourlyRate; for paidHours = 7.5, hourlyRate = 20 that is 150)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

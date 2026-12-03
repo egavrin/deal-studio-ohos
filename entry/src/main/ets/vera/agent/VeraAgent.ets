@@ -12,12 +12,14 @@
 import { agentCancellation, checkAgent, AgentHost } from './AgentHost'
 import { BlockRequest, BlockFill } from '../SectionFill'
 import { CustomResult } from './AgentCustom'
-import { writeHole } from './AgentHole'
+import { writeHole, prepareHole, resumeHole, PreparedHole } from './AgentHole'
+import { PreparedSections } from '../SectionFill'
+import { copyPrepared } from '../PreparedData'
 import { AgentQuestion, Asked, PersonAnswer, askBlocking } from './AgentQuestions'
 import { Replaced, inputsOnlyForCustom, composePlanEnabled, provisionalProgram, sketchPlan, assembleProgram, screenPlan, partCount, customInputs, partsContract, dropProvided, ComposeResult, Composition, Sketch, SketchInput } from '../VeraCompose'
 import { ScreenPlan, PlanSlot, PlanComponent, assemblePlan, FILL_BLOCK, FILL_PART, FILL_REPORTED } from '../ScreenPlan'
 import { compileVeraSource } from '../VeraCompiler'
-import { Repaired, settleProgram } from './AgentRepair'
+import { Repaired, settleProgram, checkProgram } from './AgentRepair'
 import { FragmentSpec } from '../VeraTemplates'
 import { buildSlotRequest, readSlotValues, specsOf } from '../VeraSectionCompose'
 import { buttonsOnScreen, claimsDone, claimsUndone, putBack } from './AgentClaims'
@@ -131,11 +133,44 @@ function withoutDeadInputs(comp: Composition, values: Map<string, string>[], pla
   return again
 }
 
+export class PreparedAgent {
+  schema: string = 'vera-prepared-agent-v1'
+  request: AgentRequest = new AgentRequest()
+  result: AgentResult = new AgentResult()
+  phase: string = 'start'
+  blocks: BlockRequest | null = null
+  sections: PreparedSections | null = null
+  hole: PreparedHole | null = null
+  values: Map<string, string>[] = []
+  ready: boolean = true
+}
+
 export async function runAgent(request: AgentRequest, host: AgentHost): Promise<AgentResult> {
+  if (host.prepareBlocks !== null && host.resumeBlocks !== null) { return resumeAgent(await prepareAgent(request, host), host) }
+  return (await advanceAgent(request, host, null, false)).result
+}
+export async function prepareAgent(request: AgentRequest, host: AgentHost): Promise<PreparedAgent> {
+  if (host.prepareBlocks === null || host.resumeBlocks === null) { throw new Error('Preparing an agent requires paired block preparation/resume') }
+  return advanceAgent(request, host, null, true)
+}
+export async function resumeAgent(state: PreparedAgent, host: AgentHost): Promise<AgentResult> {
+  let fresh = copyPrepared(state)
+  fresh.result = Object.assign(new AgentResult(), fresh.result)
+  if (fresh.hole !== null) { fresh.hole.plan = Object.assign(new ScreenPlan(), fresh.hole.plan) }
+  if (fresh.result.screen !== null && fresh.hole !== null) { fresh.result.screen = fresh.hole.plan }
+  return (await advanceAgent(fresh.request, host, fresh, false)).result
+}
+
+async function advanceAgent(request: AgentRequest, host: AgentHost, state: PreparedAgent | null,
+    preparing: boolean): Promise<PreparedAgent> {
   checkAgent(host)
   let cancellation = agentCancellation(host)
-  let result = new AgentResult()
-  let started = Date.now()
+  let saved = state !== null ? state : new PreparedAgent()
+  if (state !== null && state.phase === 'done') { return state }
+  saved.request = request
+  let result = saved.result
+  let started = Date.now() - result.ms
+  let composed = result.composed
   // The picture of the screen while it is being made: the plan as it streams, then the parts and sections Jev chose, then
   // those sections with their content. Each is a whole program; one that does not compile is skipped and the next replaces it.
   let preview = (source: string): void => {
@@ -150,8 +185,9 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
       if ((_e as Error).name === 'OperationCancelledError') { throw (_e as Error) }
     }
   }
+  if (state === null) {
   host.status(request.widget ? 'Sketching the widget...' : 'Composing...')
-  let composed = await composeNeeds(request.prompt, host.askPlan, host.askJev, (partial: Sketch): void => {
+  composed = await composeNeeds(request.prompt, host.askPlan, host.askJev, (partial: Sketch): void => {
     preview(provisionalProgram(partial, request.widget))
   }, request.widget, async (sketch: Sketch): Promise<string> => {
     checkAgent(host)
@@ -174,23 +210,30 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
   addStage(result.stages, 'Your answers', WHO_YOU, waitedOnYou, result.asked.length.toString() + ' question(s)')
   addStage(result.stages, 'Planning, the rest', WHO_PHONE, planning - composed.sketchMs - composed.jevMs - waitedOnYou, 'building the sketch, checks')
   result.plan = composed.parsed !== null && composePlanEnabled() ? sketchPlan(composed.parsed!) : ''
+  }
   // The full app plan has not entered the one-list/one-clock composer. One module, one state and one writer call chain.
   if (composed.appPlan !== null) {
     let app = composed.appPlan!
-    let plan = new ScreenPlan()
+    let plan = saved.hole !== null ? saved.hole.plan : new ScreenPlan()
     plan.appPlan = app
     plan.widget = request.widget
     plan.prompt = request.prompt
     plan.globals.set('__HEADER_STYLE__', 'none')
     plan.globals.set('__TITLE__', typeof app.base['title'] === 'string' ? app.base['title'] as string : 'App')
-    for (let n of app.needs) { plan.addToWrite(n.id, n.words, n.type === NEED_ACTION || n.type === NEED_LIVE) }
+    if (saved.hole === null) { for (let n of app.needs) { plan.addToWrite(n.id, n.words, n.type === NEED_ACTION || n.type === NEED_LIVE) } }
     result.screen = plan
     result.plan = JSON.stringify(app)
     try {
       host.status('Writing the shared app...')
       let writeStart = Date.now()
       let writeTools = toolCount()
-      let written = await writeHole(plan, app.request || request.prompt, [], host)
+      if (preparing) {
+        saved.hole = await prepareHole(plan, app.request || request.prompt, [], host)
+        saved.phase = 'app'
+        result.ms = Date.now() - started
+        return saved
+      }
+      let written = saved.hole !== null ? await resumeHole(saved.hole, host) : await writeHole(plan, app.request || request.prompt, [], host)
       checkAgent(host)
       result.custom = written
       let wrote = Date.now() - writeStart
@@ -220,10 +263,11 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
       result.note += '; shared app failed: ' + result.errors
     }
     result.ms = Date.now() - started
-    return result
+    saved.phase = 'done'
+    return saved
   }
   // What the composition leaves to be written is first offered to the catalogue: a section may do exactly that.
-  if (composed.composition !== null && alignIsEnabled() && !host.cancelled() && alignCandidates(composed.composition!).length > 0) {
+  if (state === null && composed.composition !== null && alignIsEnabled() && !host.cancelled() && alignCandidates(composed.composition!).length > 0) {
     host.status('Looking for ready-made parts...')
     let alignStart = Date.now()
     let aligned = await alignLeftovers(composed.composition!, request.prompt, host.askJev, cancellation)
@@ -240,11 +284,15 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
     let comp: Composition = composed.composition!
     // What Jev chose, drawn before anything is written for it: the sections show their placeholder content.
     preview(assembleProgram(comp))
-    let values: Map<string, string>[] = []
-    let ready = true
+    let values: Map<string, string>[] = saved.values
+    let ready = saved.ready
+    let plan: ScreenPlan = saved.hole !== null ? saved.hole.plan :
+      (saved.phase === 'settle' && result.screen !== null ? Object.assign(new ScreenPlan(), result.screen) : new ScreenPlan())
+    if (saved.phase !== 'hole' && saved.phase !== 'settle') {
     if (comp.blocks.length > 0) {
       host.status(comp.realData ? 'Looking up real data...' : 'Filling in the sections...')
-      let blocks = new BlockRequest()
+      let blocks = saved.blocks !== null ? Object.assign(new BlockRequest(), saved.blocks) : new BlockRequest()
+      if (saved.blocks === null) {
       blocks.kinds = comp.blocks
       // What the plan fixed for a section that took a part's place (a countdown's length) is told to the section's writer.
       let fixed: string[] = comp.replaced.filter((r: Replaced): boolean => r.detail.length > 0).map((r: Replaced): string => r.need + ': ' + r.detail)
@@ -277,10 +325,20 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
         let gone = dropProvided(comp, provided)
         if (gone.length > 0) { result.note += '; done by the sections: ' + gone.join('; ') }
       }
+      }
+      blocks.compose = (filled: Map<string, string>[], _globals: Map<string, string>): string => assembleProgram(comp, filled)
+      if (preparing && host.prepareBlocks !== null) {
+        saved.sections = await host.prepareBlocks!(blocks)
+        // Only data, never the assembly callback. Recreated above on resume.
+        saved.blocks = Object.assign(new BlockRequest(), blocks)
+        delete (saved.blocks as Object as Record<string, Object>)['compose']
+        saved.phase = 'blocks'
+        if (saved.sections.writes) { result.ms = Date.now() - started; return saved }
+      }
       let fillStart = Date.now()
       let fillTools = toolCount()
       checkAgent(host)
-      let fill = await host.fillBlocks(blocks)
+      let fill = saved.sections !== null ? await host.resumeBlocks!(saved.sections, blocks) : await host.fillBlocks(blocks)
       checkAgent(host)
       let fillMs = Date.now() - fillStart
       let named = Math.max(0, fill.searchMs) + Math.max(0, fill.liveMs) + fill.contentMs + fill.holesMs
@@ -299,7 +357,7 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
       values = fill.values
     }
     // The plan, and what nothing ready does in it: one section the model writes into the program the rest makes.
-    let plan = screenPlan(comp, values)
+    plan = screenPlan(comp, values)
     result.screen = plan
     if (ready && comp.blocks.length > 0) { preview(assemblePlan(plan, true)) }
     // What was left out because a section is said to do it is checked against the screen the sections make.
@@ -336,12 +394,22 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
       }
     }
     addStage(result.stages, 'Does a section do it already?', WHO_JEV, Date.now() - claimStart)
+    }
     if (ready && plan.toWrite().length > 0 && !host.cancelled()) {
       host.status('Writing the rest...')
       let writeStart = Date.now()
       let writeTools = toolCount()
       checkAgent(host)
-      let written = await writeHole(plan, request.prompt, customInputs(comp), host, [], partsContract(comp))
+      if (preparing) {
+        saved.hole = await prepareHole(plan, request.prompt, customInputs(comp), host, [], partsContract(comp))
+        saved.values = values
+        saved.ready = ready
+        saved.phase = 'hole'
+        result.ms = Date.now() - started
+        return saved
+      }
+      let written = saved.hole !== null ? await resumeHole(saved.hole, host) :
+        await writeHole(plan, request.prompt, customInputs(comp), host, [], partsContract(comp))
       checkAgent(host)
       result.custom = written
       let wrote = Date.now() - writeStart
@@ -361,6 +429,11 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
       }
     }
     if (ready) { composed.source = assemblePlan(plan) }
+  }
+  if (preparing && composed.source.length > 0 && checkProgram(composed.source) !== '') {
+    saved.phase = 'settle'
+    result.ms = Date.now() - started
+    return saved
   }
   if (composed.source.length > 0) {
     let settleStart = Date.now()
@@ -385,5 +458,6 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
   }
   checkAgent(host)
   result.ms = Date.now() - started
-  return result
+  saved.phase = 'done'
+  return saved
 }

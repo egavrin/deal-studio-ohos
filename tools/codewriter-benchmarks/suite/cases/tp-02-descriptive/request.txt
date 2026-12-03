@@ -1,0 +1,1 @@
+I'll enter the places and visit times for a day out. Show them in time order, let me mark each visited, and show progress without routing.
