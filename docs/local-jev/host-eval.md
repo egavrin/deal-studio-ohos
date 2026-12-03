@@ -628,3 +628,31 @@ The clean accuracy itself varies hugely by batch composition (39-81%
 across the clean batches -- the reference-chart batches are show/expr
 heavy, the timer/workout batches asked/widget heavy); the model's quality
 is composition-dependent, the architecture's localness is not.
+
+## The NPU's definitive closure: the encoder-split experiment (2026-12-04)
+
+The split the tap bisect pointed at -- the NPU computes the 22 encoder
+layers, candle computes the tail (the drift was measured in the tail ops;
+the tail is only 7% of the forward) -- was built and measured end to end:
+`--stop enc` in hiai-gen.py (the encoder+norm+type graph, 242.6 MB, 4009
+ops), the engine runs the two head layers host-side after the graph output.
+
+The results close the NPU question for this model on this runtime:
+
+```text
+steady-state time:   27.4 s   (the CPU path: 27 s -- parity, no speedup)
+logit drift:         worst 9.6 logits, 2/19 argmax flips
+```
+
+The speed parity dissolves the "~4x" claim's premise: that number was
+measured against the pre-batching candle CPU (94 s); the batched candle
+path closed the gap on its own, and the NPU at the fixed 8x192 shape (4009
+ops of dispatch, the padding) delivers nothing over it. And the drift is
+not only the tail: the encoder's own F16 compute compounds over 22 layers
+to logit-level shifts even with the exact CPU tail. The NPU is strictly
+dominated by the CPU path at this architecture -- same speed, drifted
+answers -- and the graph is removed; the CPU path serves.
+
+What WOULD change the verdict (the OS-team list, unchanged): an FP32-
+honoring precision mode that actually applies, or an F16 tail/encoder whose
+drift stays within the calibration margin. Both are platform questions.

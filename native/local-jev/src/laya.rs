@@ -823,8 +823,22 @@ groups += 1;
                     let (s, d) = (self.npu_specs[idx].2, npu.dim);
                     self.put_bucket(idx, npu);
                     if let Some(hidden) = hidden {
+                        // The encoder-split graph (stop=enc) returns the
+                        // type-added pre-head stream: the NPU ran the 22
+                        // encoder layers (its measured strength, and the F16
+                        // drift that compounds in the tail stays out), the
+                        // two head layers run here on candle (~7% of the
+                        // forward). The full graph returned post-head hidden;
+                        // both end at [b, s, d] for the marker scorer.
                         let b = group.len();
-                        return Tensor::from_vec(hidden, (b, s, d), device);
+                        let mut h = Tensor::from_vec(hidden, (b, s, d), device)?;
+                        let lengths: Vec<usize> =
+                            group.iter().map(|q| q.ids.len().min(s)).collect();
+                        let padded = lengths[0] < s;
+                        for layer in &self.head {
+                            h = layer.forward(&h, padded.then_some(lengths.as_slice()))?;
+                        }
+                        return Ok(h);
                     }
                 }
             }

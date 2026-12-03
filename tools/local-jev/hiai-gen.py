@@ -740,7 +740,7 @@ def build_transposed(g, kind_idx, markers, theta=160000.0, window=64, stop=None)
     return s
 
 
-def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False):
+def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=None):
     """The fixed-shape batched graph for the E2E serving path.
 
     One graph, one compile: `batch` question slots, each padded to the fixed
@@ -852,6 +852,15 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False):
     # The type embedding differs per question kind, so it arrives as a third
     # input [B*seq, DIM] the host broadcasts from the kind's vector.
     x = g.add('type', x, tadd)
+
+    # --stop enc: the encoder+norm+type split. The NPU computes the 22-layer
+    # encoder (its measured strength, and the F16 drift stays out of the tail
+    # where it compounds); the two head layers and the scorer run on candle
+    # host-side (~7% of the forward). The output is the type-added stream
+    # [B*seq, DIM], exactly what the head layers consume.
+    if stop == 'enc':
+        g.outputs = ['type:0']
+        return x
 
     # The two head layers: no rope, no distance mask; the padding mask still
     # applies.
@@ -1119,7 +1128,7 @@ def main():
         # LayerNorm gamma/beta and the rope/mask tables; --f32 emits F32
         # weights everywhere (the on-device drift-isolation test).
         g.F16 = not a.f32
-        x = build_batched(g, a.batched, dyn_inputs=a.dyn_inputs)
+        x = build_batched(g, a.batched, dyn_inputs=a.dyn_inputs, stop=a.stop)
         if a.tap:
             # Truncate AT the tap (the runtime rejects graphs with declared
             # but unconsumed inputs), then consume any unused input by adding
