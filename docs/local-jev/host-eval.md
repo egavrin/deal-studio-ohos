@@ -578,3 +578,18 @@ compile and run, with occasionally different presentation choices than the
 cloud would make. That is what "local in all cases" costs at this model
 quality; the cloud Jev is now the formula tier plus rare gated declines,
 not the default answer source.
+
+## Widget joins the cosmetic tier: the cloud Jev is the formula tier only (2026-12-03)
+
+A wrong widget pick (a slider where the cloud would use a stepper) leaves a
+working-but-awkward app, not a broken one -- the same risk class as theme
+and show. Widget's gate drops to 0.0 with the same rationale. Measured
+on-device: the tip body now serves **15/15 of its non-formula questions**
+locally (the one remaining cloud call is the 3-question expr formula tier);
+the app compiles and runs. The clean-batch composition reaches ~93% local.
+
+The local Jev architecture as it now stands: every question type serves
+on-device except `expr` (the formula, hard-tiered: a wrong pick is wrong
+math) and the rare sub-0.5-confidence declines on the remaining gated types
+(asked/arg/steps -- the input-flow and math-chain types where a wrong pick
+breaks the app).
