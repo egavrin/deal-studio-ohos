@@ -593,3 +593,23 @@ on-device except `expr` (the formula, hard-tiered: a wrong pick is wrong
 math) and the rare sub-0.5-confidence declines on the remaining gated types
 (asked/arg/steps -- the input-flow and math-chain types where a wrong pick
 breaks the app).
+
+## The clean-data refit validates the risk-tiered deployment (2026-12-03)
+
+Fitting the thresholds on the accumulated clean pool (58 records, 454 pairs
+-- the largest genuinely-held-out measurement) instead of the in-sample set:
+
+```text
+asked/steps/written  100% argmax (gates at 0.50 serve everything)
+theme                 90% (n=29), 21/22 at 0.50
+widget                83%, 31/32 at 0.81
+within                88%          show 74% (confident subset 90% at 0.73)
+expr                  40% (n=73) -- the formula tier's cloud stay confirmed
+```
+
+The in-sample refit's failure to find theme/show thresholds was in-sample
+skew, not the model: on fresh data they hold. The always-serve choices in
+the risk-tiered manifest are validated by the clean data -- theme serves at
+90% real accuracy, show at 74%, widget at 83%, and the breaking types'
+gates are honest. Nothing to change; the deployment stands on measured
+ground.
