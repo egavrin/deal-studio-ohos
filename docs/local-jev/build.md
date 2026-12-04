@@ -95,14 +95,17 @@ build (~2-3 s) and init (~4-7 s); a failed compile or forward falls back to
 candle, and a `<graph>.buildlog` beside the graph records the C status of
 every stage, so which path ran is written down, not inferred.
 
-**Serving status (2026-11-30): closed for accuracy.** The NPU's batched
-throughput is real (~4x candle on a 19-question generation), and its encoder
-layers compute exactly — but the tail ops (final norm, type add, the head
-layers) drift in the NPU's F16 compute and the drift compounds past the
-calibration's margin at 22 layers. F32 weight storage and the FP32
-precision-mode build option are both bit-identical no-ops on device. See
-`host-eval.md` for the stage-by-stage tap bisect; the open question for the
-OS team is which graphs/ops honor the FP32 precision mode.
+**Serving status (2026-12-04): closed, definitively.** The encoder-split
+experiment (the NPU computes the 22 encoder layers, candle the tail --
+`hiai-gen.py --stop enc`) measured 27.4 s steady state -- parity with the
+batched CPU path (the earlier "~4x" was against the pre-batching CPU) --
+and worst 9.6 logits of drift with 2/19 answer flips: the encoder's own F16
+compute compounds over 22 layers even with an exact CPU tail. The NPU is
+strictly dominated by the exact CPU path at this architecture; the graphs
+are not deployed. F32 weight storage and the FP32 precision-mode build
+option are both bit-identical no-ops on device. What would reopen it: an
+FP32-honoring precision mode that actually applies, or an F16 within the
+calibration margin -- both OS-team questions.
 
 ## Status (host-validated 2026-11-23; serving on-device 2026-11-24)
 
