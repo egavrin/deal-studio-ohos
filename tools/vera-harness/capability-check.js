@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Define failures before production edits: empty concurrent reads, missing chat
-// initialization, blocked downloads, failed native indexes, and stale snapshots.
+// The phone's function search is made ready once (VeraCapabilities.ets): shared reads, the first start's download and
+// its progress, failures that say why and are tried again, cancellation; then the renderer's state lifecycle.
 'use strict'
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process'), crypto = require('node:crypto')
 const assert = require('node:assert/strict')
@@ -10,19 +10,26 @@ const output = path.resolve(process.argv[2] || '/tmp/vera-capability-verificatio
 const checks = []
 const pause = () => new Promise(resolve => setImmediate(resolve))
 function fixture(options = {}) {
-  const events = [], cache = new Map(); let model = false, exists = !options.missingModel
+  const events = [], statuses = [], cache = new Map(), state = {indexFails: !!options.indexFails}; let exists = !options.missingModel, downloads = 0, loads = 0
   let release; const gate = new Promise(resolve => { release = resolve })
   const sdk = [{kit:'Kit',module:'camera',name:'setTorchMode',params:'enabled: boolean',returnType:'void',description:'Control flashlight',since:'1',file:'camera',permission:'',deprecated:false,systemapi:false}]
+  const rawfiles = {'sdk-index.json':JSON.stringify(sdk),'celia-intent-index.json':'[]','intent-summaries.json':'{}'}
   const stubs = {
-    '@kit.PerformanceAnalysisKit': {hilog:{info(){},warn(){}}}, '@kit.CoreFileKit':{fileIo:{mkdirSync(){}}},
-    '@kit.AbilityKit': {common:{},insightIntentDriver:{GetInsightIntentFlag:{GET_FULL_INSIGHT_INTENT:1}, async getAllInsightIntentInfo(){events.push('registry');if(options.delayed)await gate;if(options.indexFails)throw Error('registry unavailable');events.push('registry-done');return []}}},
-    '@kit.BasicServicesKit': {request:{async downloadFile(){events.push('download');return {on(name,fn){if(name==='fail' && options.downloadFails)setImmediate(()=>fn(1));if(name==='complete' && !options.downloadFails)setImmediate(()=>{exists=true;fn()})}}}}},
+    '@kit.PerformanceAnalysisKit': {hilog:{info(){},warn(){}}},
+    '@kit.CoreFileKit':{fileIo:{mkdirSync(){},unlinkSync(){throw Error('absent')},renameSync(from,to){events.push('rename');assert.equal(from,to+'.part');exists=true}}},
+    '@kit.AbilityKit': {common:{},insightIntentDriver:{GetInsightIntentFlag:{GET_FULL_INSIGHT_INTENT:1}, async getAllInsightIntentInfo(){events.push('registry');if(options.delayed)await gate;if(state.indexFails)throw Error('registry unavailable');events.push('registry-done');return []}}},
+    // The download: progress, then success, or a failure for the first `failDownloads` tries.
+    '@kit.BasicServicesKit': {request:{async downloadFile(_context,config){events.push('download');assert(config.filePath.endsWith('.part'));const failing=downloads++<(options.failDownloads||0)
+      return {on(name,fn){if(name==='progress')setImmediate(()=>fn(118,236));if(name==='fail'&&failing)setImmediate(()=>setImmediate(()=>fn(13)));if(name==='complete'&&!failing)setImmediate(()=>setImmediate(fn))}}}}},
     '@kit.LocalizationKit': {resourceManager:{}},
-    './LlamaEngine': {async loadRawfileText(mgr,name){events.push('read:'+name);if(options.delayed)await gate;if(options.indexFails)throw Error('index unavailable');return name==='sdk-index.json'?JSON.stringify(sdk):'{}'}},
-    './VeraIntentCatalog':{INTENT_CATALOG:[]},
-    './VeraEmbeddings':{embedModelExists:()=>exists,embedModelPath:()=>'/test/model',EMBED_MODEL_URL:'https://example.test/model',async loadEmbeddingModel(){events.push('model');model=!options.modelFails;return model}},
-    './VeraSdkEmbeddingCache':{async ensureSdkEmbeddings(){assert(model);assert(load('VeraSdkIndex').sdkIndexSize()>0 || options.indexFails);events.push('sdk-vectors')},sdkEmbeddingsReady:()=>events.includes('sdk-vectors')},
-    './VeraIntentEmbeddingCache':{async ensureIntentEmbeddings(){assert(model);assert(events.includes('registry-done') || options.indexFails);events.push('intent-vectors')},intentEmbeddingsReady:()=>events.includes('intent-vectors')},
+    './LlamaEngine': {async loadRawfileText(mgr,name){events.push('read:'+name);if(options.delayed)await gate;if(state.indexFails)throw Error('index unavailable');return rawfiles[name]}},
+    './VeraIntentCatalog':{INTENT_CATALOG:[],unreachableTarget:()=>false,ignoredIntent:()=>false},
+    './VeraEmbeddings':{embedModelExists:()=>exists,embedModelPath:()=>'/test/models/model.gguf',EMBED_MODEL_URL:'https://example.test/model',EMBED_MODEL_BYTES:236,
+      fileBytes:p=>{assert(p.endsWith('.part'));return options.shortDownload?118:236},modelSupportNote:()=>options.stub?'No llama.cpp in this build.':'',
+      async loadEmbeddingModel(){events.push('model');loads++;assert(exists,'the model is loaded only once it is on disk');return !(options.modelFails&&loads===1)}},
+    './VeraSdkEmbeddingCache':{async loadSdkEmbeddings(){assert(events.includes('model'));assert(load('VeraSdkIndex').sdkIndexSize()>0);events.push('sdk-vectors')}},
+    './VeraCeliaIntentEmbeddingCache':{async loadCeliaIntentEmbeddings(){assert(events.includes('model'));events.push('celia-vectors')}},
+    './VeraIntentEmbeddingCache':{async loadIntentEmbeddings(_dir,_mgr,say){assert(events.includes('registry-done'));say('Preparing the phone\'s actions for search: 0 of 2');events.push('intent-vectors')}},
      ...options.dependencies
   }
   function load(name){
@@ -39,46 +46,102 @@ function fixture(options = {}) {
     new Function('require','module','exports','setTimeout','clearTimeout','canIUse',result.outputText)(req,mod,mod.exports,timer,clearTimeout,canIUse)
     return mod.exports
   }
-  return {load,events,release,context:{filesDir:'/test',resourceManager:{}}}
+  return {load,events,statuses,release,state,context:{filesDir:'/test',resourceManager:{}}}
 }
 async function test(name,fn){try{const observed=await fn();checks.push({name,status:'PASS',observed})}catch(e){checks.push({name,status:'FAIL',observed:String(e.stack||e)})}}
 (async()=>{
- await test('Fresh chat and Generate share delayed initialization',async()=>{
-   const f=fixture({delayed:true}), service=f.load('VeraCapabilities');let finished=false
-   const first=service.ensureCapabilities(f.context).then(()=>{finished=true}), second=service.ensureCapabilities(f.context)
-   await pause();assert.equal(finished,false);f.release();await Promise.all([first,second]);await pause()
-   assert.equal(f.events.filter(x=>x==='read:sdk-index.json').length,1);assert.equal(f.events.filter(x=>x==='registry').length,1)
-   assert(f.events.includes('intent-vectors'));assert(f.events.includes('sdk-vectors'));return f.events
+ const once=(events,names)=>{for(const name of names)assert.equal(events.filter(x=>x===name).length,1,name)}
+ await test('Chat and Generate share one delayed preparation; the search is ready only after all of it',async()=>{
+   const f=fixture({delayed:true}), service=f.load('VeraCapabilities');let indexes=false, ready=false
+   const first=service.ensureCapabilities(f.context).then(()=>{indexes=true}), second=service.ensureCapabilities(f.context)
+   const search=service.searchReady(s=>f.statuses.push(s)).then(()=>{ready=true})
+   await pause();assert.equal(indexes,false);assert.equal(ready,false);f.release();await Promise.all([first,second,search])
+   once(f.events,['read:sdk-index.json','read:celia-intent-index.json','read:intent-summaries.json','registry','model','sdk-vectors','celia-vectors','intent-vectors'])
+   assert(!f.events.includes('download'));assert.equal(f.statuses.at(-1),'');assert(f.statuses.includes('Loading the search model'))
+   await service.searchReady();once(f.events,['model']);return {events:f.events,statuses:f.statuses}
  })
  await test('Concurrent direct index consumers await the same read',async()=>{
    const f=fixture({delayed:true}), sdk=f.load('VeraSdkIndex'), registry=f.load('VeraIntentRegistry');let done=0
    const reads=[sdk.loadSdkIndex({}),sdk.loadSdkIndex({}),registry.loadRegistry(),registry.loadRegistry()].map(p=>p.then(v=>{done++;return v}))
    await pause();assert.equal(done,0);f.release();const values=await Promise.all(reads);assert.deepEqual(values,[1,1,0,0]);return {values,events:f.events}
  })
- for(const options of [{missingModel:true,downloadFails:true},{modelFails:true},{indexFails:true}])await test('Unavailable capability boundary '+JSON.stringify(options),async()=>{
-   const f=fixture(options);await f.load('VeraCapabilities').ensureCapabilities(f.context);await pause();await pause()
-   if(options.downloadFails||options.modelFails)assert(!f.events.includes('intent-vectors'));return {fallbackAvailable:true,events:f.events}
+ await test('First start: the search waits for the download and reports its progress',async()=>{
+   const f=fixture({missingModel:true}), service=f.load('VeraCapabilities')
+   await service.ensureCapabilities(f.context);await service.searchReady(s=>f.statuses.push(s))
+   once(f.events,['download','rename','model']);assert(f.events.indexOf('rename')<f.events.indexOf('model'))
+   for(const s of ['Downloading the search model','Downloading the search model 50%','Loading the search model','Preparing the phone\'s actions for search: 0 of 2',''])assert(f.statuses.includes(s),s)
+   return f.statuses
  })
-  for(const unsupported of ['SystemCapability.Request.FileTransferAgent','SystemCapability.MiscServices.Download'])await test('Unsupported download capability '+unsupported,async()=>{
-    const f=fixture({missingModel:true,unsupported}), service=f.load('VeraCapabilities')
-    await service.ensureCapabilities(f.context);await service.prepareCapabilityEmbeddings(f.context)
-    assert(!f.events.includes('download'));assert(!f.events.includes('model'));assert(!f.events.includes('sdk-vectors'));assert(!f.events.includes('intent-vectors'))
-    assert(f.load('VeraSdkIndex').sdkIndexSize()>0);return {fallbackAvailable:true,events:f.events}
-  })
-  await test('Index timeout is bounded; late indexes still prepare embeddings',async()=>{
-   const f=fixture({delayed:true});await f.load('VeraCapabilities').ensureCapabilities(f.context)
-   assert(!f.events.includes('intent-vectors'));f.release();await pause();await pause();assert(f.events.includes('intent-vectors'));return f.events
+ await test('A failed download fails the waiting search, and the next search tries again',async()=>{
+   const f=fixture({missingModel:true,failDownloads:1}), service=f.load('VeraCapabilities')
+   await service.ensureCapabilities(f.context)
+   await assert.rejects(service.searchReady(),/did not download, code 13/);assert(!f.events.includes('model'))
+   await service.searchReady();assert.equal(f.events.filter(x=>x==='download').length,2);once(f.events,['rename','intent-vectors'])
+   return f.events
  })
- await test('Direct discovery and both screens share one initialization and one background download',async()=>{
-   const f=fixture({missingModel:true}), discovery=f.load('VeraDiscovery'), service=f.load('VeraCapabilities')
-   await Promise.all([discovery.loadDiscovery(f.context.filesDir,f.context.resourceManager),service.ensureCapabilities(f.context),service.ensureCapabilities(f.context)])
-   await service.prepareCapabilityEmbeddings(f.context)
-   for(const event of ['read:sdk-index.json','registry','download','model','sdk-vectors','intent-vectors'])assert.equal(f.events.filter(x=>x===event).length,1,event)
+ await test('A model that does not load says why; the next search loads it again',async()=>{
+   const f=fixture({modelFails:true}), service=f.load('VeraCapabilities')
+   await service.ensureCapabilities(f.context)
+   await assert.rejects(service.searchReady(),/did not load/);assert(!f.events.includes('sdk-vectors'))
+   await service.searchReady();assert.equal(f.events.filter(x=>x==='model').length,2);return f.events
+ })
+ await test('A build without llama.cpp says so and downloads nothing',async()=>{
+   const f=fixture({stub:true,missingModel:true}), service=f.load('VeraCapabilities')
+   await service.ensureCapabilities(f.context)
+   await assert.rejects(service.searchReady(),/No llama\.cpp in this build\./)
+   assert(!f.events.includes('download'));assert(!f.events.includes('model'));return f.events
+ })
+ await test('A download that came in short is refused, not renamed into the model',async()=>{
+   const f=fixture({missingModel:true,shortDownload:true}), service=f.load('VeraCapabilities')
+   await service.ensureCapabilities(f.context)
+   await assert.rejects(service.searchReady(),/downloaded as 118 bytes, not 236/)
+   assert(!f.events.includes('rename'));assert(!f.events.includes('model'));return f.events
+ })
+ await test('Unreadable indexes: the screens go on, the search says why, and the next search reads them again',async()=>{
+   const f=fixture({indexFails:true}), service=f.load('VeraCapabilities')
+   await service.ensureCapabilities(f.context);await assert.rejects(service.searchReady(),/unavailable/)
+   assert(!f.events.includes('model'))
+   let succeeded=false;service.searchSucceeded().then(()=>{succeeded=true});await pause();assert.equal(succeeded,false)
+   f.state.indexFails=false;await service.searchReady();await pause();assert(succeeded,'searchSucceeded resolves after the later success')
+   once(f.events,['registry-done','model','intent-vectors']);return f.events
+ })
+ await test('A screen waits for the indexes at most INDEX_WAIT_MS',async()=>{
+   const f=fixture({delayed:true}), service=f.load('VeraCapabilities');let indexes=false
+   await service.ensureCapabilities(f.context).then(()=>{indexes=true})
+   assert(indexes);assert(!f.events.includes('registry-done'),'resolved by the bound, not by the read');f.release();await service.searchReady()
+   return f.events
+ })
+ await test('A search never started, or cancelled while it waits',async()=>{
+   const f=fixture({delayed:true}), service=f.load('VeraCapabilities'), {OperationController,cancellationError}=f.load('OperationCancellation')
+   await assert.rejects(service.searchReady(),/never started/)
+   service.ensureCapabilities(f.context);const owner=new OperationController(), heard=[]
+   const waiting=service.searchReady(s=>heard.push(s),owner);await pause();owner.cancel()
+   await assert.rejects(waiting,e=>e.message===cancellationError().message);f.release();await service.searchReady()
+   assert(!heard.includes(''),'a cancelled waiter hears nothing more');return {heard}
+ })
+ await test('The embedding model loads again after a load that failed; a cut-off file is not taken for the model',async()=>{
+   let inits=0, size=0
+   const f=fixture({dependencies:{
+     './LlamaEngine':{async nativeEmbedInit(){inits++;return inits>1},async nativeEmbedBatch(){return []},nativeBuildInfo:()=>'llama'},
+     '@kit.CoreFileKit':{fileIo:{statSync(){if(size<0)throw Error('absent');return {size}}}}}})
+   const emb=f.load('VeraEmbeddings')
+   size=emb.EMBED_MODEL_BYTES-1;assert.equal(emb.embedModelExists('/test'),false,'a file one byte short is not the model')
+   assert.equal(await emb.loadEmbeddingModel('/test'),false);assert.equal(inits,0,'nothing is loaded from a cut-off file')
+   size=emb.EMBED_MODEL_BYTES;assert.equal(emb.embedModelExists('/test'),true)
+   assert.equal(await emb.loadEmbeddingModel('/test'),false);assert.equal(await emb.loadEmbeddingModel('/test'),true)
+   assert.equal(await emb.loadEmbeddingModel('/test'),true);assert.equal(inits,2,'a load that worked is kept');return {inits}
+ })
+ await test('An index read that failed is read again',async()=>{
+   const f=fixture({indexFails:true}), sdk=f.load('VeraSdkIndex'), registry=f.load('VeraIntentRegistry'), discovery=f.load('VeraDiscovery')
+   await assert.rejects(sdk.loadSdkIndex({}),/unavailable/);await assert.rejects(registry.loadRegistry(),/unavailable/)
+   await assert.rejects(discovery.loadDiscovery('/test',{}),/unavailable/)
+   f.state.indexFails=false
+   assert.equal(await sdk.loadSdkIndex({}),1);assert.equal(await registry.loadRegistry(),0);await discovery.loadDiscovery('/test',{})
    return f.events
  })
  await test('Generate and renderer use the shared contracts',async()=>{
    const page=fs.readFileSync(path.join(root,'entry/src/main/ets/pages/GeneratePage.ets'),'utf8')
-   assert(page.includes('ensureCapabilities('));assert(page.includes('prepareCapabilityEmbeddings('))
+   assert(page.includes('ensureCapabilities('));assert(page.includes('searchReady('))
    const preview=fs.readFileSync(path.join(root,'entry/src/main/ets/components/VeraPreview.ets'),'utf8')
     assert(preview.includes('onStateSnapshot'));assert(preview.includes('private createSubscriber('))
 
@@ -187,6 +250,6 @@ async function test(name,fn){try{const observed=await fn();checks.push({name,sta
    return {sharedInitialization:true,initialAndActionSnapshots:true,resumeExistingRunner:true,backgroundTicksSkipped:true,disappearTimersStopped:true,snapshots,decodedTrees:trees,savedKeys:values().map(file=>file.slice(stateRoot.length+1,-'.state.json'.length))}
  })
  const hashes={};for(const file of ['entry/src/main/ets/vera/VeraCapabilities.ets','entry/src/main/ets/vera/VeraSdkIndex.ets','entry/src/main/ets/vera/VeraIntentRegistry.ets','entry/src/main/ets/vera/VeraIntentIndex.ets','entry/src/main/ets/pages/GeneratePage.ets','entry/src/main/ets/components/VeraPreview.ets','entry/src/main/ets/runtime/AppActor.ets','entry/src/main/ets/runtime/InProcessHost.ets','entry/src/main/ets/runtime/HostEffectsBridge.ets','entry/src/main/ets/runtime/EffectController.ets','tools/vera-harness/capability-check.js'])hashes[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex')
- const report={source_sha256:hashes,expected:'All capability and renderer lifecycle workflows PASS; current values are emitted without migrating state.',observed:checks.every(c=>c.status==='PASS')?'PASS':'FAIL',revision:cp.execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),command:process.argv.join(' '),inputs:'mocked native registry, SDK rawfile, download, embedding boundaries; 10000ms timeout accelerated to 20ms',checks}
+ const report={source_sha256:hashes,expected:'All capability and renderer lifecycle workflows PASS; current values are emitted without migrating state.',observed:checks.every(c=>c.status==='PASS')?'PASS':'FAIL',revision:cp.execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),command:process.argv.join(' '),inputs:'mocked native registry, rawfiles, download, embedding model and vector loads',checks}
  fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:checks.filter(c=>c.status==='PASS').length,failed:checks.filter(c=>c.status==='FAIL').length,output}));if(checks.some(c=>c.status==='FAIL'))process.exitCode=1
 })()

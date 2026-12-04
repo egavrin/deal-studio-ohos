@@ -108,8 +108,8 @@ def main():
     print()
     print('| path | bonus | n | R@1 | R@3 | R@8 | MRR | nDCG@8 | Impl@8 |')
     print('|---|---|---|---|---|---|---|---|---|')
-    for path in ['token', 'embed']:
-        for bonus in ['on', 'off']:
+    for path in ['embed']:
+        for bonus in ['off']:
             m, missing = metrics(cases, rows, path, bonus)
             if m is None:
                 print(f'| {path} | {bonus} | 0 | - | - | - | - | - | - |')
@@ -118,14 +118,6 @@ def main():
                   f"{m['MRR']:.2f} | {m['nDCG@8']:.2f} | {m['Impl@8']:.2f} |")
             if missing:
                 print(f'  missing from log: {", ".join(missing)}')
-    print()
-    print('Cases whose rank differs between bonus on and off (token path):')
-    for c in cases:
-        a = rows.get((c['id'], 'token', 'on'))
-        b = rows.get((c['id'], 'token', 'off'))
-        if a is not None and b is not None and [t for t, _ in a] != [t for t, _ in b]:
-            print(f"  {c['id']} {c['need']!r}")
-
 
 if __name__ == '__main__':
     main()

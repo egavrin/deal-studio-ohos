@@ -7,7 +7,8 @@ import { loadCeliaIntentIndex } from './VeraCeliaIntentIndex'
 
 let discovery: Promise<void> | null = null
 
-/** Concurrent screens share one load. Index readiness does not wait for the embedding model. */
+/** Concurrent screens share one load; one that failed is read again by the next caller. Index readiness does not wait
+ * for the embedding model. */
 export function loadDiscovery(_filesDir: string, mgr: resourceManager.ResourceManager): Promise<void> {
   if (discovery === null) {
     let intents = loadIntentSummaries(mgr).then(() => loadRegistry()).then((count: number): void => {
@@ -22,7 +23,10 @@ export function loadDiscovery(_filesDir: string, mgr: resourceManager.ResourceMa
     let celia = loadCeliaIntentIndex(mgr).then((count: number): void => {
       console.info('VERA-CELIA ' + count.toString() + ' celia intent candidates loaded')
     })
-    discovery = Promise.all([intents, sdk, celia]).then((): void => {})
+    let all = Promise.all([intents, sdk, celia]).then((): void => {})
+    discovery = all
+    // Not kept when it failed: the next caller reads again (each index read that worked is kept by its own loader).
+    all.catch((_e: Error): void => { if (discovery === all) { discovery = null } })
   }
   return discovery!
 }

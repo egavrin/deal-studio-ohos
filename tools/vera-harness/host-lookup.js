@@ -1,10 +1,10 @@
 // The phone's function lookup (find_intent_function / find_sdk_function, DeepSeekEngine.ets's discoveryToolResult) on the
-// host: the app's own index, embedding and merge code, with stand-ins only for what a phone alone has.
+// host: the app's own index and embedding code, with stand-ins only for what a phone alone has.
 //
 //   const lookup = require('./host-lookup')
 //   lookup.install({phoneFiles, llamaEmbedding})   // before the first loadVera of anything
 //   await lookup.ready()
-//   const text = await lookup.find('find_sdk_function', need, false)
+//   const text = await lookup.find('find_sdk_function', need)
 //
 // Stand-ins (source-loader.js's globalThis.__veraModules):
 //   libllama.so          a query is embedded by the host build of llama-embedding with the phone's own model, mean pooling
@@ -158,35 +158,24 @@ function install(options) {
 }
 
 let readiness = null
-/** Loads what the phone loads before a lookup (VeraDiscovery.ets, then VeraCapabilities.ets's warmEmbeddings). */
+/** Makes the search ready as the phone does (VeraCapabilities.ets): indexes, the model (already pulled), the vectors. */
 function ready() {
   if (readiness !== null) return readiness
   const {loadVera} = require('./source-loader')
   readiness = (async () => {
-    await loadVera('VeraDiscovery').loadDiscovery(FILES_DIR, resourceManager)
-    if (!await loadVera('VeraEmbeddings').loadEmbeddingModel(FILES_DIR)) throw Error('host-lookup: the embedding model did not load')
-    await Promise.all([
-      loadVera('VeraSdkEmbeddingCache').ensureSdkEmbeddings(FILES_DIR, resourceManager),
-      loadVera('VeraIntentEmbeddingCache').ensureIntentEmbeddings(FILES_DIR, resourceManager),
-      loadVera('VeraCeliaIntentEmbeddingCache').ensureCeliaIntentEmbeddings(FILES_DIR, resourceManager),
-    ])
-    const state = {
-      sdk: loadVera('VeraSdkEmbeddingCache').sdkEmbeddingsReady(),
-      intent: loadVera('VeraIntentEmbeddingCache').intentEmbeddingsReady(),
-      celia: loadVera('VeraCeliaIntentEmbeddingCache').celiaIntentEmbeddingsReady(),
-      registry: loadVera('VeraIntentRegistry').registrySize(),
-    }
-    if (!state.sdk || !state.intent || !state.celia || state.registry === 0) throw Error('host-lookup: not ready ' + JSON.stringify(state))
-    return state
+    const capabilities = loadVera('VeraCapabilities')
+    capabilities.ensureCapabilities({filesDir: FILES_DIR, resourceManager})
+    await capabilities.searchReady()
+    return {registry: loadVera('VeraIntentRegistry').registrySize(), intents: loadVera('VeraIntentIndex').allEntries().length}
   })()
   return readiness
 }
 
 /** What the phone's lookup answers for one query, as DeepSeekEngine.ets's discoveryToolResult gives it. */
-async function find(tool, query, both) {
+async function find(tool, query) {
   await ready()
   const {loadVera} = require('./source-loader')
-  return loadVera('DeepSeekEngine').discoveryToolResult(tool, query, 0, both)
+  return loadVera('DeepSeekEngine').discoveryToolResult(tool, query, 0)
 }
 
 module.exports = {install, ready, find}
@@ -208,7 +197,7 @@ if (require.main === module) {
     // check counts the same first answer and how much of the list is the same.
     let same = 0, sameOrder = 0, sameFirst = 0, overlap = 0
     for (const c of cases) {
-      const text = await find(c.tool, c.query, c.both)
+      const text = await find(c.tool, c.query)
       const a = targets(c.text), b = targets(text)
       if (text === c.text) same++
       if (JSON.stringify(a) === JSON.stringify(b)) sameOrder++

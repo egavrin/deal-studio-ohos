@@ -1,7 +1,7 @@
 /**
  * Ranks find_sdk_function's candidates for every case in
- * entry/src/main/resources/rawfile/sdk-selection-gold.json, under both
- * on both search paths. One hilog line per (case, path); `bonus=off` stays in
+ * entry/src/main/resources/rawfile/sdk-selection-gold.json, by the embedding
+ * search over the whole index. One hilog line per case; `bonus=off` stays in
  * the line because tools/eval-sdk-selection.py keys on it -- there is no bonus. The phone only reports rankings; tools/eval-sdk-selection.py
  * scores them against the gold grades, so grades can change without rebuilding.
  *
@@ -14,7 +14,7 @@
 
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { resourceManager } from '@kit.LocalizationKit'
-import { findSdkFunctionFromCache, SdkEntry } from './VeraSdkIndex'
+import { SdkEntry } from './VeraSdkIndex'
 import { findSdkFunctionByEmbedding } from './VeraSdkEmbeddingCache'
 import { isSdkTargetImplemented } from './VeraSdkBackend'
 import { loadRawfileText } from './LlamaEngine'
@@ -52,11 +52,8 @@ export async function runSdkEval(mgr: resourceManager.ResourceManager): Promise<
   let cases = JSON.parse(text) as EvalCase[]
   hilog.info(DOMAIN, 'VERA', 'VERA-SDKEVAL start cases=' + cases.length.toString())
   for (let c of cases) {
-    let token = findSdkFunctionFromCache(c.need, 8)
-    hilog.info(DOMAIN, 'VERA', 'VERA-SDKEVAL id=' + c.id + ' path=token bonus=off ranks=' + describe(token))
     let embed = await findSdkFunctionByEmbedding(c.need, 8)
-    hilog.info(DOMAIN, 'VERA', 'VERA-SDKEVAL id=' + c.id + ' path=embed bonus=off ranks=' +
-      (embed === null ? '[]' : describe(embed)))
+    hilog.info(DOMAIN, 'VERA', 'VERA-SDKEVAL id=' + c.id + ' path=embed bonus=off ranks=' + describe(embed))
   }
   hilog.info(DOMAIN, 'VERA', 'VERA-SDKEVAL done')
 }

@@ -20,7 +20,7 @@ const hostLookupDir = (() => { const i = process.argv.indexOf('--host-lookup'); 
 const hostLookup = hostLookupDir ? require('./host-lookup') : null
 if (hostLookup) hostLookup.install({phoneFiles: hostLookupDir})
 const {loadVera} = require('./source-loader')
-const {AgentHost} = loadVera('agent/AgentHost')
+const {AgentHost, lookupText} = loadVera('agent/AgentHost')
 const {BlockCalls, fillSections} = loadVera('SectionFill')
 const {AgentRequest, runAgent} = loadVera('agent/VeraAgent')
 const {describeCatalogForPrompt} = loadVera('VeraUiCatalog')
@@ -105,7 +105,9 @@ const widgetsFor = option('--widgets-for', '')
 const rewritesFor = option('--rewrites-for', '')
 
 const lookups = lookupFile ? new Map(Object.entries(JSON.parse(fs.readFileSync(lookupFile, 'utf8')))) : null
-const lookupKey = (tool, query, both) => tool + '\u0000' + query + '\u0000' + (both ? '1' : '0')
+// The key vera-tuning's tools/lookup-cache.js writes. Its last part was the agent's intent lookup merging the keyword
+// ranking in ('1'); there is no such merge any more, so only '0' entries are the lookup as it is now.
+const lookupKey = (tool, query) => tool + '\u0000' + query + '\u0000' + '0'
 // The log of the request being run, for the lookups the route's own modules make (they are not given a host); requests run
 // side by side (-j), so it goes with each one's async calls.
 const requestLog = new AsyncLocalStorage()
@@ -174,7 +176,7 @@ function liveBlocks() {
   // The phone's SDK index is not on the host: a hole that may call the phone is shown no functions, or the phone's own
   // answers when --lookups gives them.
   // With --host-lookup the app's own discoveryToolResult answers (host-lookup.js calls it): replacing it would loop.
-  if (!hostLookup) ds.discoveryToolResult = async (name, query, round, both) => cachedLookup(requestLog.getStore(), name, query, Boolean(both))
+  if (!hostLookup) ds.discoveryToolResult = async (name, query) => cachedLookup(requestLog.getStore(), name, query)
   ds.deepseek.extractTemplateContent = async (system, user, maxTokens) => ds.extractVeraSource(await deepseek(system, user, maxTokens, false))
 }
 if (wholeRoute) liveBlocks()
@@ -242,15 +244,15 @@ async function asked(log, task, system, user, budget, think) {
   }
 }
 
-async function cachedLookup(log, tool, query, both) {
+async function cachedLookup(log, tool, query) {
   if (hostLookup) {
-    const text = await hostLookup.find(tool, query, both)
-    if (log) log.asks.push({kind: 'lookup', seq: log.seq++, tool, query, both, hit: true, source: 'host'})
+    const text = await hostLookup.find(tool, query)
+    if (log) log.asks.push({kind: 'lookup', seq: log.seq++, tool, query, hit: true, source: 'host'})
     return text
   }
   if (lookups === null) return ''
-  const text = lookups.get(lookupKey(tool, query, both))
-  if (log) log.asks.push({kind: 'lookup', seq: log.seq++, tool, query, both, hit: text !== undefined})
+  const text = lookups.get(lookupKey(tool, query))
+  if (log) log.asks.push({kind: 'lookup', seq: log.seq++, tool, query, hit: text !== undefined})
   return text === undefined ? '' : text
 }
 
@@ -316,12 +318,12 @@ function host(log, dir) {
   calls.content = (system, user, budget) => asked(log, 'content', system, user, budget, false)
   calls.hole = (system, user) => asked(log, 'catalogue-hole', system, user, 500, false)
   // As the phone asks them (SectionFillApp.ets, AgentAppHost.ets).
-  calls.sdkContext = async prompt => (await cachedLookup(log, 'find_sdk_function', prompt.substring(0, 300), false)).substring(0, 2500)
+  calls.sdkContext = async prompt => (await cachedLookup(log, 'find_sdk_function', prompt.substring(0, 300))).substring(0, 2500)
   if (lookups !== null || hostLookup) {
     h.lookup = async need => {
       const asked = need.substring(0, 300)
-      const intent = await cachedLookup(log, 'find_intent_function', asked, true)
-      return 'find_intent_function:\n' + intent + '\nfind_sdk_function:\n' + await cachedLookup(log, 'find_sdk_function', asked, false)
+      const sdk = await cachedLookup(log, 'find_sdk_function', asked)
+      return lookupText(sdk, await cachedLookup(log, 'find_intent_function', asked))
     }
   }
   // What the catalogue holes and text ended as: the bodies kept and the fields filled, after the asks recorded before it.

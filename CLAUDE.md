@@ -32,8 +32,12 @@ One more thing is not in this repo and is not checked by that command:
 **llama.cpp**, under `entry/src/main/cpp/llama.cpp` (git-ignored). Fetch the commit
 pinned in `entry/src/main/cpp/CMakeLists.txt` -- the exact commands are in the
 comment at its top. Without it the build still succeeds but produces a stub with
-no model support: embedding search for SDK functions and intents falls back to
-keywords, and the Generate and Chat screens say so in their status line. After
+no model support: the phone's functions (SDK and intents) cannot be searched --
+there is no keyword search to fall back on -- and the Generate and Chat screens
+say so in their status line. A search that cannot answer (this, a model download
+that failed, an index not read) does not stop a generation: the tool tells the
+model why, and the Metrics tab shows the call and the "Phone search" service as
+failed, with the reason; the next search tries again. After
 fetching it, delete `entry/.cxx` once so CMake sees it.
 
 Physics is the same kind of thing: **Jolt** (v5.6.0) under `entry/src/main/cpp/JoltPhysics` (git-ignored),

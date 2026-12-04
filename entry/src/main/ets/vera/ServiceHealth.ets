@@ -1,5 +1,6 @@
 /**
- * Whether the services a run depends on answered: Jev (Typesafe), Exa (the web search) and DeepSeek. Each call that goes out
+ * Whether the services a run depends on answered: Jev (Typesafe), Exa (the web search), DeepSeek and the phone's own
+ * function search. Each call that goes out
  * says how it ended; the Metrics tab reads the tally at the bottom, so a run that was slow or fell back because a service
  * did not answer can be told from one that was slow for its own reasons. The tally is of one run: the page clears it when a
  * run starts.
@@ -8,6 +9,8 @@
 export const SERVICE_JEV: string = 'Jev'
 export const SERVICE_EXA: string = 'Exa'
 export const SERVICE_DEEPSEEK: string = 'DeepSeek'
+/** The phone's own function search (find_sdk_function, find_intent_function): its indexes and its embedding model. */
+export const SERVICE_SEARCH: string = 'Phone search'
 
 export class ServiceNote {
   service: string = ''

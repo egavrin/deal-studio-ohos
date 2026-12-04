@@ -52,8 +52,9 @@ export function appBlockCalls(canSearch: boolean, status: (text: string) => void
   calls.sdkContext = async (prompt: string): Promise<string> => {
     check()
     try {
-      let reply = await discoveryToolResult('find_sdk_function', prompt.substring(0, 300), 0, false, operation)
-      traceLookup('find_sdk_function', prompt.substring(0, 300), false, reply)
+      let reply = await discoveryToolResult('find_sdk_function', prompt.substring(0, 300), 0, operation,
+        (waiting: string): void => { if (waiting.length > 0) { calls.status(waiting) } })
+      traceLookup('find_sdk_function', prompt.substring(0, 300), reply)
       return reply.substring(0, 2500)
     } finally {
       check()

@@ -1,5 +1,8 @@
 # Embedding search vs. token search — 10 live prompts, quality and timing
 
+> Historical (2026-10-02). The token (keyword) search compared here has since been removed: find_sdk_function and
+> find_intent_function rank by embeddings only, and the `VERA-*-EMBED-CMP` lines no longer exist.
+
 Ten real generations, run through the actual Generate screen on-device
 (`deepseek-flash`, both corpus caches warm — SDK from the bundled rawfile,
 intent from the device registry), not hand-picked `need` strings. Each tool

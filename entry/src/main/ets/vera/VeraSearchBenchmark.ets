@@ -1,6 +1,6 @@
 /**
  * Rigorous timing benchmark for find_sdk_function/find_intent_function's
- * two search paths (token vs embedding) -- 3 interleaved passes over the
+ * embedding search -- 3 interleaved passes over the
  * same 22 real `need` strings DeepSeek actually asked during the 10 live
  * prompts in docs/embeddings-benchmark.md, calling the search functions
  * directly, with no DeepSeek round trip involved at all.
@@ -11,7 +11,7 @@
  * already warm, which only happens inside GeneratePage.ets's own resource
  * loading -- so EntryAbility.ets's extractBenchmark only sets `requested`
  * here; GeneratePage.ets's ensureEmbeddingsReady() is what actually calls
- * runSearchBenchmark(), once both caches report ready.
+ * runSearchBenchmark(), once the search is ready.
  *
  *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn \
  *     --ps veraBenchmark 1
@@ -26,10 +26,10 @@
  *     functions too; discarding a warmup rep would make this less
  *     representative of real conditions, not more.
  *   - Timed region is the search call only -- Date.now() immediately
- *     around findSdkFunctionFromCache/findSdkFunctionByEmbedding (and the
- *     intent equivalents), logging happens after the delta is captured,
- *     never inside the timed window.
- *   - No DeepSeek involved: calls the four search functions directly, so
+ *     around findSdkFunctionByEmbedding/findIntentFunctionByEmbedding,
+ *     logging happens after the delta is captured, never inside the timed
+ *     window.
+ *   - No DeepSeek involved: calls the two search functions directly, so
  *     there is no network latency or model non-determinism in the need
  *     string itself (DeepSeek does not reliably repeat the same phrasing
  *     across separate real generations -- confirmed directly while
@@ -48,10 +48,9 @@ import { sceneEventValue, decodeScene } from './VeraScene'
 import { store } from './ProjectStore'
 import { veraStateStamp } from './VeraStateStamp'
 import { canonicalPayload, validateEncodedState } from '../runtime/StateFileFormat'
-import { findSdkFunctionFromCache, sdkIndexSize } from './VeraSdkIndex'
-import { findIntentFunction } from './VeraIntentIndex'
-import { findSdkFunctionByEmbedding, sdkEmbeddingsReady } from './VeraSdkEmbeddingCache'
-import { findIntentFunctionByEmbedding, intentEmbeddingsReady } from './VeraIntentEmbeddingCache'
+import { sdkIndexSize } from './VeraSdkIndex'
+import { findSdkFunctionByEmbedding } from './VeraSdkEmbeddingCache'
+import { findIntentFunctionByEmbedding } from './VeraIntentEmbeddingCache'
 
 const DOMAIN = 0x0000
 
@@ -95,8 +94,8 @@ const INTENT_CASES: BenchCase[] = [
 let requestedFlag = false
 
 /** Set by EntryAbility.extractBenchmark when `--ps veraBenchmark 1` is
- * present; checked by GeneratePage.ensureEmbeddingsReady() once both
- * corpus caches are confirmed warm. */
+ * present; checked by GeneratePage.ensureEmbeddingsReady() once the search
+ * is ready. */
 export function requestBenchmark(): void { requestedFlag = true }
 
 /** Consumes the flag: true at most once per launch parameter, even if
@@ -115,36 +114,25 @@ export function benchmarkRequested(): boolean {
 }
 
 async function benchSdk(c: BenchCase, pass: number): Promise<void> {
-  let t0 = Date.now()
-  let tokenResults = findSdkFunctionFromCache(c.need, 8)
-  let tokenMs = Date.now() - t0
   let t1 = Date.now()
   let embedResults = await findSdkFunctionByEmbedding(c.need, 8)
   let embeddingFullMs = Date.now() - t1
   hilog.info(DOMAIN, 'VERA', 'VERA-BENCH-SDK prompt=' + c.prompt + ' pass=' + pass.toString() +
-    ' need="' + c.need + '" tokenMs=' + tokenMs.toString() +
-    ' embeddingFullMs=' + embeddingFullMs.toString() +
-    ' tokenFound=' + tokenResults.length.toString() +
-    ' embeddingFound=' + (embedResults === null ? 0 : embedResults.length).toString())
+    ' need="' + c.need + '" embeddingFullMs=' + embeddingFullMs.toString() +
+    ' embeddingFound=' + embedResults.length.toString())
 }
 
 async function benchIntent(c: BenchCase, pass: number): Promise<void> {
-  let t0 = Date.now()
-  let tokenResults = findIntentFunction(c.need, 8)
-  let tokenMs = Date.now() - t0
   let t1 = Date.now()
   let embedResults = await findIntentFunctionByEmbedding(c.need, 8)
   let embeddingFullMs = Date.now() - t1
   hilog.info(DOMAIN, 'VERA', 'VERA-BENCH-INTENT prompt=' + c.prompt + ' pass=' + pass.toString() +
-    ' need="' + c.need + '" tokenMs=' + tokenMs.toString() +
-    ' embeddingFullMs=' + embeddingFullMs.toString() +
-    ' tokenFound=' + tokenResults.length.toString() +
-    ' embeddingFound=' + (embedResults === null ? 0 : embedResults.length).toString())
+    ' need="' + c.need + '" embeddingFullMs=' + embeddingFullMs.toString() +
+    ' embeddingFound=' + embedResults.length.toString())
 }
 
 export async function runSearchBenchmark(): Promise<void> {
-  hilog.info(DOMAIN, 'VERA', 'VERA-BENCH start sdkReady=' + sdkEmbeddingsReady().toString() +
-    ' intentReady=' + intentEmbeddingsReady().toString() + ' sdkCorpusSize=' + sdkIndexSize().toString())
+  hilog.info(DOMAIN, 'VERA', 'VERA-BENCH start sdkCorpusSize=' + sdkIndexSize().toString())
   for (let pass = 1; pass <= 3; pass++) {
     for (let c of SDK_CASES) { await benchSdk(c, pass) }
     for (let c of INTENT_CASES) { await benchIntent(c, pass) }

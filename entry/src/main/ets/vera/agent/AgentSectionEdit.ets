@@ -97,7 +97,7 @@ export async function editSection(c: Composition, change: string, prompt: string
   checkAgent(host)
   let found = await host.lookup(change)
   checkAgent(host)
-  asked.phone = found.length > 0 ? 'For "' + change + '":\n' + found.substring(0, 8000) : ''
+  asked.phone = found.length > 0 ? 'For "' + change + '":\n' + found : ''
   out.written = await writeSection(asked, host.language, host.askCode!, agentCancellation(host), (): string => host.lastCodeFinish)
   checkAgent(host)
   let section = out.written.section

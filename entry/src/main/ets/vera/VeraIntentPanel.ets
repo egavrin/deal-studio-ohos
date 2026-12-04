@@ -4,13 +4,16 @@
  * rebuilt here from the registry: the model never writes a target, a parameter name or a mode.
  */
 
-import { IntentEntry, findIntentFunction } from './VeraIntentIndex'
+import { IntentEntry } from './VeraIntentIndex'
 import { findIntentFunctionByEmbedding } from './VeraIntentEmbeddingCache'
+import { searchReady, SearchStatusListener } from './VeraCapabilities'
+import { OperationCancellation, throwIfCancelled } from './OperationCancellation'
 import { registryEntries } from './VeraIntentRegistry'
 import { celiaIntentIndexEntries } from './VeraCeliaIntentIndex'
 import { INTENT_CATALOG } from './VeraIntentCatalog'
 
-/** 16 candidates found 0.74 of the expected intents of docs/prompts/intent-coverage.md by token search, 24 found 0.80. */
+/** 24 candidates: measured by the old keyword search, where 16 found 0.74 of docs/prompts/intent-coverage.md's expected
+ * intents and 24 found 0.80. */
 export const CANDIDATE_LIMIT: number = 24
 const MAX_ROWS: number = 10
 const MAX_LABEL: number = 40
@@ -18,31 +21,13 @@ const MAX_VALUE: number = 200
 const PANEL_KIND: string = 'intent_panel'
 
 /**
- * Up to `limit` intents for the whole request: embedding hits first when the phone has the vectors, then token hits,
- * without repeats. The embedding search is what finds "put it out" for CloseFlashlight; the token search alone is what
- * the host and a phone without the model have.
+ * Up to `limit` intents for the whole request, by the embedding search find_intent_function uses, once it is ready;
+ * `onStatus` hears what that waits for (the model's download on the first start), and `cancellation` stops the wait.
  */
-export async function intentCandidates(prompt: string, limit: number = CANDIDATE_LIMIT): Promise<IntentEntry[]> {
-  let byToken = findIntentFunction(prompt, limit)
-  let byEmbedding: IntentEntry[] | null = null
-  try {
-    byEmbedding = await findIntentFunctionByEmbedding(prompt, limit)
-  } catch (_e) {
-    byEmbedding = null
-  }
-  let out: IntentEntry[] = []
-  let seen: Set<string> = new Set<string>()
-  let lists: IntentEntry[][] = byEmbedding === null ? [byToken] : [byEmbedding, byToken]
-  // Alternate the two lists so neither crowds the other out of the limit.
-  for (let i = 0; i < limit && out.length < limit; i++) {
-    for (let list of lists) {
-      if (i < list.length && out.length < limit && !seen.has(list[i].name)) {
-        seen.add(list[i].name)
-        out.push(list[i])
-      }
-    }
-  }
-  return out
+export async function intentCandidates(prompt: string, limit: number = CANDIDATE_LIMIT,
+    cancellation?: OperationCancellation, onStatus?: SearchStatusListener): Promise<IntentEntry[]> {
+  await searchReady(onStatus, cancellation)
+  return findIntentFunctionByEmbedding(prompt, limit)
 }
 
 export class IntentRowsFill {
@@ -135,10 +120,12 @@ const SYSTEM: string = 'You choose phone actions for a screen of buttons. Each b
   'An empty list is right when no action fits.'
 
 /**
- * The rows of every intent_panel in `kinds`. Never throws: an answer that cannot be used leaves a panel without rows,
- * and its default body shows an empty state.
+ * The rows of every intent_panel in `kinds`. Throws only when cancelled: an answer that cannot be used, or a search that
+ * cannot answer, leaves a panel without rows, and its default body shows an empty state. `onStatus` hears what the
+ * search waits for.
  */
-export async function fillIntentRows(prompt: string, kinds: string[], ask: (system: string, user: string) => Promise<string | null>): Promise<IntentRowsFill> {
+export async function fillIntentRows(prompt: string, kinds: string[], ask: (system: string, user: string) => Promise<string | null>,
+    cancellation?: OperationCancellation, onStatus?: SearchStatusListener): Promise<IntentRowsFill> {
   let bodies: Map<string, string> = new Map<string, string>()
   let slots: number[] = []
   for (let i = 0; i < kinds.length; i++) { if (kinds[i] === PANEL_KIND) { slots.push(i + 1) } }
@@ -146,7 +133,7 @@ export async function fillIntentRows(prompt: string, kinds: string[], ask: (syst
   try {
     let candidates: IntentEntry[] = []
     let shapes: CallShape[] = []
-    for (let e of await intentCandidates(prompt)) {
+    for (let e of await intentCandidates(prompt, CANDIDATE_LIMIT, cancellation, onStatus)) {
       let shape = callShape(e)
       if (shape !== null) { candidates.push(e); shapes.push(shape) }
     }
@@ -157,6 +144,7 @@ export async function fillIntentRows(prompt: string, kinds: string[], ask: (syst
     for (let slot of slots) { panels.push('section' + slot.toString()) }
     let user = 'Request: ' + prompt + '\nPanels: ' + panels.join(', ') + '\nActions on this phone:\n' + lines.join('\n')
     let raw = await ask(SYSTEM, user)
+    throwIfCancelled(cancellation)
     if (raw === null) { return new IntentRowsFill(bodies, 'intents=none(no answer)', 0) }
     let parsed = JSON.parse(raw) as Record<string, Object>
     let total = 0
@@ -207,6 +195,7 @@ export async function fillIntentRows(prompt: string, kinds: string[], ask: (syst
     if (total === 0) { return new IntentRowsFill(bodies, 'intents=none(no usable row)', 0) }
     return new IntentRowsFill(bodies, 'intents=' + total.toString() + '/' + candidates.length.toString(), total)
   } catch (e) {
+    throwIfCancelled(cancellation)
     return new IntentRowsFill(new Map<string, string>(), 'intents=none(' + (e as Error).message + ')', 0)
   }
 }

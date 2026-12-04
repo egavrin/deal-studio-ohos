@@ -1,4 +1,4 @@
-import { AgentHost, HoleRecord, checkAgent, agentCancellation } from './AgentHost'
+import { AgentHost, HoleRecord, checkAgent, agentCancellation, lookupText } from './AgentHost'
 import { BlockRequest, BlockFill, fillSections } from '../SectionFill'
 import { appBlockCalls } from '../SectionFillApp'
 import { askJev } from '../VeraCompose'
@@ -64,13 +64,15 @@ export function appAgentHost(status: (text: string) => void, preview: (vbc2: str
   host.lookup = async (need: string): Promise<string> => {
     checkAgent(host)
     let asked = need.substring(0, 300)
+    // What the search waits for (its model's download on the first start); the route says what it does next itself.
+    let waiting = (text: string): void => { if (text.length > 0) { host.status(text) } }
     try {
-      let intent = await discoveryToolResult('find_intent_function', asked, 0, true, operation)
-      traceLookup('find_intent_function', asked, true, intent)
+      let sdk = await discoveryToolResult('find_sdk_function', asked, 0, operation, waiting)
+      traceLookup('find_sdk_function', asked, sdk)
       checkAgent(host)
-      let sdk = await discoveryToolResult('find_sdk_function', asked, 0, false, operation)
-      traceLookup('find_sdk_function', asked, false, sdk)
-      return 'find_intent_function:\n' + intent + '\nfind_sdk_function:\n' + sdk
+      let intent = await discoveryToolResult('find_intent_function', asked, 0, operation, waiting)
+      traceLookup('find_intent_function', asked, intent)
+      return lookupText(sdk, intent)
     } finally {
       checkAgent(host)
     }

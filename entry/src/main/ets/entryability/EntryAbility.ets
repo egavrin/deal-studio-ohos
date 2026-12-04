@@ -475,12 +475,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
-   * Development only: runs find_sdk_function's own search (both token and
-   * embedding) for one `need` string, so a ranking change can be checked
-   * without a real generation. Only sets a flag here, same reasoning as
-   * extractBenchmark -- embedding search needs the SDK corpus cache already
-   * warm, which only happens inside GeneratePage.ets's own resource
-   * loading. See VeraSdkProbe.ets.
+   * Development only: runs find_sdk_function's own embedding search for one
+   * `need` string, so a ranking change can be checked without a real
+   * generation. Only sets a flag here, same reasoning as extractBenchmark --
+   * the search is ready only after GeneratePage.ets's own resource loading
+   * started it. See VeraSdkProbe.ets.
    */
   private extractSdkSearchProbe(want: Want): void {
     let params = want.parameters as Record<string, Object>
@@ -496,9 +495,9 @@ export default class EntryAbility extends UIAbility {
    *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn \
    *     --ps veraBenchmark 1
    *
-   * Only sets a flag here, not run directly: the benchmark needs both
-   * corpus caches already warm, which only happens inside
-   * GeneratePage.ets's own resource loading, not at this point.
+   * Only sets a flag here, not run directly: the benchmark needs the search
+   * ready, which only happens after GeneratePage.ets's own resource loading,
+   * not at this point.
    * GeneratePage.ensureEmbeddingsReady() is what actually calls
    * runSearchBenchmark(), once ready.
    */
@@ -511,9 +510,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
-   * Development only: dumps find_sdk_function's token and embedding rankings
-   * for the gold `need` strings (VeraSdkEval.ets). Sets a flag here, same as
-   * extractBenchmark; GeneratePage.ets runs it once the embedding caches are warm.
+   * Development only: dumps find_sdk_function's embedding rankings for the
+   * gold `need` strings (VeraSdkEval.ets). Sets a flag here, same as
+   * extractBenchmark; GeneratePage.ets runs it once the search is ready.
    *
    *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn --ps veraSdkEval 1
    */

@@ -774,7 +774,10 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     return {attempts:3,terminalFailure:true};
   });
   const lookup={toolCalls:[{index:0,id:'lookup',type:'function',function:{name:'find_sdk_function',arguments:'{"need":"battery level"}'}}]};
+  // The phone's function search has no index or model here: ready at once, and finding nothing.
+  load(path.join(base,'VeraCapabilities.ets')).searchReady=async()=>{};
   load(path.join(base,'VeraSdkEmbeddingCache.ets')).findSdkFunctionByEmbedding=async()=>[];
+  load(path.join(base,'VeraIntentEmbeddingCache.ets')).findIntentFunctionByEmbedding=async()=>[];
   await runAsync('Generate screen tool continuation retains uniform settings',async()=>{
     reset();responses.push(lookup,example);const c=page();await c.runAttempt('An editable amount log.','');
     assert.equal(c.compiled,true);assert.equal(requests.length,2);assertUniform();

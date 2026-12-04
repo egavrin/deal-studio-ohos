@@ -17,9 +17,20 @@ function entry(bundle, intentName, modes, params) {
 const REGISTRY = [
   entry('com.ohos.sceneboard', 'OpenFlashlight', 'background', []),
   entry('com.ohos.sceneboard', 'CloseFlashlight', 'background foreground', []),
-  entry('com.huawei.hmos.notepad', 'CreateNote', 'foreground', ['content', 'title'])
+  entry('com.huawei.hmos.notepad', 'CreateNote', 'foreground', ['content', 'title']),
+  // The map's search, which the pool must leave out (checked at the end); the pool is built once, so it is here from the start.
+  entry('com.huawei.hmos.maps.app', 'ViewSearchPageLocal', 'foreground', ['query'])
 ]
 reg.registryEntries = () => REGISTRY
+
+// No embedding model on the host: the search is ready at once, and ranks the pool by the request's words it contains. The
+// check is of the rows built from the candidates, not of the ranking.
+loadVera('VeraCapabilities').searchReady = async () => {}
+loadVera('VeraIntentEmbeddingCache').findIntentFunctionByEmbedding = async (need, limit) => {
+  const words = need.toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 4)
+  return loadVera('VeraIntentIndex').allEntries()
+    .filter(e => words.some(w => (e.name + ' ' + e.label + ' ' + e.description).toLowerCase().includes(w))).slice(0, limit)
+}
 
 let lastUser = ''
 const asker = answer => async (system, user) => { lastUser = user; return typeof answer === 'string' ? answer : JSON.stringify(answer) }
@@ -84,12 +95,10 @@ const number = (name) => { const m = new RegExp('^(\\d+)\\. ' + name + '\\b', 'm
     const {allEntries} = loadVera('VeraIntentIndex')
     assert.equal(ignoredIntent('com.huawei.hmos.maps.app', 'ViewSearchPageLocal'), true)
     assert.equal(ignoredIntent('com.huawei.hmos.maps.app', 'StartNavigate'), false)
-    REGISTRY.push(entry('com.huawei.hmos.maps.app', 'ViewSearchPageLocal', 'foreground', ['query']))
     const names = allEntries().map(e => e.name + ' ' + (e.target || ''))
     assert.ok(!names.some(n => /searchOnMap|maps\.app.*ViewSearchPageLocal/.test(n)), names.join('\n'))
     assert.ok(names.some(n => /navigateTo/.test(n)), 'navigation to a place is still offered')
     assert.ok(names.some(n => /CreateNote/.test(n)), 'registry rows are read, so the map row was really filtered')
-    REGISTRY.pop()
   }
 
   console.log('intent-rows-check: ok')

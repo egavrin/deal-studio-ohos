@@ -103,6 +103,93 @@ export function agentCancellation(host: AgentHost): OperationCancellation {
   return new PredicateCancellation((): boolean => host.cancelled(), host.cancellation)
 }
 
+/** How much of a lookup's answer the writer is shown, in characters. */
+export const LOOKUP_CHARS: number = 8000
+
+/** How many intents the writer is always shown room for, however long the SDK's answer is. */
+export const LOOKUP_MIN_INTENTS: number = 4
+
+/** The records of an answer ({"results": [...]}), or null when it is not one: '' (a lookup cache's miss) or an error. */
+function answerRecords(answer: string): string[] | null {
+  let parsed: Object | null = null
+  try {
+    parsed = JSON.parse(answer) as Object
+  } catch (_e) {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object') { return null }
+  let results = (parsed as Record<string, Object>)['results']
+  if (!Array.isArray(results)) { return null }
+  return (results as Object[]).map((r: Object): string => JSON.stringify(r))
+}
+
+/** The part of one answer that fits: its header and whole records; '' when none fits. */
+class FittedAnswer {
+  text: string = ''
+  shown: number = 0
+}
+
+/**
+ * The records of one answer that fit in `room` characters with its header, whole, in order. An answer that is not
+ * records (the search's error) is shown as it is when it fits; '' (nothing to show) is left out.
+ */
+function fittedAnswer(header: string, answer: string, room: number): FittedAnswer {
+  let out = new FittedAnswer()
+  let records = answerRecords(answer)
+  if (records === null) {
+    let said = answer.trim()
+    if (said.length > 0 && header.length + said.length <= room) { out.text = header + said }
+    return out
+  }
+  let kept: string[] = []
+  let used = header.length + '{"results":[]}'.length
+  for (let record of records) {
+    let more = record.length + (kept.length > 0 ? 1 : 0)
+    if (used + more > room) { break }
+    kept.push(record)
+    used += more
+  }
+  out.text = kept.length > 0 ? header + '{"results":[' + kept.join(',') + ']}' : ''
+  out.shown = kept.length
+  return out
+}
+
+/** The room the first `count` records of `answer` take with `header`, whole, at most `cap`. */
+function roomFor(header: string, answer: string, count: number, cap: number): number {
+  let records = answerRecords(answer)
+  if (records === null) {
+    let said = answer.trim()
+    return said.length > 0 ? Math.min(cap, header.length + said.length) : 0
+  }
+  if (records.length === 0 || count <= 0) { return 0 }
+  let used = header.length + '{"results":[]}'.length
+  let first = records.slice(0, count)
+  for (let i = 0; i < first.length; i++) {
+    let more = first[i].length + (i > 0 ? 1 : 0)
+    if (used + more > cap) { break }
+    used += more
+  }
+  return used
+}
+
+const SDK_HEADER = 'find_sdk_function:\n'
+const INTENT_HEADER = 'find_intent_function:\n'
+
+/**
+ * What host.lookup answers for a need: find_sdk_function's results, then find_intent_function's, in at most LOOKUP_CHARS
+ * characters, each cut after the last record that fits whole. The SDK's answer goes first but leaves room for the first
+ * LOOKUP_MIN_INTENTS intents (at most half the window), so a long SDK answer never hides every intent; room either leaves
+ * unused goes to the other. An answer of which no record is shown is left out, not shown empty: empty would say nothing
+ * was found.
+ */
+export function lookupText(sdk: string, intent: string): string {
+  let reserve = roomFor(INTENT_HEADER, intent, LOOKUP_MIN_INTENTS, Math.floor(LOOKUP_CHARS / 2))
+  let first = fittedAnswer(SDK_HEADER, sdk, LOOKUP_CHARS - (reserve > 0 ? reserve + 1 : 0))
+  let room = LOOKUP_CHARS - first.text.length - (first.text.length > 0 ? 1 : 0)
+  let second = fittedAnswer(INTENT_HEADER, intent, room)
+  return [first.text, second.text].filter((t: string): boolean => t.length > 0).join('\n')
+}
+
 export function checkAgent(host: AgentHost): void {
   throwIfCancelled(host.cancellation)
   if (host.cancelled()) { throw cancellationError() }

@@ -37,9 +37,6 @@ function recordOf(plan: ScreenPlan, prompt: string, slots: PlanSlot[], written: 
   return r
 }
 
-/** How much of each lookup's answer the writer is shown. */
-const LOOKUP_CHARS: number = 8000
-
 /** Text as it goes between the quotes of a VERA string literal: no quotes, backslashes or line breaks. */
 function literal(text: string): string {
   return text.split('\\').join('/').split('"').join("'").split('\n').join(' ').trim()
@@ -187,7 +184,7 @@ export async function writeHole(plan: ScreenPlan, prompt: string, hints: string[
   checkAgent(host)
   let found: string[] = []
   for (let i = 0; i < slots.length; i++) {
-    if (texts[i].length > 0) { found.push('For "' + slots[i].need + '":\n' + texts[i].substring(0, LOOKUP_CHARS)) }
+    if (texts[i].length > 0) { found.push('For "' + slots[i].need + '":\n' + texts[i]) }
   }
   asked.phone = found.join('\n\n')
   checkAgent(host)
@@ -207,7 +204,7 @@ export async function writeHole(plan: ScreenPlan, prompt: string, hints: string[
       if (contract !== null) { one.parts = contract.lines; one.ownsClock = contract.clock; one.ownsList = contract.list }
       one.compose = asked.compose
       one.verify = host.askJev
-      one.phone = texts[i].length > 0 ? 'For "' + slots[i].need + '":\n' + texts[i].substring(0, LOOKUP_CHARS) : ''
+      one.phone = texts[i].length > 0 ? 'For "' + slots[i].need + '":\n' + texts[i] : ''
       let single = await writeSection(one, host.language, host.askCode!, cancellation, (): string => host.lastCodeFinish)
       checkAgent(host)
       settle(plan, prompt, [slots[i]], one, single, host)

@@ -15,19 +15,20 @@
  * is unused here and the output goes through extractVeraSource() in case the
  * model wraps the program in a markdown fence anyway.
  *
- * Two tools (docs/selector-design.md): find_sdk_function, backed by
- * VeraSdkIndex's local search over interface_sdk-js; and
- * find_intent_function, backed by VeraIntentIndex's local search over the
- * curated intent catalogue and the raw device registry -- the same
+ * Two tools (docs/selector-design.md): find_sdk_function, an embedding
+ * search over interface_sdk-js (VeraSdkEmbeddingCache.ets); and
+ * find_intent_function, an embedding search over the curated intent
+ * catalogue, celia's intents and the device registry
+ * (VeraIntentEmbeddingCache.ets) -- strictly apart, each answering its own
+ * kind only, and given the same
  * treatment, for the same reason: either source spliced into the prompt
  * ahead of generation (as the registry's JevSelector pick, or its lexical
  * fallback, used to be) sits there as ready text before the model starts
  * reasoning, and wins over a tool result it has to synthesize even when
  * that result is correct. One discovery mechanism for both removes that
- * asymmetry. Both are DeepSeek-only, not extended to LlamaEngine's on-device
- * path -- that path decodes under a GBNF grammar with no tool-call support,
- * and building one there is a materially bigger change than this selector
- * question. A round of tool_calls is answered locally (by name) and the
+ * asymmetry. They are offered to the model on the phone too (LocalModel.ets
+ * renders tools in its chat template); LlamaEngine's GBNF path has none. A
+ * round of tool_calls is answered locally (by name) and the
  * conversation continues; the loop is bounded (MAX_TOOL_ROUNDS) across both
  * tools so a model that keeps asking can't hang a generation. The result the
  * caller sees is unchanged either way: one GenerateResult -- runAttempt does
@@ -38,18 +39,19 @@ import { http } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
 import { GenerateRequest, GenerateResult, TokenCallback } from './LlamaEngine'
 import { settings } from './SettingsStore'
-import { findSdkFunctionFromCache, SdkEntry } from './VeraSdkIndex'
+import { SdkEntry } from './VeraSdkIndex'
 import { sdkContract } from './VeraSdkContracts'
-import { findIntentFunction, IntentEntry } from './VeraIntentIndex'
+import { IntentEntry } from './VeraIntentIndex'
 import { findSdkFunctionByEmbedding } from './VeraSdkEmbeddingCache'
 import { isSdkTargetImplemented } from './VeraSdkBackend'
 import { findIntentFunctionByEmbedding } from './VeraIntentEmbeddingCache'
+import { searchReady, SearchStatusListener } from './VeraCapabilities'
 import { findUiComponentsByEmbedding } from './VeraUiIndex'
 import { describeComponents, optionalComponents } from './VeraUiCatalog'
 import { TurnTiming, logTurn, logStep, trace, traceTurn } from './VeraTiming'
 import { searchToolSchema, webSearch, SEARCH_TOOL_NAME, SEARCH_CHARS } from './VeraWebSearch'
 import { OperationCancellation, OperationController, isCancelled, throwIfCancelled, cancellationError } from './OperationCancellation'
-import { noteService, httpFailure, SERVICE_DEEPSEEK } from './ServiceHealth'
+import { noteService, httpFailure, SERVICE_DEEPSEEK, SERVICE_SEARCH } from './ServiceHealth'
 import { noteTool } from './ToolLog'
 import { localChatStream } from './LocalModel'
 
@@ -63,7 +65,10 @@ const SDK_TOOL_NAME = 'find_sdk_function'
 // of the whole index: a stub compiles and runs, then fails on every call.
 const SDK_SEARCH_LIMIT = 16
 const INTENT_TOOL_NAME = 'find_intent_function'
-const INTENT_SEARCH_LIMIT = 8
+// 16, as the agent's lookups gave before (8 by embedding, then up to 8 more by keyword): the embeddings alone, as deep.
+const INTENT_SEARCH_LIMIT = 16
+// 8 for the on-device model, as before: its context is small, and 16 intents with their call hints are twice the text.
+const LOCAL_INTENT_SEARCH_LIMIT = 8
 const UI_TOOL_NAME = 'find_ui_component'
 const UI_SEARCH_LIMIT = 3
 /**
@@ -235,7 +240,7 @@ export function toolSchemas(withUiTool: boolean, withSearchTool: boolean = false
 
   let intentFn: Record<string, Object> = {}
   intentFn['name'] = INTENT_TOOL_NAME
-  intentFn['description'] = "Find actions in other apps as sdk.call candidates. Catalog results have specification or device evidence. Raw results come from an unverified device registry. Prefer a suitable catalog result. Copy discovered targets, parameter names, modes, and enum values exactly. Adapt data values to the request where the signature permits. Acceptance does not prove the device completed the action. Show returned results and refusals. Adding, changing or deleting calendar events is not an intent: those are CalendarKit SDK functions, returned here under sdkFunctions when the need matches, and by find_sdk_function."
+  intentFn['description'] = "Find actions in other apps as sdk.call candidates. Catalog results have specification or device evidence. Raw results come from an unverified device registry. Prefer a suitable catalog result. Copy discovered targets, parameter names, modes, and enum values exactly. Adapt data values to the request where the signature permits. Acceptance does not prove the device completed the action. Show returned results and refusals. Returns intents only; the phone's own platform functions are found by find_sdk_function. If no result here does the action itself (one that only opens an app is not it), call find_sdk_function before settling for a different action."
   intentFn['parameters'] = needParameter('Plain-language description of what another app needs to do, e.g. "start navigation to a place" or "send a text message".')
   let intentTool: Record<string, Object> = {}
   intentTool['type'] = 'function'
@@ -304,36 +309,15 @@ function sdkResultItem(e: SdkEntry): Record<string, Object> {
 /** find_sdk_function's answer, in the shape handed back as the tool result. */
 function sdkResultsJson(entries: SdkEntry[]): string {
   let body: Record<string, Object> = {}
-  if (entries.length === 0) {
-    body['results'] = []
-    body['note'] = 'No sdk function matched. Try a different, more specific phrasing, or if nothing this specific exists, use what std/ui already offers instead.'
-    return JSON.stringify(body)
-  }
   let items: Record<string, Object>[] = []
   for (let e of entries) { items.push(sdkResultItem(e)) }
   body['results'] = items
   return JSON.stringify(body)
 }
 
-/**
- * find_intent_function's answer, in the shape handed back as the tool result.
- * `sdkAlso` is the curated SDK adapters (CalendarKit) that the same need finds
- * in the SDK index. Creating or deleting a calendar event is an SDK function,
- * not an intent, and a model that asks only find_intent_function finds just
- * "opens the calendar app" -- seen to settle for clock alarms instead.
- */
-function intentResultsJson(entries: IntentEntry[], sdkAlso: SdkEntry[] = []): string {
+/** find_intent_function's answer, in the shape handed back as the tool result: intents only. */
+function intentResultsJson(entries: IntentEntry[]): string {
   let body: Record<string, Object> = {}
-  if (sdkAlso.length > 0) {
-    let also: Record<string, Object>[] = []
-    for (let e of sdkAlso) { also.push(sdkResultItem(e)) }
-    body['sdkFunctions'] = also
-  }
-  if (entries.length === 0) {
-    body['results'] = []
-    body['note'] = 'No intent matched. Try a different, more specific phrasing, or if this app does not need to reach another app, it may not need this tool at all.'
-    return JSON.stringify(body)
-  }
   let items: Record<string, Object>[] = []
   for (let e of entries) {
     let item: Record<string, Object> = {}
@@ -358,21 +342,6 @@ function uiResultsJson(names: string[], note: string): string {
   return JSON.stringify(body)
 }
 
-/** Short key list for the token-vs-embedding comparison log line -- the
- * point of VERA-*-EMBED-CMP is to see at a glance whether the two rankings
- * agree, not to replay the full tool result. */
-function sdkKeysList(entries: SdkEntry[]): string {
-  let keys: string[] = []
-  for (let e of entries) { keys.push(e.kit + '.' + e.module + '.' + e.name) }
-  return '[' + keys.join(', ') + ']'
-}
-
-function intentKeysList(entries: IntentEntry[]): string {
-  let keys: string[] = []
-  for (let e of entries) { keys.push(e.kind + ':' + e.name) }
-  return '[' + keys.join(', ') + ']'
-}
-
 /** The trace event for one tool call: what was asked and exactly what went back to the model. */
 export function traceTool(src: string, round: number, name: string, need: string, startedAt: number, result: string): void {
   let f: Record<string, Object> = {}
@@ -385,96 +354,73 @@ export function traceTool(src: string, round: number, name: string, need: string
   trace('tool', f)
 }
 
-/** How deep in the SDK ranking a curated adapter may sit and still ride along with an intent answer. */
-const SDK_ALSO_DEPTH = 6
-const SDK_ALSO_LIMIT = 3
-
 /**
- * The curated SDK adapters near the top of the SDK ranking for this need, for
- * intentResultsJson. Only an extra: a failing SDK search gives none rather than
- * taking the intent answer down with it.
+ * One search of the phone's functions, as the tool result the model reads: find_intent_function answers intents, and
+ * find_sdk_function SDK functions with a runtime adapter, each by embeddings alone. Waits until the search is ready (the
+ * first start downloads its model); `onWait` hears what it waits for. Throws only cancellationError(): a search that
+ * cannot answer says why in its result (searchUnavailable, or `unavailable` when the caller words it itself), and the
+ * Metrics tab shows it as failed, with the reason.
  */
-async function curatedSdkAlso(need: string, cancellation?: OperationCancellation): Promise<SdkEntry[]> {
+export async function discoveryToolResult(name: string, need: string, round: number = 0,
+    cancellation?: OperationCancellation, onWait?: SearchStatusListener, unavailable?: string): Promise<string> {
   throwIfCancelled(cancellation)
-  let ranked: SdkEntry[] = []
+  if (name !== INTENT_TOOL_NAME && name !== SDK_TOOL_NAME) {
+    noteTool(name, need, 0, false, 'unknown tool')
+    return 'Unknown discovery tool.'
+  }
+  let waitStartedAt = Date.now()
   try {
-    let embedded = await findSdkFunctionByEmbedding(need, SDK_ALSO_DEPTH, isSdkTargetImplemented)
-    throwIfCancelled(cancellation)
-    ranked = embedded !== null ? embedded : findSdkFunctionFromCache(need, SDK_ALSO_DEPTH, isSdkTargetImplemented)
+    await searchReady(onWait, cancellation)
   } catch (e) {
     throwIfCancelled(cancellation)
-    console.warn('VERA-INTENT-SDK-ALSO failed: ' + (e as Error).message)
-    return []
+    return searchUnavailable(name, need, Date.now() - waitStartedAt, round, (e as Error).message, unavailable)
   }
-  let out: SdkEntry[] = []
-  for (let e of ranked) {
-    if (out.length >= SDK_ALSO_LIMIT) { break }
-    if (sdkContract(e.kit + '.' + e.module + '.' + e.name) !== undefined) { out.push(e) }
+  let waitMs = Date.now() - waitStartedAt
+  let startedAt = Date.now()
+  let top = ''
+  let found = 0
+  let text = ''
+  try {
+    if (name === INTENT_TOOL_NAME) {
+      let limit = settings.useLocalModel() ? LOCAL_INTENT_SEARCH_LIMIT : INTENT_SEARCH_LIMIT
+      let results = await findIntentFunctionByEmbedding(need, limit)
+      found = results.length
+      top = results.length > 0 ? results[0].kind + ':' + results[0].name : ''
+      text = intentResultsJson(results)
+    } else {
+      let results = await findSdkFunctionByEmbedding(need, SDK_SEARCH_LIMIT, isSdkTargetImplemented)
+      found = results.length
+      top = results.length > 0 ? results[0].kit + '.' + results[0].module + '.' + results[0].name : ''
+      text = sdkResultsJson(results)
+    }
+  } catch (e) {
+    throwIfCancelled(cancellation)  // a search that fails after the caller gave up is the caller's cancellation
+    return searchUnavailable(name, need, Date.now() - waitStartedAt, round, (e as Error).message, unavailable)
   }
-  return out
-}
-
-/** The embedding ranking, then what the keyword ranking adds that it does not have (by call): both, for `both`. */
-function mergedIntents(embedded: IntentEntry[] | null, token: IntentEntry[], both: boolean): IntentEntry[] {
-  if (embedded === null) { return token }
-  if (!both) { return embedded }
-  let out: IntentEntry[] = embedded.slice()
-  for (let e of token) { if (!out.some((o: IntentEntry): boolean => o.callHint === e.callHint)) { out.push(e) } }
-  return out
+  throwIfCancelled(cancellation)
+  noteService(SERVICE_SEARCH, true)
+  let ms = Date.now() - startedAt
+  console.info('VERA-DISCOVERY tool=' + name + ' round=' + round.toString() + ' need="' + need + '" found=' +
+    found.toString() + ' top=' + top + ' ms=' + ms.toString() + ' waitMs=' + waitMs.toString())
+  noteTool(name, need, ms, true, 'found ' + found.toString() + (waitMs > 1000 ? ' (waited ' + waitMs.toString() + ' ms for the search to be ready)' : ''))
+  return text
 }
 
 /**
- * `both` shows what the keyword ranking finds beside the embedding one (the agent's lookups, agent/AgentAppHost.ets): the
- * embedding ranking alone once left out MeeTime's SendTextMessage, which the keywords had first, for "sends a text message
- * to the partner's number".
+ * The result of a search that cannot answer (the model did not download or load, an index was not read, the query
+ * could not be embedded): the model is told why and goes on, and the Metrics tab shows the call and the service as
+ * failed, with the reason.
  */
-export async function discoveryToolResult(name: string, need: string, round: number = 0, both: boolean = false,
-    cancellation?: OperationCancellation): Promise<string> {
-  throwIfCancelled(cancellation)
-  let startedAt = Date.now()
-  if (name === INTENT_TOOL_NAME) {
-    let tokenResults = findIntentFunction(need, INTENT_SEARCH_LIMIT)
-    let tokenMs = Date.now() - startedAt
-    let embedStartedAt = Date.now()
-    let embedResults = await findIntentFunctionByEmbedding(need, INTENT_SEARCH_LIMIT)
-    throwIfCancelled(cancellation)
-    let embedMs = Date.now() - embedStartedAt
-    console.info('VERA-INTENT-EMBED-CMP need="' + need + '" token=' + intentKeysList(tokenResults) +
-      ' embedding=' + (embedResults === null ? 'n/a' : intentKeysList(embedResults)))
-    let results = mergedIntents(embedResults, tokenResults, both)
-    console.info('VERA-INTENT-TOOL round=' + round.toString() + ' need="' + need +
-      '" found=' + results.length.toString() + ' via=' + (embedResults !== null ? 'embedding' : 'token') +
-      (results.length > 0 ? ' top=' + results[0].kind + ':' + results[0].name : ''))
-    console.info('VERA-INTENT-TIMING need="' + need + '" tokenFullMs=' + tokenMs.toString() +
-      ' embeddingFullMs=' + embedMs.toString() + ' callTotalMs=' + (Date.now() - startedAt).toString())
-    noteTool(name, need, Date.now() - startedAt, true, 'found ' + results.length.toString() + ' via ' + (embedResults !== null ? 'embedding' : 'keywords') +
-      ' (keywords ' + tokenMs.toString() + ' ms, embedding ' + embedMs.toString() + ' ms)')
-    throwIfCancelled(cancellation)
-    let sdkAlso = await curatedSdkAlso(need, cancellation)
-    throwIfCancelled(cancellation)
-    return intentResultsJson(results, sdkAlso)
-  }
-  if (name === SDK_TOOL_NAME) {
-    let tokenResults = findSdkFunctionFromCache(need, SDK_SEARCH_LIMIT, isSdkTargetImplemented)
-    let tokenMs = Date.now() - startedAt
-    let embedStartedAt = Date.now()
-    let embedResults = await findSdkFunctionByEmbedding(need, SDK_SEARCH_LIMIT, isSdkTargetImplemented)
-    throwIfCancelled(cancellation)
-    let embedMs = Date.now() - embedStartedAt
-    console.info('VERA-SDK-EMBED-CMP need="' + need + '" token=' + sdkKeysList(tokenResults) +
-      ' embedding=' + (embedResults === null ? 'n/a' : sdkKeysList(embedResults)))
-    let results = embedResults !== null ? embedResults : tokenResults
-    console.info('VERA-SDK-TOOL round=' + round.toString() + ' need="' + need +
-      '" found=' + results.length.toString() + ' via=' + (embedResults !== null ? 'embedding' : 'token') +
-      (results.length > 0 ? ' top=' + results[0].kit + '.' + results[0].module + '.' + results[0].name : ''))
-    console.info('VERA-SDK-TIMING need="' + need + '" tokenFullMs=' + tokenMs.toString() +
-      ' embeddingFullMs=' + embedMs.toString() + ' callTotalMs=' + (Date.now() - startedAt).toString())
-    noteTool(name, need, Date.now() - startedAt, true, 'found ' + results.length.toString() + ' via ' + (embedResults !== null ? 'embedding' : 'keywords') +
-      ' (keywords ' + tokenMs.toString() + ' ms, embedding ' + embedMs.toString() + ' ms)')
-    return sdkResultsJson(results)
-  }
-  noteTool(name, need, 0, false, 'unknown tool')
-  return 'Unknown discovery tool.'
+function searchUnavailable(name: string, need: string, ms: number, round: number, reason: string,
+    unavailable?: string): string {
+  console.warn('VERA-DISCOVERY tool=' + name + ' round=' + round.toString() + ' need="' + need + '" unavailable: ' + reason)
+  noteTool(name, need, ms, false, 'unavailable: ' + reason)
+  noteService(SERVICE_SEARCH, false, reason)
+  if (unavailable !== undefined) { return unavailable }
+  let body: Record<string, Object> = {}
+  body['error'] = 'The phone\'s functions cannot be searched right now (' + reason + '). Nothing was found, which does ' +
+    'not mean the phone cannot do it. Do not invent a target.'
+  return JSON.stringify(body)
 }
 
 function httpErrorMessage(code: number, body: string): string {
@@ -528,13 +474,15 @@ export function extractVeraSource(text: string): string {
  * token callback.
  */
 export class GenerateProgress {
-  /** 'request' (a new round was sent), 'thinking' or 'tool'. */
+  /** 'request' (a new round was sent), 'thinking', 'tool', or 'search' (a tool waits for the search to be ready). */
   phase: string = ''
   /** The round this belongs to. Program text from an earlier round is void. */
   round: number = 0
   /** For 'tool': which search ran, and what it was asked for. */
   tool: string = ''
   need: string = ''
+  /** For 'search': what it waits for, such as the search model's download. */
+  waiting: string = ''
 }
 
 export type ProgressCallback = (progress: GenerateProgress) => void
@@ -886,7 +834,10 @@ export class DeepSeekEngine {
     throwIfCancelled(this.operationCancellation)
     let callStartedAt = Date.now()
     if (call.name === INTENT_TOOL_NAME || call.name === SDK_TOOL_NAME) {
-      let result = await discoveryToolResult(call.name, need, round, false, this.operationCancellation)
+      let result = await discoveryToolResult(call.name, need, round, this.operationCancellation, (waiting: string): void => {
+        this.progress.waiting = waiting
+        this.report(waiting.length > 0 ? 'search' : 'tool')
+      })
       throwIfCancelled(this.operationCancellation)
       traceTool('gen', round, call.name, need, callStartedAt, result)
       return toolResultMessage(call.id, result)

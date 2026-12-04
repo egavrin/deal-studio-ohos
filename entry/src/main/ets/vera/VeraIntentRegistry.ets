@@ -125,35 +125,35 @@ let loading: Promise<number> | null = null
  *
  * Once, because it changes only when apps are installed, and the read is worth
  * hundreds of milliseconds that would otherwise sit in front of every
- * generation. Failure is not an error: an empty list means the prompt carries
- * the catalogue alone.
+ * generation. The app is system-signed, so insightIntentDriver answers; a
+ * failure is reported, not read as a phone without intents.
  */
 export function loadRegistry(): Promise<number> {
-  if (loading === null) { loading = loadRegistryRead() }
+  if (loading === null) {
+    // A read that failed is not kept: the next search reads again.
+    let attempt = loadRegistryRead()
+    loading = attempt
+    attempt.catch((_e: Error): void => { if (loading === attempt) { loading = null } })
+  }
   return loading!
 }
 
 async function loadRegistryRead(): Promise<number> {
-  try {
-    let infos = await insightIntentDriver.getAllInsightIntentInfo(
-      insightIntentDriver.GetInsightIntentFlag.GET_FULL_INSIGHT_INTENT)
-    let entries: RegistryEntry[] = []
-    for (let info of infos) {
-      let entry = flatten(info)
-      if (entry !== null) { entries.push(entry!) }
-    }
-    cache = entries
-    // What the system answered, whole, once a process: the host's lookups (tools/vera-harness/host-lookup.js) read it
-    // instead of insightIntentDriver, which only a phone has.
-    let dump: Record<string, Object> = {}
-    dump['infos'] = infos as Object
-    trace('registry', dump)
-    hilog.info(DOMAIN, 'VERA', 'VERA-REGISTRY loaded ' + cache.length.toString() +
-      ' of ' + infos.length.toString() + ' installed intents')
-  } catch (e) {
-    hilog.warn(DOMAIN, 'VERA', 'VERA-REGISTRY unavailable: ' + (e as Error).message)
-    cache = []
+  let infos = await insightIntentDriver.getAllInsightIntentInfo(
+    insightIntentDriver.GetInsightIntentFlag.GET_FULL_INSIGHT_INTENT)
+  let entries: RegistryEntry[] = []
+  for (let info of infos) {
+    let entry = flatten(info)
+    if (entry !== null) { entries.push(entry!) }
   }
+  cache = entries
+  // What the system answered, whole, once a process: the host's lookups (tools/vera-harness/host-lookup.js) read it
+  // instead of insightIntentDriver, which only a phone has.
+  let dump: Record<string, Object> = {}
+  dump['infos'] = infos as Object
+  trace('registry', dump)
+  hilog.info(DOMAIN, 'VERA', 'VERA-REGISTRY loaded ' + cache.length.toString() +
+    ' of ' + infos.length.toString() + ' installed intents')
   return cache.length
 }
 

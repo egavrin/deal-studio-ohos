@@ -2,11 +2,11 @@
 """
 Precomputes EmbeddingGemma vectors for every entry in tools/sdk-index.json,
 host-side, and writes them in the exact binary format
-VeraSdkEmbeddingCache.ets (findSdkFunctionByEmbedding's corpus cache)
-expects -- so a fresh install reads a bundled rawfile instead of spending
-~31 minutes computing all 16,511 vectors on-device the first time, the real
-measured cost of doing this one entry at a time through the native
-llamaEmbedBatch binding.
+VeraSdkEmbeddingCache.ets (findSdkFunctionByEmbedding's corpus) expects. It is
+the only source of these vectors: the phone never computes them (doing so took
+~31 minutes one entry at a time), and a bundled file that does not match
+sdk-index.json or the model is reported as an error on the phone, so rerun this
+whenever either changes.
 
 This is the embeddings counterpart to tools/build-sdk-index.py: same "static
 text, read once per SDK version" shape, but driven by the llama-embedding
@@ -67,12 +67,11 @@ def model_hash() -> int:
 
 
 def embedding_text(e: dict) -> str:
-    # Must match VeraSdkEmbeddingCache.ets's sdkEmbeddingText exactly -- a
-    # different text here embeds a different thing than the live on-device
-    # path would for the same entry, silently.
+    # The text the query is compared with; the phone only reads the vectors.
+    # Bump FORMAT_VERSION here and in VeraSdkEmbeddingCache.ets when it changes.
     # kit module name, then the summary (what it does and what it is for, in
     # everyday words) in place of the description; an entry without one falls
-    # back to its description. Must match sdkEmbeddingText exactly.
+    # back to its description.
     parts = [e['kit'], e['module'], e['name'], e.get('summary') or e.get('description') or '']
     text = ' '.join(p for p in parts if p)
     # One entry, one line, when fed to llama-embedding's -f (newline-
