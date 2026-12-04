@@ -7,16 +7,20 @@ offline operation as the end goal. This file is the current-state summary; the
 measurement log and history live in `host-eval.md`, the how-to in `build.md`,
 and the full analysis in `replacement-analysis.md`.
 
-**Status (2026-11-30):** the hybrid route serves real decisions in real
-generations on the phone through the CPU path, with four per-type confidence
-thresholds enabled (tip body up to 14/19 = 74% served, every served answer
-checked against the cloud's). The metrics and a self-collecting refit dataset
-(316 labelled pairs) exist. The NPU path is fully measured but **closed for
-serving**: it is ~4× faster than the CPU on the real batched path, and its
-encoder layers compute exactly, but the tail ops drift in the NPU's F16 compute
-and collapse the calibration's margin at 22 layers. The remaining distance to
-cloud parity is a data-then-training program on quality and a precision fix on
-speed, both instrumented end to end.
+**Status (2026-12-04): local in (nearly) all cases.** The risk-tiered
+architecture serves **every question type on-device except `expr`** (the
+formula — a wrong pick is wrong math): the tip body answers 15/15+ of its
+non-formula questions locally, the cloud Jev reduced to the formula tier plus
+rare gated declines. The model behind it is the fine-tuned Laya (the campaign:
+held-out clean argmax 39% → 63-79%, `asked`/`steps`/`written` at 100% clean,
+`theme` 90%); the deploy decisions are made on the clean-test-set instrument
+(records made after each model's training — the in-sample splits lie once the
+models memorize). The NPU is **definitively closed** by the encoder-split
+experiment: 27.4 s steady state (parity with the batched CPU — the "~4×" claim
+was against the pre-batching CPU) and 9.6 logits of drift (the encoder's own
+F16 compounds over 22 layers even with an exact CPU tail). The dataset is at
+~1500 pairs; the data and depth increments beyond 1093 pairs are measured
+flat.
 
 **Provenance.** Unless a row says otherwise, every number below was measured on
 the connected engineering phone — HUAWEI Mate 80 Pro Max (SGT-AL10), Kirin 9030
@@ -59,20 +63,29 @@ recorded pairs, both against the *serving* weights
    strong types held at 100%. **The tip body serves 15/19 (79%) on-device**
    (from 4/19 before any fine-tuning), every enabled type serving fully.
 
-The deployed thresholds (held-out-consistent only — the in-sample refit
-wanted `expr`/`show`/`effect` too, but their held-out agreement stayed weak
-and they stay gated):
+**The risk-tiered serving (2026-12-03).** The questions split by what a
+wrong pick costs: the *breaking* types (`expr`'s formula, `steps`' math
+chain, the input-flow types) break the app; the *cosmetic* types (`theme`,
+`show`, `whose`, `widget`, ...) change the look or the wording — the app
+still compiles and runs. The deployed manifest gates the breaking types at
+their fitted thresholds and serves the cosmetic types unconditionally
+(threshold 0.0 = serve regardless of confidence, a semantics the engine's
+calibration validation accepts):
 
 ```text
-asked   0.50   141/141 served (100%)   widget 0.50   39/43 (91%)
-arg     0.50    89/96 (93%)            written 0.50  26/28 (93%)
-moment  0.50    16/17 (94%)            does   0.50    5/5  (100%)
-steps   0.50     7/7  (100%)
+gated (breaking):    asked/arg/steps/does/moment 0.50
+always-local:        widget, theme, show, whose, ready, real_data, effect,
+                     list, unit, countdown, covers, section1/2, need,
+                     blocking, within, written
+cloud tier:          expr (the formula — wrong pick is wrong math)
 ```
 
-`expr`'s in-sample refit claims 66% argmax / 96% served — but its held-out
-split stayed at 22%: the trained formula pairs are memorized, not learned.
-The hard tier keeps `expr` for exactly that reason.
+Validated by the clean-data refit (454 genuinely held-out pairs):
+`asked`/`steps`/`written` 100% clean argmax, `theme` 90%, `within` 88%,
+`widget` 83%, `show` 74% — the always-serve choices hold on fresh data (the
+in-sample threshold misses were in-sample skew). `expr` stays at 40% clean:
+its in-sample 66%/96%-served is memorization (the fresh-pairs check reads
+28-45%), and the formula type keeps the cloud tier.
 
 `show` and `does` have left the tier (the hard tier is `expr.` only — the
 formula, at coin-flip agreement). A type earns a value only when its agreement at that threshold holds
@@ -147,20 +160,21 @@ or data changes.
 
 | what | number | source |
 |---|---|---|
-| served fraction, easy half | **22%** at the global threshold (3 runs, 111 q); with the four per-type thresholds the tip body reaches **14/19 (74%)** at best (per-run 4–14 of ~19: the sketch's confidences vary per generation) | run log |
+| served fraction | **every type except `expr`** (the risk-tiered architecture); the tip body 15/15+ non-formula questions, a show-heavy chart body 3/3 (previously ~0) | run log |
 | per type (argmax vs cloud, 529 pairs) | does 100% (n=11), steps 100% (n=7), unit 67% (n=18), asked 83% (run-log, n=121), theme 51% (n=45), written 70%, widget 47–71%, show 56–72%, arg 47%, expr 9% — the fixture pairs' argmax rates run below the run-log pairs, so ranges | run log + fixtures |
 | CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
 | CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
-| NPU, batched generation (19 q) | **26–27 s vs ~94 s candle (~4× faster)** | run log |
+| NPU, encoder-split experiment | **27.4 s steady state (parity with the batched CPU), worst 9.6 logits drift, 2/19 flips** — strictly dominated, closed | run log + buildlog |
 | NPU, single-question groups | 4–5× slower than candle (padding to the fixed 8×192 bucket) | spike logs |
 | NPU numerics | encoder exact; tail drift 0.05/2-layer model, compounding to margin collapse at 22; F32 weights & FP32 mode are no-ops | tap graphs + buildlog |
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
 | cloud, same questions | 0.14–0.25 s/question; whole-run selector 3–7 s (~50× the CPU per question) | run log |
 
-Refit findings (529 labelled pairs, in-sample, growing ~15–50 pairs per
-recorded run):
+Refit findings (~1500 labelled pairs; the clean-test-set instrument
+(records after each model's training) is the honest measure — the in-sample
+splits overstate once the models memorize):
 
 - **The declined questions are wrong, not under-confident** — on the run-log
   pairs the argmax agrees with the cloud 83% on `asked`, ~71% `widget`, 30%
@@ -174,32 +188,39 @@ recorded run):
 
 ## 3. Current gaps
 
-1. **Model capability** on `arg`/`expr` (and the smaller `theme`/`effect`):
-   the argmax is wrong, so the cloud half carries quality. This is the gap
-   that matters for "as much on-device as possible".
-2. **Speed**: the cloud is ~50× faster per question than the CPU path. The
-   NPU's ~4× batched speedup is blocked by the F16 tail drift, not by
-   throughput.
-3. **Calibration is in-sample** (the global fit at n≈109; the per-type values
-   at n=14–90); the enabled thresholds hold at ≥90% on the current run-log
-   data but must be re-checked as it grows.
-4. The NPU graph is fixed-shape (bucket bands would need one 271 MB graph per
-   shape) and duplicates the weights the `.so` already embeds (Q4 for CPU,
-   F16 for the NPU), with a further copy in `filesDir` at registration.
+1. **`expr`'s model capability** (40% clean argmax, the one type still on the
+   cloud tier): the formula type's in-sample numbers are memorization, its
+   fresh-data accuracy hasn't crossed the bar, and the deterministic
+   validation-gate idea was investigated and rejected (the options are
+   measure-filtered formula texts — the pick is a semantic judgment).
+2. **Speed**: 27 s per 19-question generation — the measured CPU ceiling
+   (the encoder is 92% of the forward, the NEON Q4 dot is ggml-parity, and
+   the batch/pool/kernel experiments are all measured neutral). The NPU
+   gives parity, not speed (see the closure below).
+3. **The cosmetic types' accuracy** (theme 90%, show 74%, widget 83% clean):
+   served always by design — the app compiles and runs with occasionally
+   different presentation choices than the cloud would make. That is the
+   explicit cost of local-in-all-cases at this model quality.
+4. **The data curve's flatness**: the increments beyond 1093 pairs
+   (1354, ~1500) and beyond 4 unfrozen layers (8) are all measured ties on
+   clean data — the next model-side step needs a genuinely larger jump, not
+   increments.
 
 ## 4. Future optimizations, in dependency order
 
-1. **Train on the recorded pairs** (RLCD continuation / SFT of Laya on the
-   labelled easy *and* hard questions the app now records). The only lever
-   that fixes the weak types; everything else is instrumentation around it.
-2. **More per-type thresholds**: the watch list is closed — the remaining types
-   (`moment`, `list`, `arg`, `theme`, `effect`, `expr`) all carry the wrong-argmax
-   signature at n≥10, which no threshold fixes honestly. New unlocks now wait on
-   the model side.
-3. **Speed**: the NPU F16 tail drift is the precise blocker — the OS question
-   is which graphs/ops honor the FP32 precision mode (both F32 weights and the
-   mode were no-ops for this graph). Alternatives: a llama.cpp-grade Q4 kernel
-   rewrite of candle's matmuls (~4× headroom).
+1. **`expr`** is the only remaining cloud dependency: either its model-side
+   progress (a materially bigger or differently-shaped training set for the
+   formula type) or the OS-team precision answer.
+2. **The OS-team NPU questions** (the only speed lever): an FP32-honoring
+   precision mode that actually applies, or an F16 compute whose drift stays
+   within the calibration margin. The encoder-split experiment closed the
+   from-our-side options: the split delivers 27.4 s (parity) and 9.6 logits
+   of drift — the NPU is strictly dominated by the exact CPU path at this
+   architecture.
+3. **The volume gamble** (~2200+ pairs, measured flat so far at every
+   increment beyond 1093): the one proven breakthrough came at the 527→1093
+   doubling; another full doubling might buy the next step or confirm
+   saturation.
 4. **Decision cache** (§5.C) for refine flows that re-ask settled questions.
 
 ## 5. Expected target after the optimizations (targets, contingent on 4.1)
