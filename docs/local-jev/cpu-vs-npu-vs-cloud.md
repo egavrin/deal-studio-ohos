@@ -1,5 +1,12 @@
 # Local Jev on CPU vs NPU vs cloud — the E2E generation pipeline data (2026-11-27)
 
+> **Recontextualized 2026-12-04**: the "~4× faster" claims below are raw-forward
+> and pre-batching-CPU comparisons. The batched candle CPU path matches the NPU
+> at this shape, and the F16 drift (compounding through the encoder, not just
+> the tail) closed the NPU for serving — the encoder-split experiment's
+> definitive numbers are in `host-eval.md`. This file stays as the dated
+> measurement record it was written as.
+
 Three backends for the same work — the Jev decision questions of a real generation —
 measured end to end and at each layer, on the engineering **Mate 80 Pro Max
 (Kirin 9030, HiAI 109.636.120.010)**, same prompt ("a tip calculator with bill, tip

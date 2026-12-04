@@ -48,20 +48,22 @@ with the manifest hashing every asset.
 **Calibration.** Serving is gated by the bundle manifest's calibration: a
 global fit (temperature T\*=2.2, min_confidence 0.71, 94.4% in-sample
 agreement) plus per-type min_confidence overrides in `calibration.types` (the
-question key's prefix before its first dot). Four values are enabled, each
-holding ≥90% agreement on its served subset at the current dataset:
+question key's prefix before its first dot) — where 0.0 means serve the type
+regardless of confidence (the risk-tiered semantics below).
 
-**Fine-tuned model (2026-12-01).** Two training passes on the cloud-labelled
-recorded pairs, both against the *serving* weights
-(`tools/local-jev/eval/head-finetune.py`):
-
-1. **Head-only** (14.8M params after the frozen encoder): held-out overall
-   argmax 57% → 68%; the tip body served 12/19 on-device.
-2. **Deep** (`--unfreeze 4`: the last 4 encoder layers at a lower LR, 34.8M
-   params, Q8_0 in the exported bundle): **held-out 57% → 75%** — `arg`
-   49% → 85%, `asked` 83% → 100%, `theme` 47% → 59%, `effect` 25% → 50%,
-   strong types held at 100%. **The tip body serves 15/19 (79%) on-device**
-   (from 4/19 before any fine-tuning), every enabled type serving fully.
+**The fine-tune campaign (2026-12-01..03).** Four training passes on the
+cloud-labelled recorded pairs, all against the *serving* weights
+(`tools/local-jev/eval/head-finetune.py`, `--unfreeze N` for the last N
+encoder layers at a lower LR, Q8_0 in the exported bundle). The deployed
+model is the 4-layer, 1093-pair pass; the campaign's findings:
+`head-only 68% → 4-layer 75% → 8-layer 74%` (depth sweeps tie), and the
+data increments beyond 1093 pairs (1354, ~1500) are flat on clean data. The
+one breakthrough came at the 527→1093 doubling — `theme` (stuck at 49-62%
+the whole campaign) reached 90% clean. The method that made the deploy
+decisions honest: **the clean test set** (records made *after* each model's
+training — the in-sample splits overstate once the models memorize; the
+in-sample refit claimed `expr` 66% while fresh data read 28-45%).
+**On-device: the tip body went 4/19 → 15/15+ non-formula questions local.**
 
 **The risk-tiered serving (2026-12-03).** The questions split by what a
 wrong pick costs: the *breaking* types (`expr`'s formula, `steps`' math
@@ -122,10 +124,13 @@ stage with output-tap graphs (`hiai-gen.py --tap NAME`):
 The encoder computes exactly on the NPU; the drift concentrates in the tail
 and compounds to a margin collapse at 22 layers. F32 vs F16 weight storage and
 the FP32 precision-mode build option are both bit-identical no-ops on device —
-the NPU casts every Const to native F16, so the drift lives in its F16
-compute of the tail ops. **Throughput is real**: on the batched 19-question
-generation the NPU runs 26–27 s vs ~94 s for candle (~4×); the 3-question
-spike's single-question groups are the padding-waste case (4–5× slower).
+the NPU casts every Const to native F16. **The definitive closure
+(2026-12-04)**: the encoder-split experiment (NPU encoder, exact CPU tail)
+measured 27.4 s steady state — parity with the *batched* CPU path (the
+earlier "~4×" was against the pre-batching 94 s CPU, which batching closed
+on its own) — and worst 9.6 logits of drift with 2/19 answer flips: the
+encoder's own F16 compounds over 22 layers even with the exact tail. The
+NPU is strictly dominated by the CPU path; the graphs are not deployed.
 Dynamic-shape `-1` dims in the ModelDef are rejected by the compiler (build
 status 1, with and without `DynamicShapeConfig`).
 
@@ -161,7 +166,7 @@ or data changes.
 | what | number | source |
 |---|---|---|
 | served fraction | **every type except `expr`** (the risk-tiered architecture); the tip body 15/15+ non-formula questions, a show-heavy chart body 3/3 (previously ~0) | run log |
-| per type (argmax vs cloud, 529 pairs) | does 100% (n=11), steps 100% (n=7), unit 67% (n=18), asked 83% (run-log, n=121), theme 51% (n=45), written 70%, widget 47–71%, show 56–72%, arg 47%, expr 9% — the fixture pairs' argmax rates run below the run-log pairs, so ranges | run log + fixtures |
+| per type (clean test set, 454 pairs) | asked/steps/written 100%, theme 90%, within 88%, widget 83%, show 74%, whose 67%, expr 40% — the in-sample tables overstate (memorization); the clean set is the honest measure | clean-data refit |
 | CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
 | CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
@@ -221,23 +226,27 @@ splits overstate once the models memorize):
    increment beyond 1093): the one proven breakthrough came at the 527→1093
    doubling; another full doubling might buy the next step or confirm
    saturation.
-4. **Decision cache** (§5.C) for refine flows that re-ask settled questions.
 
-## 5. Expected target after the optimizations (targets, contingent on 4.1)
+(Measured and closed along the way: the §5.C decision cache — 0.5%
+within-run re-asks, the refine flow re-asks nothing; the per-type
+temperatures — overfit; the batch-16/pool/SDOT speed levers — neutral or
+worse; the expr validation gate — no independent ground truth to check
+against.)
 
-- **Served fraction**: 22% at the global threshold, 40–74% with the per-type
-  thresholds today → 70–90%+ — *contingent on more data then retraining*: the
-  types whose post-training agreement clears 90% per-type. With the hard tier
-  shrinking per type, the cloud half becomes the exception, then the offline
-  fallback.
-- **Latency**: with the NPU drift fixed (its measured 4× batched speedup) or
-  kernels, 6–15 s/q → **1–2 s/q**; a 20-question body goes from ~1.5–5 min to
-  ~20–40 s. Full cloud-speed parity (~0.3 s/q over the whole body) needs a
-  ~20–50× speedup, which likely requires a distilled or smaller-encoder
-  decision model — the encoder is the cost — not kernels alone.
-- **Quality bar**: unchanged — ≥90–94% agreement with the cloud on every
-  served type; below that, generated apps break, which is the point of the
-  calibration gate.
+## 5. Where the targets landed (measured, 2026-12-04)
+
+- **Served fraction**: the target is essentially met — every type except
+  `expr` serves locally (the risk tier); the cloud half *is* the exception
+  now (the formula tier). The remaining question is `expr`'s model quality,
+  not the routing.
+- **Latency**: 1.4 s/q, unchanged — the CPU ceiling is measured (the
+  encoder is 92% of the forward, the kernel is ggml-parity, the NPU is
+  parity-not-speed). The 1-2 s/q target landed as-is; beyond it needs the
+  OS-team precision answer or a smaller-encoder decision model.
+- **Quality bar**: the calibration gate's real-world precision is 77-80%
+  clean (the in-sample 90%+ overstates); the risk tier trades accuracy for
+  localness on the cosmetic types by design — the apps compile and run, the
+  presentation occasionally differs from the cloud's pick.
 - **Offline**: the composition path needs no cloud Jev once the served
   fraction covers a body; full offline generation additionally needs the
   on-phone writer mode (MODE_LOCAL, already in the app, not evaluated here).
@@ -277,17 +286,19 @@ splits overstate once the models memorize):
   used by the runner; first-use build costs ~2–3 s plus ~4–7 s init (doc).
 
 **Hardware team.**
-- Kirin-class NPU with F16 (verified working on the Kirin 9030 Pro; the docs'
-  raw measurements are 9030-class). Effective NPU throughput ~15–20 GFLOPS at
-  the fixed shape is the measured ceiling (doc); the batched generation
-  speedup measured on this phone is ~4× over candle.
+- Kirin-class NPU with F16 (verified working on the Kirin 9030 Pro). The
+  raw-forward advantage does not translate: the batched CPU path matches the
+  NPU at this shape, and the F16 drift (9.6 logits over 22 layers, encoder
+  included) closes it for serving. What would reopen it: an FP32-honoring
+  precision mode or an F16 within the calibration margin.
 - Footprint: CPU-only build 284 MB HAP. NPU build **569 MB signed HAP** plus
   a 271 MB graph copy in `filesDir` (plus the compiled-graph cache), i.e.
   ~0.85 GB of device storage in the current packaging — the weights ship
   twice by design (Q4 in the `.so` for CPU, F16 in the graph for the NPU),
   and the `filesDir` copy could be elided with a direct rawfile path.
-- CPU SIMD headroom for the kernel path: candle's Q4 runs ~4 GFLOPS effective
-  here; llama.cpp-grade K-quant kernels are the reference for ~4×.
+- CPU SIMD: candle's Q4 dot is ggml-parity NEON — the measured per-core rate
+  is the practical ceiling at this shape; no kernel headroom was found (the
+  SDOT + unroll experiment measured neutral).
 
 Nothing exotic is required — the gaps are model training and precision/kernel
 engineering, not missing platform capability on the engineering phone.

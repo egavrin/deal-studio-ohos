@@ -106,6 +106,22 @@ logs before trusting per-type thresholds.
     python tools/local-jev/eval/graph-bisect.py <bundle> <body.json> <batched.pb> 2
     ```
 
+13. **`head-finetune.py`** — the fine-tune trainer: the exact torch port of
+    the model (0.0000 parity with the numpy reference), training the head and
+    (with `--unfreeze N`) the last N encoder layers against the *serving*
+    weights. `--wd` for weight decay, `--epochs/--lr/--encoder-lr` for the
+    schedule; best-epoch selection on the stratified val split.
+14. **`bundle-refit.py`** — the per-type threshold fit for any exported
+    bundle over the recorded pairs: offline logits through the exact
+    reference, the same 90% agreement target as `runlog-calibrate.py`.
+15. **`fixture-to-runlog.py`** — converts the compose fixtures into
+    run-log-shaped records so the trainer can use the 72 free pairs.
+
+The deploy instrument: the **clean test set** — evaluate a model only on
+records made *after* its training (`head-finetune.py`'s val split is
+in-sample and overstates once the models memorize). The experiments that
+established this are in `docs/local-jev/host-eval.md`.
+
 12. **`fixture-pairs.py`** — free labelled data for the refit: computes the
     local model's per-option logits for the compose fixtures offline (the
     numpy reference matches candle to 0.03-0.1) and pairs them with the

@@ -289,8 +289,9 @@ The pre-fix "97.0 s vs 94.1 s" generation comparison was candle-vs-candle and
 is retracted. The 2026-11-27 doc's `−0.003` confidence drift does not
 reproduce with these graphs; the author's measurements were taken with their
 own (warm-cache, attn_norm-correct) generation. One of their numbers does now
-reproduce cleanly from this graph: the **~4× batched speedup** (26–27 s vs
-~94 s on the 19-question generation, measured in the pinning section below —
+reproduce cleanly from this graph: the speedup vs the *pre-batching* CPU
+(26–27 s vs 94 s on the 19-question generation, measured in the pinning
+section below — corrected 2026-12-04: the batched CPU matches the NPU —
 with a stale pre-fix graph accidentally re-landed on the phone, which is what
 made the NPU path run). The `−0.003` remains unexplained; it may describe the
 author's graph, or an earlier runtime.
@@ -315,11 +316,14 @@ path are invisible to the process — an earlier "A/B" had tested off-vs-off.)
 Also cleared up this evening: a stale pre-fix NPU graph had re-landed on the
 phone, so the evening's 26–27 s tip generations were the **NPU path** (its
 compiled-graph cache restored, buildlog "compiled and ready"). Read against
-the CPU-only 11-28 baseline (~94 s for the same body), that is the **NPU
-running ~4× faster than candle on the real batched path** — matching the
+the CPU-only 11-28 baseline (~94 s for the same body), that is the NPU
+running faster than *that pre-batching* candle path — matching the
 author's raw-forward claim — while the 3-question spike (single-question
-groups padded to the fixed 8×192 bucket) runs 4–5× slower. The NPU's speed is
-real; what blocks serving on it is the F16 tail drift, not the throughput.
+groups padded to the fixed 8×192 bucket) runs 4–5× slower. **Correction
+(2026-12-04)**: the batched candle path also runs 26-27 s — the NPU holds
+*parity*, not a 4× lead, and the encoder-split experiment (the last entry
+in this log) closed it definitively. What blocks serving is the F16 drift
+(and the speed premise dissolved with the correction).
 
 ## The moment/list watch closes; the decision cache measures empty (2026-12-01)
 
