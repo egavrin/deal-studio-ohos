@@ -660,3 +660,13 @@ answers -- and the graph is removed; the CPU path serves.
 What WOULD change the verdict (the OS-team list, unchanged): an FP32-
 honoring precision mode that actually applies, or an F16 tail/encoder whose
 drift stays within the calibration margin. Both are platform questions.
+
+## The comprehensive comparison tables (2026-12-07)
+
+The same-prompt A/B (hybrid vs all-cloud, one body) and the recorded-run
+distributions, consolidated in `README.md` §7 and the 2026-12-07 slides:
+one request = one body (~19 q): local ~27 s (1.4 s/q batched) vs cloud ~3 s
+(0.14-0.25 s/q); the mixed real workload (78 local calls, 73 cloud calls)
+3.67 s/q vs 0.24 s/q; the E2E A/B 56 s vs 5 s with 39/40 apps compiled
+across 40 real generations; tokens 4,871/327 (with 1,280 cache-hit) vs
+8,174/365; ~$0.0004-0.0007 saved per generation.

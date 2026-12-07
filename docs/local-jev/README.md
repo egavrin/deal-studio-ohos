@@ -303,7 +303,51 @@ against.)
 Nothing exotic is required — the gaps are model training and precision/kernel
 engineering, not missing platform capability on the engineering phone.
 
-## 7. Reproducing everything
+## 7. The comprehensive local-vs-cloud comparison (2026-12-07)
+
+All numbers from the recorded real runs (240 records); the A/B rows from the
+same prompt, same body, hybrid vs all-cloud.
+
+### Processing time
+
+| metric | local Jev | cloud Jev |
+|---|---|---|
+| one request = one body (~19 q) | ~27 s (batched, 1.4 s/q) | ~3 s (0.14–0.25 s/q) |
+| mixed real workload (78 calls, refines incl., 1–47 q) | median 25.8 s, 3.67 s/q, max 179 s | median 0.7 s, 0.24 s/q, max 5.8 s |
+| the gap | ~6x batched / ~15x mixed | — |
+| where the time goes | 92% the 22-layer encoder (the measured CPU ceiling) | network + cloud inference |
+
+### Correctness (agreement with the cloud's pick, clean held-out data)
+
+| asked/steps/written | theme | within/widget | show | whose/ready/real_data | expr (cloud tier) | aggregate served |
+|---|---|---|---|---|---|---|
+| 100% | 90% | 88%/83% | 74% | 67/29/36% | 40% | 74% |
+
+The cloud is the reference by definition; the local campaign's arc: clean
+argmax 39% -> 63-79% over four fine-tune rounds, the optimum at 1093 pairs.
+
+### E2E pipeline — real mini-app generation
+
+| measure | hybrid (local Jev) | all-cloud Jev |
+|---|---|---|
+| elapsed, same prompt (A/B) | 56 s | 5 s |
+| median elapsed (40 real generations) | 67 s (1–270 s) | ~18 s (early-record average) |
+| apps compiled & rendered | 39/40 (98%) — the risk-tier differences are presentation, not failures | the reference |
+| input tokens / generation | 4 871 (incl. 1 280 cache-hit) | 8 174 |
+| output tokens / generation | 327 | 365 |
+| API cost / generation | ~$0.0004–0.0007 saved | — |
+| decisions on-device | 80% (every type except expr) | 0% |
+| offline | yes, except the formula tier | no |
+
+The one-line reading: the local Jev answers a whole body per request at ~27 s
+vs the cloud's ~3 s (the measured CPU ceiling), agrees on 74% of served
+questions (100% on the mechanical types), and in the real pipeline trades
+~50 s of generation latency for 40% of the input tokens, 80% decision
+coverage, offline capability, and zero marginal cost — while the formula
+questions (the token-heaviest, break-the-app kind) deliberately stay on the
+cloud.
+
+## 8. Reproducing everything
 
 ```sh
 # bundle (checkpoint -> Q4, ~678 MB download, 216 MB bundle)
