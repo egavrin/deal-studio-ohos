@@ -262,6 +262,8 @@ def main():
                     help='unfreeze the last N encoder layers (0 = head only)')
     ap.add_argument('--encoder-lr', type=float, default=1e-5,
                     help='LR for the unfrozen encoder layers (the head keeps --lr)')
+    ap.add_argument('--wd', type=float, default=0.01,
+                    help='AdamW weight decay')
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--out', help='write the fine-tuned head tensors as safetensors')
     args = ap.parse_args()
@@ -394,7 +396,7 @@ def main():
     groups = [{'params': head_params, 'lr': args.lr}]
     if enc_params:
         groups.append({'params': enc_params, 'lr': args.encoder_lr})
-    opt = torch.optim.AdamW(groups, weight_decay=0.01)
+    opt = torch.optim.AdamW(groups, weight_decay=args.wd)
     order = sorted(train_idx)
     total_steps = max(1, args.epochs * len(order))
     warmup = max(1, total_steps // 10)
