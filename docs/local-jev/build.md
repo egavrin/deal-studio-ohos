@@ -107,7 +107,10 @@ option are both bit-identical no-ops on device. What would reopen it: an
 FP32-honoring precision mode that actually applies, or an F16 within the
 calibration margin -- both OS-team questions.
 
-## Status (host-validated 2026-11-23; serving on-device 2026-11-24)
+## Build history (the 11-23/24 bring-up log — read as history)
+
+The current serving state is in `README.md` (the risk-tiered architecture,
+the fine-tuned bundle); what follows is the dated bring-up record.
 
 - **Candle cross-compiles for aarch64-ohos** — `liblocal_jev.a`.
 - **The NAPI integrates** — `liblocaljev.so` links and the HAP builds with **0 diagnostics**.

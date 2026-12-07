@@ -32,24 +32,80 @@ Kirin 9010). Targets are labelled as targets.
 
 ---
 
-## 1. What has been achieved
+## 1. The architecture — what serves today
+
+**The risk-tiered serving.** The Jev questions split by what a wrong pick
+costs: the *breaking* types (`expr`'s formula, `steps`' math chain, the
+input-flow types) break the app; the *cosmetic* types (`theme`, `show`,
+`whose`, `widget`, ...) change the look or the wording — the app still
+compiles and runs. The deployed manifest gates the breaking types at their
+fitted thresholds and serves the cosmetic types unconditionally (threshold
+0.0 = serve regardless of confidence, a semantics the engine's calibration
+validation accepts):
+
+```text
+gated (breaking):    asked/arg/steps/does/moment 0.50
+always-local:        widget, theme, show, whose, ready, real_data, effect,
+                     list, unit, countdown, covers, section1/2, need,
+                     blocking, within, written
+cloud tier:          expr (the formula — wrong pick is wrong math)
+```
+
+Validated by the clean-data refit (454 genuinely held-out pairs):
+`asked`/`steps`/`written` 100% clean argmax, `theme` 90%, `within` 88%,
+`widget` 83%, `show` 74% — the always-serve choices hold on fresh data. On
+a typical generation the tip body answers **15/15+ non-formula questions
+locally**; show-heavy chart bodies answer 3/3 (previously ~0). The cloud
+Jev's remaining role is the formula tier plus rare gated declines.
+
+**Pipeline integration.** The composer's `askJev` routes through
+`askJevViaLocal`: the easy half (every non-`expr` question) goes to the
+local model, the `expr` hard tier to the cloud (`does` and `show` left the
+tier during the campaign), the cloud batch runs concurrently with the local
+forward, and declined questions fall back per-question with no holes.
+Over-budget bodies (the engine caps one call at 8 192 tokens, checked
+before any inference) are split in halves and merged, so big sketches still
+get local answers. Structural edits ride the same route (`selectEdit` →
+`askJev`), so refine flows are answered on-device first too. Settings
+separates the *on-device decision model* switch from the *answer source*
+(TypeSafe Jev / Cloud model / On-device selector). The hybrid's cloud half
+goes through the shared `VeraSelector` transport with `cloudOnly`, so it
+never uses the local selector.
+
+**Data and metrics.** Every local call is a `SelectorCall`: wall time,
+questions asked/answered, per-type served counts, $0 API cost, zero HTTP —
+in the Metrics tab, the overlap-aware stage chart, and the run log.
+`--ps jevLocalLog 1` (dev, trusted native callers only) records each call's
+body and reply with the model's **raw per-option logits** beside the
+answers the selected source gave — including a `local-diagnostic` pass over
+the hard tier, so the refit dataset covers every question of a run, and
+`fixture-pairs.py` adds 43 free labelled pairs from the host fixtures.
+
+**Deployment.** The Rust/Candle runner cross-compiles for
+`aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (233 MB with
+the bundle embedded; 284 MB system-signed HAP), behind a unified NAPI shared
+with the local selector. Installed in place on the engineering phone and
+verified end to end. Without an archive, the same build is a 17 MB stub
+(doc) that answers nothing and the route falls back to the cloud.
+
+## 2. The model and its calibration
 
 **Model.** [Laya Multilingual](https://huggingface.co/convaiinnovations/laya-multilingual)
 @ `1720e3e3` — mmBERT-base (ModernBertForMaskedLM, 22 layers, hidden 768, 12
 heads, vocab 256 000), fine-tuned with RLCD for the Jev decision task
 (one `choice`/`noul` question per screen decision, options as criteria);
 Apache-2.0 per this repo's pinned-checkpoint reference. Selected over openJev
-because openJev shares Laya's encoder: **FLOPs parity, so a smaller model is a
-bundle-size option, not a speed option** (`replacement-analysis.md` §7.6).
+because openJev shares Laya's encoder: **FLOPs parity, so a smaller model is
+a bundle-size option, not a speed option** (`replacement-analysis.md` §7.6).
 Quantized to a 216 MB bundle — Candle Q4_0 token embeddings and encoder
 projections, F16 decision matrices, other tensors F32 — by `laya-export.py`,
 with the manifest hashing every asset.
 
 **Calibration.** Serving is gated by the bundle manifest's calibration: a
 global fit (temperature T\*=2.2, min_confidence 0.71, 94.4% in-sample
-agreement) plus per-type min_confidence overrides in `calibration.types` (the
-question key's prefix before its first dot) — where 0.0 means serve the type
-regardless of confidence (the risk-tiered semantics below).
+agreement) plus per-type min_confidence overrides in `calibration.types`
+(the question key's prefix before its first dot) — where 0.0 means serve the
+type regardless of confidence (the risk-tiered semantics above).
 
 **The fine-tune campaign (2026-12-01..03).** Four training passes on the
 cloud-labelled recorded pairs, all against the *serving* weights
@@ -65,103 +121,35 @@ training — the in-sample splits overstate once the models memorize; the
 in-sample refit claimed `expr` 66% while fresh data read 28-45%).
 **On-device: the tip body went 4/19 → 15/15+ non-formula questions local.**
 
-**The risk-tiered serving (2026-12-03).** The questions split by what a
-wrong pick costs: the *breaking* types (`expr`'s formula, `steps`' math
-chain, the input-flow types) break the app; the *cosmetic* types (`theme`,
-`show`, `whose`, `widget`, ...) change the look or the wording — the app
-still compiles and runs. The deployed manifest gates the breaking types at
-their fitted thresholds and serves the cosmetic types unconditionally
-(threshold 0.0 = serve regardless of confidence, a semantics the engine's
-calibration validation accepts):
+## 3. The NPU — measured, closed
 
-```text
-gated (breaking):    asked/arg/steps/does/moment 0.50
-always-local:        widget, theme, show, whose, ready, real_data, effect,
-                     list, unit, countdown, covers, section1/2, need,
-                     blocking, within, written
-cloud tier:          expr (the formula — wrong pick is wrong math)
-```
+A HiAI C-API graph for the model (`hiai-gen.py --batched 8 --seq 192`) was
+built, debugged, and closed by measurement. Two real platform bugs were
+found getting it to run at all (the runtime names the element-count symbol
+`GetElementNum` where the SDK headers say `GetTotalDimNum` — the silent
+mismatch disabled the whole path; and the generator's cold-cache
+`attn_norm` probe dropped the norm on 14 of 22 layers) — both fixed, with
+a `<graph>.buildlog` recording every stage's C status.
 
-Validated by the clean-data refit (454 genuinely held-out pairs):
-`asked`/`steps`/`written` 100% clean argmax, `theme` 90%, `within` 88%,
-`widget` 83%, `show` 74% — the always-serve choices hold on fresh data (the
-in-sample threshold misses were in-sample skew). `expr` stays at 40% clean:
-its in-sample 66%/96%-served is memorization (the fresh-pairs check reads
-28-45%), and the formula type keeps the cloud tier.
+The output-tap bisect (`hiai-gen.py --tap NAME`) then measured the drift
+stage by stage: encoder layer 0 exact (0.002), the tail (final norm → type
+add → head layers) drifting 0.05 and compounding at 22 layers. F32 weight
+storage and the FP32 precision-mode build option are bit-identical no-ops
+on device — the NPU casts every Const to native F16.
 
-`show` and `does` have left the tier (the hard tier is `expr.` only — the
-formula, at coin-flip agreement). A type earns a value only when its agreement at that threshold holds
-over enough pairs — `runlog-calibrate.py` fits the table from the recorded
-runs. The watch list closed 2026-12-01: `moment` (n=14, argmax 50%) and `list` (n=10, 70%) both show the wrong-argmax signature — their confident picks disagree with the cloud too often for any honest threshold, so they are model-capability gaps (the training lever), like `arg`/`theme`/`expr`. Per-type
-*temperatures* are measured and rejected: at this dataset size they overfit (a
-50/50 split drops fitted combos to 64–78% held-out agreement).
+**The definitive closure (2026-12-04)**: the encoder-split experiment (NPU
+computes the 22 encoder layers, candle the exact tail — the split the bisect
+pointed at) measured 27.4 s steady state — parity with the *batched* CPU
+path (the earlier "~4×" was against the pre-batching 94 s CPU) — and worst
+9.6 logits of drift with 2/19 answer flips: the encoder's own F16 compounds
+over 22 layers even with the exact tail. The NPU is strictly dominated by
+the CPU path; the graphs are not deployed. Dynamic-shape `-1` dims are
+rejected by the compiler (build status 1, with and without
+`DynamicShapeConfig`). What would reopen it: an FP32-honoring precision
+mode that actually applies, or an F16 within the calibration margin — both
+OS-team questions.
 
-**Deployment, CPU (the serving path).** The Rust/Candle runner cross-compiles
-for `aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (233 MB with
-the bundle embedded; 284 MB system-signed HAP), behind a unified NAPI shared
-with the local selector. Installed in place on the engineering phone and
-verified end to end. Without an archive, the same build is a 17 MB stub (doc)
-that answers nothing and the route falls back to the cloud.
-
-**Deployment, NPU (measured, closed).** A HiAI C-API graph for the full
-22-layer model (`hiai-gen.py --batched 8 --seq 192`: 271 MB, 4 340 ops, ~6.5
-min to generate on the host) ships as a git-ignored rawfile. Two real bugs
-were found and fixed getting it to run at all on this phone: the runtime names
-the element-count symbol `HIAI_NDTensorNum`→`GetElementNum` where the code
-required `GetTotalDimNum` (the silent mismatch had disabled the whole path —
-earlier "NPU" runs were candle), and the generator's cold-cache `attn_norm`
-membership probe silently dropped the norm on 14 of 22 layers. A `<graph>.buildlog`
-now records the C status of every stage. With both fixed, measured stage by
-stage with output-tap graphs (`hiai-gen.py --tap NAME`):
-
-| tap | drift vs the reference |
-|---|---|
-| encoder layer 0 out | 0.002 — **exact** |
-| encoder layer 1 out | 0.004–0.012 |
-| final norm + type add | 0.024–0.028 |
-| head layer 0 out | 0.050–0.058 |
-
-The encoder computes exactly on the NPU; the drift concentrates in the tail
-and compounds to a margin collapse at 22 layers. F32 vs F16 weight storage and
-the FP32 precision-mode build option are both bit-identical no-ops on device —
-the NPU casts every Const to native F16. **The definitive closure
-(2026-12-04)**: the encoder-split experiment (NPU encoder, exact CPU tail)
-measured 27.4 s steady state — parity with the *batched* CPU path (the
-earlier "~4×" was against the pre-batching 94 s CPU, which batching closed
-on its own) — and worst 9.6 logits of drift with 2/19 answer flips: the
-encoder's own F16 compounds over 22 layers even with the exact tail. The
-NPU is strictly dominated by the CPU path; the graphs are not deployed.
-Dynamic-shape `-1` dims in the ModelDef are rejected by the compiler (build
-status 1, with and without `DynamicShapeConfig`).
-
-**Pipeline integration.** The composer's `askJev` routes through
-`askJevViaLocal`: the body splits into an easy half (local model) and a hard
-tier (`does.*` code reading, `expr.*` — cloud, per the fair measurements;
-`show` serves locally); the hard cloud batch runs concurrently with the local
-forward; declined questions fall back per-question with no holes; over-budget
-bodies (the engine caps one call at 8 192 tokens, checked before any
-inference) are split in halves and merged, so big sketches still get local
-answers instead of a silent 0-served bypass. Structural edits ride the same
-route (`selectEdit` → `askJev`), so refine flows are answered on-device first
-too. Settings separates the *on-device decision model* switch from the *answer
-source* (TypeSafe Jev / Cloud model / On-device selector). The hybrid's cloud
-half goes through the shared `VeraSelector` transport with `cloudOnly`, so it
-never uses the local selector.
-
-**Data and metrics.** Every local call is a `SelectorCall`: wall time,
-questions asked/answered, per-type served counts, $0 API cost, zero HTTP — in
-the Metrics tab, the overlap-aware stage chart (stages sum to the run's
-elapsed time), and the run log. `--ps jevLocalLog 1` (dev, trusted native
-callers only) records each call's body and reply with the model's **raw
-per-option logits** beside the answers the selected source gave — including a
-`local-diagnostic` pass over the hard tier, so the refit dataset covers every
-question of a run, and `fixture-pairs.py` adds 43 free labelled pairs from the
-host fixtures (offline reference logits + recorded cloud answers). The eval
-harness (`runlog-calibrate.py`, `fixture-pairs.py`, `batched-graph-check.py`,
-`graph-bisect.py`, `state-condense.py`) re-measures everything as the model
-or data changes.
-
-## 2. The data
+## 4. The data
 
 | what | number | source |
 |---|---|---|
@@ -191,7 +179,7 @@ splits overstate once the models memorize):
 - Performance-core pinning (rayon on the 10 performance cores, affinity
   verified active): no measurable gain, reverted.
 
-## 3. Current gaps
+## 5. Current gaps
 
 1. **`expr`'s model capability** (40% clean argmax, the one type still on the
    cloud tier): the formula type's in-sample numbers are memorization, its
@@ -211,7 +199,7 @@ splits overstate once the models memorize):
    clean data — the next model-side step needs a genuinely larger jump, not
    increments.
 
-## 4. Future optimizations, in dependency order
+## 6. Future optimizations, in dependency order
 
 1. **`expr`** is the only remaining cloud dependency: either its model-side
    progress (a materially bigger or differently-shaped training set for the
@@ -233,7 +221,7 @@ temperatures — overfit; the batch-16/pool/SDOT speed levers — neutral or
 worse; the expr validation gate — no independent ground truth to check
 against.)
 
-## 5. Where the targets landed (measured, 2026-12-04)
+## 7. Where the targets landed (measured, 2026-12-04)
 
 - **Served fraction**: the target is essentially met — every type except
   `expr` serves locally (the risk tier); the cloud half *is* the exception
@@ -251,7 +239,7 @@ against.)
   fraction covers a body; full offline generation additionally needs the
   on-phone writer mode (MODE_LOCAL, already in the app, not evaluated here).
 
-## 6. Requirements for the optimal result
+## 8. Requirements for the optimal result
 
 **Model team.**
 - Retraining data: ≥500–1 000 labelled pairs per weak type. The recording
@@ -303,7 +291,7 @@ against.)
 Nothing exotic is required — the gaps are model training and precision/kernel
 engineering, not missing platform capability on the engineering phone.
 
-## 7. The comprehensive local-vs-cloud comparison (2026-12-07)
+## 9. The comprehensive local-vs-cloud comparison (2026-12-07)
 
 All numbers from the recorded real runs (240 records); the A/B rows from the
 same prompt, same body, hybrid vs all-cloud.
@@ -347,7 +335,7 @@ coverage, offline capability, and zero marginal cost — while the formula
 questions (the token-heaviest, break-the-app kind) deliberately stay on the
 cloud.
 
-## 8. Reproducing everything
+## 10. Reproducing everything
 
 ```sh
 # bundle (checkpoint -> Q4, ~678 MB download, 216 MB bundle)
