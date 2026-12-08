@@ -670,3 +670,15 @@ one request = one body (~19 q): local ~27 s (1.4 s/q batched) vs cloud ~3 s
 3.67 s/q vs 0.24 s/q; the E2E A/B 56 s vs 5 s with 39/40 apps compiled
 across 40 real generations; tokens 4,871/327 (with 1,280 cache-hit) vs
 8,174/365; ~$0.0004-0.0007 saved per generation.
+
+## The host state restored; the plateau confirmed a fifth time (2026-12-08)
+
+The /tmp wipe took the bundles, the trained weights, and the cross-build
+archive (the deployed app on the phone was unaffected). Restored from
+first principles: the pinned checkpoint re-downloaded from HuggingFace, the
+base bundle re-exported (identical 216 MB), the fixture pairs rebuilt, the
+run log pulled (252 records). The ft9 retrain -- the ft6 recipe at the full
+~1600 pairs -- lands at val 68% and a 5/7 clean sample: the 1093 -> 1354 ->
+1500 -> 1600 increments all tie within split-composition variance. The
+deployed ft6 stays; the fresh `bundle-ft9` is the host-side artifact going
+forward (equivalent performer, same recipe, the newer data).
