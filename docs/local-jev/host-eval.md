@@ -706,3 +706,19 @@ boundaries. The durable home is now the repo's git-ignored `.local-jev/`
 and only the truly ephemeral scratch (the eval bodies, the fixture pairs)
 lives in /tmp. The reproduce steps in `README.md` §10 already match this
 layout.
+
+## The early-exit cascade: measured and rejected (2026-12-09)
+
+The cascade idea: the easy types might be answerable from a mid-layer tap,
+halving their encoder cost. Measured with the layer-11 forward through the
+existing (layer-22-trained) head on a recorded sample: **10% argmax vs the
+full model's 50-60%** -- the mid-layer hidden states are not answer-ready
+for this head, a 5x crater that a per-exit head might partially recover at
+the cost of a second trained head and its own calibration. The lever is
+rejected; the encoder's 22 layers are load-bearing for every question type.
+
+The speed-lever inventory after this round: the early exit (dead), the
+kernel/batch/pool family (measured neutral), the NPU (closed), the
+prefix-state layout + fine-tune-to-it (the one standing: the measured
+1.52-1.63x, awaiting the trainer-side layout implementation), and
+distillation to a half-size encoder (the bigger swing).
