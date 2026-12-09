@@ -464,12 +464,77 @@ fn dump_stage(name: &str, t: &Tensor) {
 // ModernBERT backbone
 #[derive(Clone)]
 pub struct ModernBert {
-    word_embeddings: Embedding,
+    word_embeddings: QEmbedTable,
     embedding_projection: Option<Linear>,
     norm: LayerNorm,
     layers: Vec<ModernBertLayer>,
     final_norm: LayerNorm,
     local_attention_size: usize,
+}
+
+/// The token embedding table kept in its quantized (Q4_0) form: rows are
+/// dequantized on lookup, so the 256k x 768 table costs its on-disk ~98 MB
+/// instead of the ~786 MB F32 expansion that `dequantize` would materialize.
+/// The values are identical -- the same blocks, dequantized per row -- so
+/// neither accuracy nor speed changes (the per-question row dequant is
+/// microseconds).
+#[derive(Clone)]
+struct QEmbedTable {
+    qt: Arc<candle_core::quantized::QTensor>,
+    vocab: usize,
+    width: usize,
+    /// Pre-dequantized fallback for non-Q4_0 layouts (the legacy flat Q6K).
+    fallback: Option<Tensor>,
+}
+
+/// IEEE-754 binary16 little-endian to f32: the Q4_0 block scale.
+fn f16_le_to_f32(lo: u8, hi: u8) -> f32 {
+    let bits = ((lo as u16) | ((hi as u16) << 8)) as u32;
+    let sign = if bits & 0x8000 != 0 { 1u32 << 31 } else { 0 };
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let frac = (bits & 0x3FF) as u32;
+    let value = match exp {
+        0 => (frac as f32) * 2.0f32.powi(-24),
+        31 => f32::NAN,
+        _ => ((frac as f32) / 1024.0 + 1.0) * 2.0f32.powi(exp as i32 - 15),
+    };
+    f32::from_bits(sign | (value.to_bits() & !(1u32 << 31)))
+}
+
+impl QEmbedTable {
+    fn rows(&self, ids: &[u32]) -> Result<Tensor> {
+        if let Some(fallback) = &self.fallback {
+            let ids_t = Tensor::from_vec(ids.to_vec(), (ids.len(),), &Device::Cpu)?;
+            let mut xs = ids_t.apply(&Embedding::new(fallback.clone(), self.width))?;
+            return Ok(xs.to_dtype(DType::F32)?);
+        }
+        const BLOCK_BYTES: usize = 18; // {f16 d; u8 qs[16]} = 32 values
+        let blocks_per_row = self.width / 32;
+        let data = self.qt.data()?;
+        let mut out = Vec::with_capacity(ids.len() * self.width);
+        for &id in ids {
+            let id = id as usize;
+            if id >= self.vocab {
+                candle_core::bail!("token id {id} out of range");
+            }
+            let start = id * blocks_per_row * BLOCK_BYTES;
+            let end = start + blocks_per_row * BLOCK_BYTES;
+            let bytes = &data[start..end];
+            for b in 0..blocks_per_row {
+                let block = &bytes[b * BLOCK_BYTES..(b + 1) * BLOCK_BYTES];
+                let d = f16_le_to_f32(block[0], block[1]);
+                // candle's dequantize_row_q4_0: the LOW nibbles fill the first
+                // half of the block, the HIGH nibbles the second half.
+                for j in 0..16 {
+                    out.push((((block[2 + j] & 0xF) as i8) - 8) as f32 * d);
+                }
+                for j in 0..16 {
+                    out.push((((block[2 + j] >> 4) as i8) - 8) as f32 * d);
+                }
+            }
+        }
+        Tensor::from_vec(out, (ids.len(), self.width), &Device::Cpu)
+    }
 }
 
 impl ModernBert {
@@ -497,7 +562,26 @@ impl ModernBert {
         } else {
             None
         };
-        let word_embeddings = Embedding::new(table.dequantize(vb.device())?.reshape(shape)?, width);
+        let word_embeddings = if !flat_legacy
+            && dims == [shape.0, shape.1]
+            && table.dtype() == candle_core::quantized::GgmlDType::Q4_0
+        {
+            QEmbedTable {
+                qt: table,
+                vocab: shape.0,
+                width,
+                fallback: None,
+            }
+        } else {
+            // The legacy flat layout or a non-Q4_0 table: the full F32
+            // expansion (unchanged behavior for the other formats).
+            QEmbedTable {
+                qt: table.clone(),
+                vocab: shape.0,
+                width,
+                fallback: Some(table.dequantize(vb.device())?.reshape(shape)?),
+            }
+        };
         let norm = layer_norm_no_bias(
             config.hidden_size,
             config.layer_norm_eps,
@@ -568,7 +652,12 @@ impl ModernBert {
     }
 
     fn embed(&self, xs: &Tensor) -> Result<Tensor> {
-        let mut xs = xs.apply(&self.word_embeddings)?;
+        let ids = xs.flatten_all()?.to_vec1::<u32>()?;
+        let (b, n) = xs.dims2()?;
+        let mut xs = self
+            .word_embeddings
+            .rows(&ids)?
+            .reshape((b, n, self.word_embeddings.width))?;
         if let Some(projection) = &self.embedding_projection {
             xs = xs.apply(projection)?;
         }
@@ -579,8 +668,7 @@ impl ModernBert {
     /// applies the embedding norm itself.
     pub fn embed_rows(&self, ids: &[u32]) -> Result<Vec<f32>> {
         let n = ids.len();
-        let ids_t = Tensor::from_vec(ids.to_vec(), (n,), &Device::Cpu)?;
-        let mut xs = ids_t.apply(&self.word_embeddings)?;
+        let mut xs = self.word_embeddings.rows(ids)?;
         if let Some(projection) = &self.embedding_projection {
             xs = xs.apply(projection)?;
         }
