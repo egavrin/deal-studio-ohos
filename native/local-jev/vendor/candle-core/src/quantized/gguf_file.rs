@@ -467,6 +467,37 @@ impl Content {
         })
     }
 
+    /// The zero-copy tensor over a static buffer: the tensor's bytes are
+    /// sub-sliced from `buffer` (which must be the same bytes `Content::read`
+    /// parsed) and cast in place -- no allocation, no copy. The numerics are
+    /// identical to `tensor` by construction (the same bytes).
+    pub fn tensor_static(&self, buffer: &'static [u8], name: &str) -> Result<QTensor> {
+        let tensor_info = match self.tensor_infos.get(name) {
+            Some(tensor_info) => tensor_info,
+            None => crate::bail!("cannot find tensor info for {name}"),
+        };
+        let tensor_elems = tensor_info.shape.elem_count();
+        let block_size = tensor_info.ggml_dtype.block_size();
+        if !tensor_elems.is_multiple_of(block_size) {
+            crate::bail!(
+                "the number of elements {tensor_elems} is not divisible by the block size {block_size}"
+            )
+        }
+        let size_in_bytes = tensor_elems / block_size * tensor_info.ggml_dtype.type_size();
+        let start = (self.tensor_data_offset + tensor_info.offset) as usize;
+        let end = start + size_in_bytes;
+        if end > buffer.len() {
+            crate::bail!("tensor {name} is out of bounds of the static buffer");
+        }
+        // Safety: the sub-slice of a 'static buffer stays 'static; the blocks
+        // are repr(C) POD and the cast is checked by the length arithmetic
+        // above (size_in_bytes is a multiple of the block size).
+        let data: &'static [u8] = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().add(start), size_in_bytes)
+        };
+        QTensor::from_static(tensor_info.ggml_dtype, data, tensor_info.shape.dims().to_vec())
+    }
+
     pub fn tensor<R: std::io::Seek + std::io::Read>(
         &self,
         reader: &mut R,

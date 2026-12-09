@@ -342,17 +342,21 @@ cloud.
 | resource | value | note |
 |---|---|---|
 | RAM, idle (app started, model not yet run) | **181 MB** RSS | the shell + the UI; the engine loads lazily |
-| RAM, during inference | **917 MB** peak RSS | the Q4 weights + the activation working set |
-| RAM, after a generation | **834 MB** resident | the quantized weights stay; activations freed |
+| RAM, during inference | **~754 MB** peak RSS | the activation working set over the borrowed weights |
+| RAM, after a generation | **656 MB** resident | the weights borrow the .so's pages; activations freed |
 | CPU during the local call | **688%** (6.9 of 14 cores) | the rayon pool across the mid+big clusters |
 | threads | 70 | the pool + the runtime |
 
-*(2026-12-09, after `QEmbedTable`)*: the token embedding table no longer
-expands to F32 — it stays Q4_0 (~98 MB) with rows dequantized on lookup,
-bit-exact. The peak dropped from the pre-optimization **1.64 GB / 1.52 GB
-resident** to the numbers above: the ~786 MB embedding expansion is gone,
-free. The remaining resident set is the Q4 tensors, the head/scorer, and
-the runtime.
+*(2026-12-09, after `QEmbedTable` + the zero-copy static load)*: two
+changes, each bit-exact. First, the token embedding table no longer expands
+to F32 — it stays Q4_0 with rows dequantized on lookup (the ~786 MB
+expansion eliminated). Second, the gguf weight tensors borrow the `.so`'s
+static pages (`StaticBlocks` in the vendored candle, `VarBuilder::
+from_gguf_static`) instead of being copied into the heap — the ~198 MB of
+block copies eliminated. Together: **1.64 GB / 1.52 GB → 754 MB peak / 656
+MB resident** (a 55% reduction), with the `.so`'s 207 MB file-backed and
+reclaimable. The remaining anonymous ~200 MB is the tokenizer, the small
+dequantized tensors, and the runtime.
 
 The w/o comparison (the same app, `jevLocal 0`, the model never loads —
 identical sampling, same prompt):
@@ -360,8 +364,8 @@ identical sampling, same prompt):
 | measure | with the local Jev | without (all-cloud) |
 |---|---|---|
 | RAM, idle | 185 MB | 185 MB (identical — lazy load) |
-| RAM, during a generation | **917 MB** (was 1.64 GB pre-QEmbedTable) | **353 MB** |
-| RAM, resident after | **834 MB** (was 1.52 GB) | 299 MB |
+| RAM, during a generation | **754 MB** (was 1.64 GB pre-optimization) | **353 MB** |
+| RAM, resident after | **656 MB** (was 1.52 GB) | 299 MB |
 | CPU, during a generation | **688%** (6.9 cores) | **30%** (~1 core, network-bound) |
 | ROM: `liblocaljev.so` | 232 MB | 17 MB (the stub build) |
 
@@ -429,10 +433,12 @@ weights are already in the .so's pages) — a candle integration item.
    ~10x the current volume, or a stronger base model.
 
 **Device optimization (CPU)**
-4. The zero-copy Q4 load: `QEmbedTable` removed the embedding expansion
-   (the 1.64 GB peak is now 917 MB); the remaining step is loading the Q4
-   projection blocks without the gguf parse's anonymous copies — toward the
-   ~300 MB class.
+4. ~~The zero-copy Q4 load~~ **done** (2026-12-09): `QEmbedTable` removed
+   the embedding expansion and `StaticBlocks` removed the gguf parse's
+   weight copies — the peak is 754 MB and the resident 656 MB (from
+   1.64/1.52 GB), bit-exact. The remaining RAM is the tokenizer, the small
+   dequantized tensors, and the runtime; the next step would be the
+   tokenizer's parse (~35 MB) and the in_proj dequantization.
 5. The int4-native dot (SDOT was neutral because the dequant overhead
    dominates; a fused dequant-dot is the real kernel project).
 

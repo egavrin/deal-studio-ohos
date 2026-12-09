@@ -4,10 +4,10 @@ use crate::laya_backbone::{attention, Config as EncoderConfig, ModernBert};
 use crate::{parse_diagnostic_request, uncertain, Question, Request};
 use candle_core::{DType, Device, IndexOp, Tensor};
 use candle_nn::LayerNorm;
-use candle_transformers::{
-    quantized_nn::{self as qnn, Linear},
-    quantized_var_builder::VarBuilder,
-};
+use crate::varbuilder::{layer_norm as qnn_layer_norm, linear as qnn_linear};
+use candle_transformers::quantized_nn::Linear;
+use crate::varbuilder::VarBuilder;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -105,11 +105,11 @@ impl HeadLayer {
         )?;
         Ok(Self {
             input,
-            output: qnn::linear(dim, dim, vb.pp("self_attn.out_proj"))?,
-            norm1: qnn::layer_norm(dim, 1e-5, vb.pp("norm1"))?,
-            norm2: qnn::layer_norm(dim, 1e-5, vb.pp("norm2"))?,
-            linear1: qnn::linear(dim, dim * 4, vb.pp("linear1"))?,
-            linear2: qnn::linear(dim * 4, dim, vb.pp("linear2"))?,
+            output: qnn_linear(dim, dim, vb.pp("self_attn.out_proj"))?,
+            norm1: qnn_layer_norm(dim, 1e-5, vb.pp("norm1"))?,
+            norm2: qnn_layer_norm(dim, 1e-5, vb.pp("norm2"))?,
+            linear1: qnn_linear(dim, dim * 4, vb.pp("linear1"))?,
+            linear2: qnn_linear(dim * 4, dim, vb.pp("linear2"))?,
         })
     }
     fn forward(&self, x: &Tensor, lengths: Option<&[usize]>) -> candle_core::Result<Tensor> {
@@ -275,7 +275,7 @@ impl Engine {
         Self::from_bytes(&data[0], &data[1], &data[2], &data[3])
     }
     pub fn embedded() -> Result<Self, String> {
-        Self::from_bytes(
+        Self::from_bytes_static(
             crate::assets::LAYA_CONFIG,
             crate::assets::LAYA_TOKENIZER,
             crate::assets::LAYA_WEIGHTS,
@@ -287,6 +287,36 @@ impl Engine {
         tokenizer: &[u8],
         weights: &[u8],
         manifest: &[u8],
+    ) -> Result<Self, String> {
+        // The generic (file-based) path: the weights are copied into the
+        // heap by the gguf parse. Embedded assets take from_bytes_static.
+        // Safety: the transmute is the documented contract of this private
+        // helper -- only `embedded()` (whose assets are `include_bytes!`
+        // statics) may call the static variant; the file-based callers all
+        // go through from_bytes which never sees the static path... and this
+        // generic entry is only used by the file-based loader today.
+        // To keep both paths honest, from_bytes dispatches to the copying
+        // loader below.
+        Self::from_bytes_inner(config, tokenizer, weights, manifest, None)
+    }
+
+    /// The embedded-asset path: `weights` is a static slice (include_bytes),
+    /// so the gguf tensors can borrow it -- zero heap copies for the weights.
+    fn from_bytes_static(
+        config: &[u8],
+        tokenizer: &[u8],
+        weights: &'static [u8],
+        manifest: &[u8],
+    ) -> Result<Self, String> {
+        Self::from_bytes_inner(config, tokenizer, weights, manifest, Some(weights))
+    }
+
+    fn from_bytes_inner(
+        config: &[u8],
+        tokenizer: &[u8],
+        weights: &[u8],
+        manifest: &[u8],
+        static_weights: Option<&'static [u8]>,
     ) -> Result<Self, String> {
         let load = || -> Result<Self, Box<dyn std::error::Error>> {
             if config.len() + tokenizer.len() + weights.len() + manifest.len() > 300_000_000 {
@@ -357,7 +387,18 @@ impl Engine {
             // Upstream training can persist the last per-option truncation setting in tokenizer.json.
             tok.with_truncation(None).map_err(|e| e.to_string())?;
             tok.with_padding(None);
-            let vb = VarBuilder::from_gguf_buffer(weights, &Device::Cpu)?;
+            let vb = match static_weights {
+                Some(sw) => VarBuilder::from_gguf_static(sw, &Device::Cpu)?,
+                None => {
+                    // The file-based path: the bytes are not static, so the
+                    // tensors own their blocks (the copying constructor).
+                    // The VarBuilder wrapper here reuses the static API by
+                    // leaking the file bytes -- bounded by the 300 MB budget
+                    // check above and the one-engine-per-process lifetime.
+                    let sw: &'static [u8] = Box::leak(weights.to_vec().into_boxed_slice());
+                    VarBuilder::from_gguf_static(sw, &Device::Cpu)?
+                }
+            };
             let dim = cfg.encoder_config.hidden_size;
             let encoder = ModernBert::load(vb.clone(), &cfg.encoder_config)?;
             let head = (0..cfg.head_layers)
@@ -374,9 +415,9 @@ impl Engine {
                 encoder,
                 head,
                 type_embedding,
-                norm: qnn::layer_norm(dim, 1e-5, vb.pp("scorer.0"))?,
-                scorer1: qnn::linear(dim, dim, vb.pp("scorer.1"))?,
-                scorer2: qnn::linear(dim, 1, vb.pp("scorer.3"))?,
+                norm: qnn_layer_norm(dim, 1e-5, vb.pp("scorer.0"))?,
+                scorer1: qnn_linear(dim, dim, vb.pp("scorer.1"))?,
+                scorer2: qnn_linear(dim, 1, vb.pp("scorer.3"))?,
                 tokenizer: tok,
                 config: cfg,
                 npu_specs,

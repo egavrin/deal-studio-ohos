@@ -3,8 +3,9 @@
 // Uses Candle quantized matrix products and the checkpoint's two RoPE bases.
 use candle_core::{DType, Device, Result, Tensor, D};
 use candle_nn::{ops::softmax, Embedding, LayerNorm, Module};
-use candle_transformers::quantized_nn::{layer_norm_no_bias, linear_no_bias, Linear};
-use candle_transformers::quantized_var_builder::VarBuilder;
+use crate::varbuilder::{layer_norm_no_bias, linear_no_bias};
+use candle_transformers::quantized_nn::Linear;
+use crate::varbuilder::VarBuilder;
 use serde::Deserialize;
 
 use core::f32;

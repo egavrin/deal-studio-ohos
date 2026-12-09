@@ -16,6 +16,8 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock},
 };
 use tokenizers::Tokenizer;
+mod varbuilder;
+
 mod assets {
     include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 }

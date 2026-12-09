@@ -335,6 +335,38 @@ impl GgmlDType {
         }
     }
 
+    /// Zero-copy storage over a static byte buffer: the blocks are cast in
+    /// place, no allocation. The buffer must outlive the tensor (the asset
+    /// pages of the binary do).
+    pub fn from_static(&self, data: &'static [u8]) -> Box<dyn QuantizedType> {
+        fn sb<T: k_quants::GgmlType + Send + Sync + 'static>(data: &'static [u8]) -> Box<dyn QuantizedType> {
+            let blocks = unsafe {
+                std::slice::from_raw_parts(
+                    data.as_ptr() as *const T,
+                    data.len() / core::mem::size_of::<T>(),
+                )
+            };
+            Box::new(StaticBlocks { blocks })
+        }
+        match self {
+            Self::F32 => sb::<f32>(data),
+            Self::F16 => sb::<half::f16>(data),
+            Self::Q4_0 => sb::<k_quants::BlockQ4_0>(data),
+            Self::Q4_1 => sb::<k_quants::BlockQ4_1>(data),
+            Self::Q5_0 => sb::<k_quants::BlockQ5_0>(data),
+            Self::Q5_1 => sb::<k_quants::BlockQ5_1>(data),
+            Self::Q8_0 => sb::<k_quants::BlockQ8_0>(data),
+            Self::Q8_1 => sb::<k_quants::BlockQ8_1>(data),
+            Self::Q2K => sb::<k_quants::BlockQ2K>(data),
+            Self::Q3K => sb::<k_quants::BlockQ3K>(data),
+            Self::Q4K => sb::<k_quants::BlockQ4K>(data),
+            Self::Q5K => sb::<k_quants::BlockQ5K>(data),
+            Self::Q6K => sb::<k_quants::BlockQ6K>(data),
+            Self::Q8K => sb::<k_quants::BlockQ8K>(data),
+            Self::BF16 => sb::<half::bf16>(data),
+        }
+    }
+
     pub fn from_data(&self, data: Cow<'_, [u8]>) -> Box<dyn QuantizedType> {
         match self {
             Self::F32 => Box::new(as_t_slice::<f32>(data).to_vec()),
@@ -409,6 +441,50 @@ pub trait QuantizedType: Send + Sync {
     fn size(&self) -> usize;
 }
 
+/// Blocks borrowed from a static buffer (e.g. `include_bytes!` asset pages):
+/// zero-copy storage for weights whose bytes already live in the binary.
+/// The matmul/dequantize paths are the same functions over the same bytes,
+/// so the numerics are bit-identical to the owned `Vec<T>` storage.
+pub struct StaticBlocks<T: k_quants::GgmlType + Send + Sync + 'static> {
+    blocks: &'static [T],
+}
+
+impl<T: k_quants::GgmlType + Send + Sync + 'static> QuantizedType for StaticBlocks<T> {
+    fn matmul_t(&self, mkn: (usize, usize, usize), lhs: &[f32], dst: &mut [f32]) -> Result<()> {
+        k_quants::matmul(mkn, lhs, self.blocks, dst)
+    }
+    fn matmul_t_f16(&self, mkn: (usize, usize, usize), lhs: &[f16], dst: &mut [f16]) -> Result<()> {
+        k_quants::matmul_f16(mkn, lhs, self.blocks, dst)
+    }
+    fn size(&self) -> usize {
+        self.blocks.len() * core::mem::size_of::<T>()
+    }
+    fn from_float(&mut self, _xs: &[f32]) {
+        panic!("static blocks cannot be re-quantized")
+    }
+    fn from_float_imatrix(&mut self, _xs: &[f32], _im: &[f32], _n: usize) {
+        panic!("static blocks cannot be re-quantized")
+    }
+    fn dtype(&self) -> GgmlDType {
+        T::DTYPE
+    }
+    fn block_size(&self) -> usize {
+        T::BLCK_SIZE
+    }
+    fn dequantize(&self, elem_count: usize) -> Result<CpuStorage> {
+        <Vec<T> as QuantizedType>::dequantize(
+            &self.blocks.to_vec(),
+            elem_count,
+        )
+    }
+    fn storage_size_in_bytes(&self) -> usize {
+        self.size()
+    }
+    fn as_ptr(&self) -> *const u8 {
+        self.blocks.as_ptr() as *const u8
+    }
+}
+
 impl<T: k_quants::GgmlType + Send + Sync> QuantizedType for Vec<T> {
     fn matmul_t(&self, mkn: (usize, usize, usize), lhs: &[f32], dst: &mut [f32]) -> Result<()> {
         k_quants::matmul(mkn, lhs, self.as_slice(), dst)
@@ -473,6 +549,20 @@ fn check_shape(shape: &Shape, block_size: usize) -> Result<()> {
 }
 
 impl QTensor {
+    /// A tensor whose blocks borrow a static buffer (zero-copy): the storage
+    /// cast is `from_static` and the shape check is the usual one.
+    pub fn from_static<S: Into<Shape>>(
+        dtype: GgmlDType,
+        data: &'static [u8],
+        shape: S,
+    ) -> Result<Self> {
+        let shape = shape.into();
+        let block_size = dtype.block_size();
+        check_shape(&shape, block_size)?;
+        let storage = QStorage::Cpu(dtype.from_static(data));
+        Ok(Self { storage, shape })
+    }
+
     pub fn new<S: Into<Shape>>(storage: QStorage, shape: S) -> Result<Self> {
         let shape = shape.into();
         check_shape(&shape, storage.block_size())?;
