@@ -335,7 +335,92 @@ coverage, offline capability, and zero marginal cost — while the formula
 questions (the token-heaviest, break-the-app kind) deliberately stay on the
 cloud.
 
-## 10. Reproducing everything
+## 10. On-device resources, challenges, and the forward path (2026-12-09)
+
+### The measured resource footprint (Mate 80 Pro Max)
+
+| resource | value | note |
+|---|---|---|
+| RAM, idle (app started) | **181 MB** RSS | the shell + the UI |
+| RAM, during inference | **1.6 GB** peak RSS (~850 MB Pss) | the Q4 bundle expands to F32 in memory |
+| RAM, after a generation | **1.48 GB** resident | the dequantized weights + working set stay |
+| CPU during the local call | **637%** (6.4 of 14 cores) | the rayon pool across the mid+big clusters |
+| threads | 70 | the pool + the runtime |
+| ROM: `liblocaljev.so` | **232 MB** | the bundle embedded in the library |
+| ROM: the app bundle | **298 MB** | the .so + libc++ + the other natives |
+| ROM: app data | ~252 MB | the run log, projects, state |
+| total installed | **~550 MB** | |
+
+The RAM story: candle dequantizes the Q4_0 blocks to F32 at load — the token
+embeddings alone (256k x 768 x 4 B) are ~786 MB — so the 216 MB on-flash
+bundle becomes ~1.4 GB resident. This is the price of candle's simple
+memory layout; a streaming/paged dequant (or an int4-native kernel) would
+cut it toward the on-flash size.
+
+### The key challenges (each measured, each with its verdict)
+
+1. **The encoder's compute is the wall**: 92% of the local forward, ~840
+   GFLOP per 19-question body at ~31 GFLOPS effective = the 27 s. The NEON
+   Q4 dot is ggml-parity; the kernel/batch/pool levers measured neutral;
+   the early-exit cascade cratered (10% at layer 11); the NPU is closed
+   (parity, not speed, plus F16 drift compounding through the encoder).
+2. **The formula type (`expr`) is a semantic gap**: 40% clean accuracy —
+   its errors are at the operation level (divide vs multiply vs
+   percent-of), not the combinatorics; the decomposition lever was
+   measured and rejected. It stays on the cloud tier.
+3. **The data curve is flat beyond 1093 pairs** (five increments measured)
+   at this model scale; the in-sample metrics overstate once the model
+   memorizes — the clean-test-set instrument is the only honest measure.
+4. **The F16 numerics on the NPU**: the drift compounds through the 22
+   encoder layers (9.6 logits end-to-end) even with an exact CPU tail;
+   F32 weight storage and the FP32 precision-mode option are no-ops on
+   this runtime. Reopening needs the OS answer, not more engineering
+   from our side.
+
+### The technical advantages (what the deployment buys)
+
+- **Coverage**: every question type except `expr` answers on-device; 80%
+  of fresh decisions, offline-capable except the formula tier.
+- **Zero marginal cost**: ~$0.0005/generation saved in API spend, no
+  network round-trips for the served decisions, no rate limits.
+- **The risk-tier accuracy**: 100% clean on the mechanical types, 74-90%
+  on the cosmetic ones — with the failures costing presentation
+  differences, not broken apps.
+- **The reproducible chain**: the trainer, the clean-test instrument, the
+  refit, the export, and the deploy chain — all committed; the host state
+  was rebuilt from first principles twice after /tmp wipes.
+
+### The TODO list (in order)
+
+**Model tuning**
+1. The prefix-state layout training — the one standing internal speed
+   lever (the measured 1.52-1.63x; the trainer-side layout is the work).
+2. Distillation to a 12-layer encoder — the ~2x swing, all machinery
+   exists, the quality risk is real.
+3. `expr`: a genuinely different lever — expr-rich training data at
+   ~10x the current volume, or a stronger base model.
+
+**Device optimization (CPU)**
+4. A paged/streaming dequant in candle to cut the 1.4 GB RAM toward the
+   216 MB on-flash size (the F32 expansion is the memory wall).
+5. The int4-native dot (SDOT was neutral because the dequant overhead
+   dominates; a fused dequant-dot is the real kernel project).
+
+**Device optimization (NPU) — the OS asks**
+6. An FP32-honoring precision mode that actually applies (both F32
+   weights and the mode are bit-identical no-ops today).
+7. An F16 compute whose drift stays within the calibration margin at 22
+   layers — or a documented per-op precision table.
+
+**Hardware expectations (for the next device generation)**
+8. RAM: the current footprint needs ~2 GB free for the app; a paged
+   dequant or an int4-native kernel would bring it to ~500 MB.
+9. NPU: FP32 or low-drift F16 execution for transformer encoders; the
+   current NPU's raw throughput was never the blocker.
+10. CPU: wider NEON or SME (the Kirin 9030's 14 cores at 637% utilization
+    already); the dot throughput scales with the SIMD width.
+
+## 11. Reproducing everything
 
 ```sh
 # bundle (checkpoint -> Q4, ~678 MB download, 216 MB bundle)
