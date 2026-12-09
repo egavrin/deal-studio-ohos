@@ -341,11 +341,31 @@ cloud.
 
 | resource | value | note |
 |---|---|---|
-| RAM, idle (app started) | **181 MB** RSS | the shell + the UI |
+| RAM, idle (app started, model not yet run) | **181 MB** RSS | the shell + the UI; the engine loads lazily |
 | RAM, during inference | **1.6 GB** peak RSS (~850 MB Pss) | the Q4 bundle expands to F32 in memory |
 | RAM, after a generation | **1.48 GB** resident | the dequantized weights + working set stay |
-| CPU during the local call | **637%** (6.4 of 14 cores) | the rayon pool across the mid+big clusters |
+| CPU during the local call | **688%** (6.9 of 14 cores) | the rayon pool across the mid+big clusters |
 | threads | 70 | the pool + the runtime |
+
+The w/o comparison (the same app, `jevLocal 0`, the model never loads —
+identical sampling, same prompt):
+
+| measure | with the local Jev | without (all-cloud) |
+|---|---|---|
+| RAM, idle | 185 MB | 185 MB (identical — lazy load) |
+| RAM, during a generation | **1.64 GB** | **353 MB** |
+| RAM, resident after | **1.52 GB** | 299 MB |
+| CPU, during a generation | **688%** (6.9 cores) | **30%** (~1 core, network-bound) |
+| ROM: `liblocaljev.so` | 232 MB | 17 MB (the stub build) |
+
+The local Jev's cost profile: **+1.3 GB RAM during and +1.2 GB resident**
+(the F32 expansion — the paged-dequant TODO targets this), **~23x the CPU
+utilization** (7 cores of compute vs network-bound idle), and **+215 MB
+ROM** — bought against the API spend, the offline capability, and the
+decision coverage. The generation wall-clock: the local call itself runs
+~27-39 s (the forward is the critical path) where the all-cloud path's
+selector finishes in ~3 s; the hybrid trades that latency for the local
+answers.
 | ROM: `liblocaljev.so` | **232 MB** | the bundle embedded in the library |
 | ROM: the app bundle | **298 MB** | the .so + libc++ + the other natives |
 | ROM: app data | ~252 MB | the run log, projects, state |
