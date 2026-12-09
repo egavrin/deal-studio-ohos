@@ -14,7 +14,7 @@ import { BlockRequest, BlockFill } from '../SectionFill'
 import { CustomResult } from './AgentCustom'
 import { writeHole } from './AgentHole'
 import { AgentQuestion, Asked, PersonAnswer, askBlocking } from './AgentQuestions'
-import { Replaced, inputsOnlyForCustom, composePlanEnabled, provisionalProgram, sketchPlan, assembleProgram, screenPlan, partCount, customInputs, partsContract, dropProvided, ComposeResult, Composition, Sketch, SketchInput } from '../VeraCompose'
+import { Replaced, inputsOnlyForCustom, composePlanEnabled, provisionalProgram, sketchPlan, assembleProgram, screenPlan, partCount, customInputs, partsContract, dropProvided, formulaNamesId, ComposeResult, Composition, Sketch, SketchInput } from '../VeraCompose'
 import { ScreenPlan, PlanSlot, PlanComponent, assemblePlan, FILL_BLOCK, FILL_PART, FILL_REPORTED } from '../ScreenPlan'
 import { compileVeraSource } from '../VeraCompiler'
 import { Repaired, settleProgram } from './AgentRepair'
@@ -22,7 +22,7 @@ import { FragmentSpec } from '../VeraTemplates'
 import { buildSlotRequest, readSlotValues, specsOf } from '../VeraSectionCompose'
 import { buttonsOnScreen, claimsDone, claimsUndone, putBack } from './AgentClaims'
 import { composeNeeds } from '../NeedsChoose'
-import { NEED_ACTION, NEED_LIVE } from '../NeedsPlan'
+import { NEED_ACTION, NEED_FIGURE, NEED_LIVE, Need } from '../NeedsPlan'
 import { AlignResult, alignCandidates, alignIsEnabled, alignLeftovers } from './AgentAlign'
 import { Composition as ScreenRecord, compositionFromPlan, rebuilds } from '../VeraComposition'
 import { holeBodiesBySlot } from '../VeraHoles'
@@ -183,7 +183,17 @@ export async function runAgent(request: AgentRequest, host: AgentHost): Promise<
     plan.prompt = request.prompt
     plan.globals.set('__HEADER_STYLE__', 'none')
     plan.globals.set('__TITLE__', typeof app.base['title'] === 'string' ? app.base['title'] as string : 'App')
-    for (let n of app.needs) { plan.addToWrite(n.id, n.words, n.type === NEED_ACTION || n.type === NEED_LIVE) }
+    // A figure over a live figure, directly or through a figure before it, is looked up as any other need (PlanSlot.worked).
+    let idOf = (n: Need): string => typeof n.raw['id'] === 'string' ? n.raw['id'] as string : ''
+    let live: string[] = app.needs.filter((n: Need): boolean => n.type === NEED_LIVE).map(idOf).filter((id: string): boolean => id.length > 0)
+    for (let n of app.needs) {
+      let raw = n.raw['formula']
+      let formula = typeof raw === 'string' ? (raw as string).trim() : ''
+      let readsLive = live.some((l: string): boolean => formulaNamesId(formula, l))
+      if (n.type === NEED_FIGURE && readsLive && idOf(n).length > 0) { live.push(idOf(n)) }
+      plan.addToWrite(n.id, n.words, n.type === NEED_ACTION || n.type === NEED_LIVE).worked =
+        n.type === NEED_FIGURE && formula.length > 0 && !readsLive
+    }
     result.screen = plan
     result.plan = JSON.stringify(app)
     try {

@@ -3,6 +3,8 @@ import { BlockRequest, BlockFill, fillSections } from '../SectionFill'
 import { appBlockCalls } from '../SectionFillApp'
 import { askJev } from '../VeraCompose'
 import { deepseek, discoveryToolResult } from '../DeepSeekEngine'
+import { isSdkTargetImplemented } from '../VeraSdkBackend'
+import { poolTargetsIfBuilt } from '../VeraIntentIndex'
 import { settings } from '../SettingsStore'
 import { trace, traceLookup } from '../VeraTiming'
 import { OperationCancellation } from '../OperationCancellation'
@@ -62,6 +64,13 @@ export function appAgentHost(status: (text: string) => void, preview: (vbc2: str
     } finally {
       checkAgent(host)
     }
+  }
+  // An SDK function with an adapter, or an intent the phone's pool still has; while the pool is not built (the search not
+  // ready), what cannot be told is kept, as before.
+  host.callable = (target: string): boolean => {
+    if (isSdkTargetImplemented(target)) { return true }
+    let pool = poolTargetsIfBuilt()
+    return pool === null || pool.has(target)
   }
   host.lookup = async (need: string): Promise<string> => {
     checkAgent(host)

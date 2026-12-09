@@ -145,6 +145,51 @@ const request = (prompt, widget = false) => Object.assign(new AgentRequest(), {p
     }
     assert.equal(parseSection('no tags'), null)
     assert.equal(parseSection(good).stateFields[0].name, 'c_count')
+    // A section being changed keeps calling what it calls, whatever its change was looked up as (AgentSectionEdit.ets looks
+    // up the change alone): a change that finds nothing, or something else, does not make its own call a made-up one.
+    {
+      const torch = 'CameraKit.CameraManager.setTorchMode'
+      const lit = section('function c_bump(state: AppState, value: number): AppState {\n  sdk.call("' + torch + '", ["mode", "ON"], "c_on");\n' +
+        '  return {c_count: state.c_count + 1__PASSTHROUGH__};\n}\nfunction c_on(state: AppState, value: string): AppState {\n  return state;\n}',
+        'sections.push(ui.Section("content", "", "", [ui.Button("primary", "Count " + ui.numberToString(state.c_count), "c_bump", 0, true)]));')
+      const other = 'For "x":\nfind_sdk_function:\nsdk.call("SensorServiceKit.vibrator.vibrate", [], "onAnswer") -- Vibrates.'
+      for (const phone of ['', other]) {
+        const seen = []
+        const changed = Object.assign(new CustomRequest(), {needs: ['Show the count bigger'], prompt: 'p', previous: lit, phone,
+          compose: s => c.assembleProgram(comp, [], s)})
+        const users = []
+        const r = await writeSection(changed, 'LANGUAGE', async (system, user) => { seen.push(system); users.push(user); return lit })
+        assert.ok(r.section !== null && r.attempts === 1, r.failed)
+        // The rule names only the lists the request has, and the request lists the kept target: a change that found
+        // nothing is not pointed at a "Phone functions found" it does not have.
+        assert.match(seen[0], /"Already called by the section as it is now" in the request/)
+        assert.equal(/"Phone functions found"/.test(seen[0]), phone !== '')
+        assert.match(users[0], new RegExp('Already called by the section as it is now[^\\n]*:\\n- ' + torch.replace(/\./g, '\\.')))
+        assert.equal(/Phone functions found \(with those below, the only targets/.test(users[0]), phone !== '')
+        // Not being changed, the same call is one nothing found.
+        const fresh = Object.assign(new CustomRequest(), {needs: ['a counter'], prompt: 'p', phone, compose: s => c.assembleProgram(comp, [], s)})
+        const tries = []
+        const f = await writeSection(fresh, 'LANGUAGE', async (system) => { tries.push(system); return lit })
+        assert.equal(f.section, null)
+        assert.doesNotMatch(tries[0], /Already called by the section as it is now/)
+      }
+      // A target the phone no longer has (its app removed, its adapter dropped) is not kept: the request names it to be
+      // taken out, and a section that still calls it is not accepted. One the change's lookup found again stays.
+      {
+        const users = []
+        const gone = Object.assign(new CustomRequest(), {needs: ['Show the count bigger'], prompt: 'p', previous: lit, phone: '',
+          callable: t => t !== torch, compose: s => c.assembleProgram(comp, [], s)})
+        const r = await writeSection(gone, 'LANGUAGE', async (system, user) => { users.push(user); return lit })
+        assert.equal(r.section, null)
+        assert.doesNotMatch(users[0], /Already called by the section as it is now/)
+        assert.match(users[0], new RegExp('no longer on this phone[^\\n]*:\\n- ' + torch.replace(/\./g, '\\.')))
+        const again = Object.assign(new CustomRequest(), {needs: ['Show the count bigger'], prompt: 'p', previous: lit,
+          phone: 'For "x":\nfind_sdk_function:\nsdk.call("' + torch + '", ["mode", "<string>"], "onAnswer") -- Torch.',
+          callable: () => false, compose: s => c.assembleProgram(comp, [], s)})
+        const k = await writeSection(again, 'LANGUAGE', async () => lit)
+        assert.ok(k.section !== null, k.failed)
+      }
+    }
     let r = await run([good])
     assert.ok(r.section !== null && r.attempts === 1, r.failed)
     assert.match(asks[0].system, /^LANGUAGE/)
@@ -461,6 +506,49 @@ const request = (prompt, widget = false) => Object.assign(new AgentRequest(), {p
     assert.match(r.note, /calls sdk\.call, which it never may/)
     assert.doesNotMatch(r.source, new RegExp(alarm))
     assert.match(r.source, /ui\.InsetBanner\("warning", "Part of this app could not be built"/)
+  }
+  // A figure the plan works out by its own formula reads only the screen's numbers: no phone functions are looked up for
+  // it, and the request carries none; every other need is looked up as before.
+  {
+    const c = loadVera('VeraCompose')
+    const {writeHole} = loadVera('agent/AgentHole')
+    const sketch = c.parseSketch(fixture('tip', 'sketch.json'))
+    sketch.values[0].formula = 'bill * pct / 100'
+    const plan = c.wholeScreenPlan(sketch, false)
+    assert.deepEqual(plan.slots.filter(s => s.worked).map(s => s.need), [plan.slots.find(s => s.need.startsWith('shows Tip')).need])
+    const {host} = replayHost('tip')
+    host.language = 'VERA-L'
+    const lookups = [], users = []
+    host.lookup = async need => { lookups.push(need); return 'find_sdk_function:\nsdk.call("SensorServiceKit.vibrator.vibrate", [], "onAnswer") -- Vibrates.' }
+    host.askCode = async (system, user) => { users.push(user); return '<cannot>nothing</cannot>' }
+    host.askJev = async () => JSON.stringify({answers: {}})
+    await writeHole(plan, 'tip calculator', [], host)
+    assert.deepEqual(lookups, plan.slots.filter(s => !s.worked).map(s => s.need))
+    assert.ok(users.length > 0)
+    assert.doesNotMatch(users[0], /For "shows Tip/)
+    assert.match(users[0], /For "the person sets Bill amount/)
+    // One over a live figure, directly or through a figure before it, is looked up: the whole screen's plan has no slot for
+    // the live figure, and the phone may be what fetches it.
+    {
+      const live = c.parseSketch(fixture('tip', 'sketch.json'))
+      live.live = [Object.assign(new c.SketchLive(), {id: 'rate', label: 'Rate'})]
+      live.values[0].formula = 'billAmount * rate'
+      assert.equal(c.workedByPlan(live, live.values[0]), false)
+      assert.ok(!c.wholeScreenPlan(live, false).slots.find(s => s.need.startsWith('shows Tip')).worked)
+      assert.equal(c.workedByPlan(live, Object.assign(new c.SketchValue(), {id: 'later', formula: 'tipAmount * 2'})), false)
+      assert.equal(c.workedByPlan(live, Object.assign(new c.SketchValue(), {id: 'later', formula: 'billAmount * 2'})), true)
+      assert.equal(c.workedByPlan(live, Object.assign(new c.SketchValue(), {id: 'later', formula: 'x.rate * 2'})), true)
+    }
+    // A figure over the entries that a record_log leaves to the section (replaceList) is the plan's formula too; without
+    // one it is looked up as before.
+    for (const formula of ['entries.total', '']) {
+      const x = c.readComposition(fixture('expenses', 'jev-answer.json'), c.parseSketch(fixture('expenses', 'sketch.json')))
+      x.sketch.values[0].formula = formula
+      c.replaceList(x, 'record_log')
+      const shown = x.custom.find(n => n.startsWith('shows Total spent'))
+      assert.ok(shown, require('util').inspect(x.custom))
+      assert.equal(x.workedNeeds.includes(shown), formula !== '')
+    }
   }
   // Nothing narrower serves: the whole screen is one hole, written against the sketch and read by Jev against everything
   // it says the screen does, before any generation.

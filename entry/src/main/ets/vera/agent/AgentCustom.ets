@@ -23,6 +23,7 @@ import { NeedsPlan } from '../NeedsPlan'
 import { APP_CONTRACT, appContext, appPresentation, unboundAppAction } from './AgentAppContract'
 import { deserializeVbc2 } from '../VeraInterpreter'
 import { applyRepair, SEARCH_MARK, SPLIT_MARK, REPLACE_MARK } from '../VeraRepair'
+import { SECTION_FORMAT, SECTION_NAMES_RULE, PASSTHROUGH_RULE } from './SectionFormat'
 
 /**
  * Asks the model for code: (system prompt, request, most tokens to write, whether it thinks first) -> its reply, or null
@@ -50,16 +51,8 @@ const EDIT_NEED_TOKENS: number = 4000
 /** A thinking reply spends tokens on its reasoning before the section: this many times the budget. */
 const THINKING_ROOM: number = 3
 
-const CONTRACT: string = '\n\nNow you do not write a whole program. You add ONE section to a VERA-L program that already exists, ' +
-  'and you write only that section, in exactly this form and nothing else:\n' +
-  '<classes>\nany @jsonable record classes the section needs, or nothing\n</classes>\n' +
-  '<fields>\none state field per line, as  name: type = initial value  (or nothing)\n</fields>\n' +
-  '<functions>\nthe handlers and helper functions the section needs\n</functions>\n' +
-  '<view>\nstatements that build the section and add it with sections.push(ui.Section(...));\n</view>\n' +
-  'Rules for the section:\n' +
-  '- Begin the name of every class, field and function with c_ (classes with C_), so nothing clashes with the program.\n' +
-  '- A handler returns only the fields it changes, followed by __PASSTHROUGH__ just before the closing brace, which stands ' +
-  'for every other field of the state kept as it is: return {c_count: state.c_count + 1__PASSTHROUGH__};\n' +
+const CONTRACT: string = '\n\n' + SECTION_FORMAT +
+  'Rules for the section:\n' + SECTION_NAMES_RULE + PASSTHROUGH_RULE +
   '- The view statements run inside view(state): they may read any state field, but the local variables of the program\'s ' +
   'other sections are not visible there.\n' +
   '- Do not repeat, change or restyle anything the program already has. Do what the section must do, completely.\n' +
@@ -109,9 +102,16 @@ const DECLINE_RULE: string = '- When some of the needs cannot be done but others
   'asked for, a list is a "card", a field the person fills in is a setting. <cannot need> is only for what the person does not get ' +
   'at all on this screen, never for how it looks.\n'
 
-/** The rule for phone calls: none, or only the targets the phone's lookups found. */
-function phoneRule(phone: string): string {
-  if (phone.length === 0) {
+/** The request's list of the targets a section being changed already calls, which it may go on calling. */
+const KEPT_HEADER = 'Already called by the section as it is now'
+const GONE_HEADER = 'Called by the section as it is now, but no longer on this phone'
+
+/**
+ * The rule for phone calls: none, or only the targets the phone's lookups found and, when a section is changed, those it
+ * already calls (`keeps`); each list is named only when the request has it.
+ */
+function phoneRule(phone: string, keeps: boolean = false): string {
+  if (phone.length === 0 && !keeps) {
     return DECLINE_RULE + '- The section never calls sdk.call, except "' + ASK_TARGET + '" as said below: what the phone does is not its job.\n' +
       '- Words written from what the person entered (suggestions, recipes, ideas) are never declined: "' + ASK_TARGET + '" writes them.\n' +
       '- If the section cannot really do it with this language and these components -- it needs a live feed from somewhere ' +
@@ -120,8 +120,10 @@ function phoneRule(phone: string): string {
       '- A camera view is not declined: use ui.Camera, which shows a live preview inside the app and hands the handler the ' +
       'captured photo as a file URI. Do not use sdk.call camera targets for a screen that should keep the preview inside itself.\n'
   }
+  let lists = (phone.length > 0 ? ['"Phone functions found"'] : []).concat(keeps ? ['"' + KEPT_HEADER + '"'] : [])
   return DECLINE_RULE + '- What the phone or another app must do, the section does with sdk.call from a handler, calling ONLY targets from ' +
-    '"Phone functions found" in the request (and "' + ASK_TARGET + '", as said below), copied exactly, with the parameters they show, values from the screen\'s state. ' +
+    lists.join(' or ') + ' in the request' +
+    ' (and "' + ASK_TARGET + '", as said below), copied exactly, with the parameters they show, values from the screen\'s state. ' +
     'Its answer handler shows what came back: an answer starting with "declined" or "error" is a failure, anything else succeeded.\n' +
     '- A function that opens another app with the action ready for the person to confirm (a message filled in, a contact ' +
     'form, a route) does the job: use it, and say on the screen that the person confirms it there.\n' +
@@ -137,6 +139,21 @@ function phoneRule(phone: string): string {
     '(a live feed from somewhere the phone cannot reach, the person\'s location), decline that need as above, beside the rest; a bare <cannot>' + CANNOT_FORM +
     '</cannot> only when none of the needs can be done. Never fake it, never pretend a call happened, ' +
     'never call a target that is not listed.\n'
+}
+
+/**
+ * The targets a section's own code calls, ASK_TARGET aside: a section being changed was written with them found, and keeps
+ * them whatever its change is looked up as (AgentSectionEdit.ets looks up the change alone).
+ */
+export function calledTargets(code: string): string[] {
+  let out: string[] = []
+  let literal = new RegExp('sdk\\.call\\(\\s*"([^"]+)"', 'g')
+  let m: RegExpExecArray | null = literal.exec(code)
+  while (m !== null) {
+    if (m[1] !== ASK_TARGET && out.indexOf(m[1]) < 0) { out.push(m[1]) }
+    m = literal.exec(code)
+  }
+  return out
 }
 
 /** The targets the phone's lookups found, as the "call" or "target" of each result. */
@@ -203,6 +220,11 @@ export class CustomRequest {
    * `needs` are then the change; the section keeps everything else it does.
    */
   previous: string = ''
+  /**
+   * Whether a target the section as it is now calls is still on this phone (an SDK function with an adapter, an intent the
+   * phone still has): only those it may go on calling. The host's (AgentHost.callable).
+   */
+  callable: (target: string) => boolean = (_target: string): boolean => true
 }
 
 /** Jev reads the section against each need: a section that only says it cannot, or does something else, does not count. */
@@ -422,10 +444,16 @@ export async function writeSection(request: CustomRequest, language: string, ask
   throwIfCancelled(cancellation)
   let result = new CustomResult()
   let started = Date.now()
-  let found = foundTargets(request.phone)
-  let phone = found.length > 0 ? request.phone : ''
+  let looked = foundTargets(request.phone)
+  let phone = looked.length > 0 ? request.phone : ''
+  // A section being changed may go on calling what it calls and the phone still has: its change alone was looked up. A call
+  // to a target gone since (its app removed, its adapter dropped) would answer an error on every tap: it is taken out.
+  let called = calledTargets(request.previous)
+  let kept = called.filter((t: string): boolean => looked.indexOf(t) >= 0 || request.callable(t))
+  let gone = called.filter((t: string): boolean => kept.indexOf(t) < 0)
+  let found = looked.concat(kept.filter((t: string): boolean => looked.indexOf(t) < 0))
   let scene = request.needs.some((n: string): boolean => isScene(n))
-  let system = language + (request.appPlan === null ? CONTRACT : APP_CONTRACT + appPresentation(request.appPlan!)) + phoneRule(phone) + ASK_RULE + (scene ? SCENE_GUIDE : '')
+  let system = language + (request.appPlan === null ? CONTRACT : APP_CONTRACT + appPresentation(request.appPlan!)) + phoneRule(phone, kept.length > 0) + ASK_RULE + (scene ? SCENE_GUIDE : '')
   let asked = 'Request: ' + request.prompt + '\n\nThe section must do:\n- ' + request.needs.join('\n- ') +
     (request.inputs.length > 0 ? '\n\nThe person sets these on the screen and nothing else uses them yet; the section uses them:\n- ' +
       request.inputs.join('\n- ') : '') +
@@ -434,7 +462,11 @@ export async function writeSection(request: CustomRequest, language: string, ask
       'works from is still empty, it shows one plain line saying what will appear and when, never a ui.EmptyState: the list above ' +
       'already has one (two empty states one under the other read as a broken screen).' : '') +
     (request.facts.length > 0 ? '\n\nFixed numbers the app uses:\n- ' + request.facts.join('\n- ') : '') +
-    (phone.length > 0 ? '\n\nPhone functions found (the only targets the section may call):\n' + phone : '') +
+    (phone.length > 0 ? '\n\nPhone functions found (' + (kept.length > 0 ? 'with those below, ' : '') +
+      'the only targets the section may call):\n' + phone : '') +
+    (kept.length > 0 ? '\n\n' + KEPT_HEADER + ' (it may go on calling them, with the parameters it passes now):\n- ' +
+      kept.join('\n- ') : '') +
+    (gone.length > 0 ? '\n\n' + GONE_HEADER + ' (take these calls out, and what only they did):\n- ' + gone.join('\n- ') : '') +
     (request.appPlan !== null ? appContext(request.appPlan!) :
       (request.whole ? '\n\nThe program has nothing yet but its header: your section is the whole screen, everything the request ' +
         'asks for. It may push several ui.Section(...) in its view.' : '')) +

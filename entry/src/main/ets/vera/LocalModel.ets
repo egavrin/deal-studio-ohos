@@ -164,7 +164,7 @@ export function localChat(payload: Record<string, Object>, onShown: (piece: stri
     if (!ok) { throw new Error('The on-device model did not load') }
     throwIfCancelled(cancellation)
     // As this release was trained to be asked (LocalRequest.ets).
-    let messages = localRequest(payload['messages'] as Record<string, Object>[], LOCAL_MODEL.requestsV2)
+    let messages = localRequest(payload['messages'] as Record<string, Object>[], LOCAL_MODEL.requestsV2, LOCAL_MODEL.formOnly)
     let tools = Array.isArray(payload['tools']) ? payload['tools'] as Object[] : null
     let toolsCallable = tools !== null && payload['tool_choice'] !== 'none'
     let params: Record<string, Object> = {}

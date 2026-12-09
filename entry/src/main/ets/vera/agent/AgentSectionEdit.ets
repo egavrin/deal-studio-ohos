@@ -90,6 +90,7 @@ export async function editSection(c: Composition, change: string, prompt: string
   asked.needs = [change]
   asked.prompt = prompt
   asked.previous = sectionText(c.blocks[at].literal!)
+  asked.callable = host.callable
   asked.whole = c.blocks.length === 1
   asked.compose = (section: FragmentSpec | null): string => composeFrom(withSection(section))
   asked.verify = host.askJev
