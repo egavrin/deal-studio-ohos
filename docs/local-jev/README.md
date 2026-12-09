@@ -342,10 +342,17 @@ cloud.
 | resource | value | note |
 |---|---|---|
 | RAM, idle (app started, model not yet run) | **181 MB** RSS | the shell + the UI; the engine loads lazily |
-| RAM, during inference | **1.6 GB** peak RSS (~850 MB Pss) | the Q4 bundle expands to F32 in memory |
-| RAM, after a generation | **1.48 GB** resident | the dequantized weights + working set stay |
+| RAM, during inference | **917 MB** peak RSS | the Q4 weights + the activation working set |
+| RAM, after a generation | **834 MB** resident | the quantized weights stay; activations freed |
 | CPU during the local call | **688%** (6.9 of 14 cores) | the rayon pool across the mid+big clusters |
 | threads | 70 | the pool + the runtime |
+
+*(2026-12-09, after `QEmbedTable`)*: the token embedding table no longer
+expands to F32 — it stays Q4_0 (~98 MB) with rows dequantized on lookup,
+bit-exact. The peak dropped from the pre-optimization **1.64 GB / 1.52 GB
+resident** to the numbers above: the ~786 MB embedding expansion is gone,
+free. The remaining resident set is the Q4 tensors, the head/scorer, and
+the runtime.
 
 The w/o comparison (the same app, `jevLocal 0`, the model never loads —
 identical sampling, same prompt):
@@ -353,8 +360,8 @@ identical sampling, same prompt):
 | measure | with the local Jev | without (all-cloud) |
 |---|---|---|
 | RAM, idle | 185 MB | 185 MB (identical — lazy load) |
-| RAM, during a generation | **1.64 GB** | **353 MB** |
-| RAM, resident after | **1.52 GB** | 299 MB |
+| RAM, during a generation | **917 MB** (was 1.64 GB pre-QEmbedTable) | **353 MB** |
+| RAM, resident after | **834 MB** (was 1.52 GB) | 299 MB |
 | CPU, during a generation | **688%** (6.9 cores) | **30%** (~1 core, network-bound) |
 | ROM: `liblocaljev.so` | 232 MB | 17 MB (the stub build) |
 
@@ -371,11 +378,12 @@ answers.
 | ROM: app data | ~252 MB | the run log, projects, state |
 | total installed | **~550 MB** | |
 
-The RAM story: candle dequantizes the Q4_0 blocks to F32 at load — the token
-embeddings alone (256k x 768 x 4 B) are ~786 MB — so the 216 MB on-flash
-bundle becomes ~1.4 GB resident. This is the price of candle's simple
-memory layout; a streaming/paged dequant (or an int4-native kernel) would
-cut it toward the on-flash size.
+The RAM story (updated 2026-12-09): the embedding table's F32 expansion
+(the single biggest item, ~786 MB) is eliminated — `QEmbedTable` keeps it
+Q4_0 and dequantizes rows on lookup, bit-exact. What remains resident is
+the Q4 tensors (the gguf parse's copies), the head/scorer, and the runtime;
+the next RAM lever is a zero-copy/zero-parse load of the Q4 blocks (the
+weights are already in the .so's pages) — a candle integration item.
 
 ### The key challenges (each measured, each with its verdict)
 
@@ -421,8 +429,10 @@ cut it toward the on-flash size.
    ~10x the current volume, or a stronger base model.
 
 **Device optimization (CPU)**
-4. A paged/streaming dequant in candle to cut the 1.4 GB RAM toward the
-   216 MB on-flash size (the F32 expansion is the memory wall).
+4. The zero-copy Q4 load: `QEmbedTable` removed the embedding expansion
+   (the 1.64 GB peak is now 917 MB); the remaining step is loading the Q4
+   projection blocks without the gguf parse's anonymous copies — toward the
+   ~300 MB class.
 5. The int4-native dot (SDOT was neutral because the dequant overhead
    dominates; a fused dequant-dot is the real kernel project).
 

@@ -722,3 +722,19 @@ kernel/batch/pool family (measured neutral), the NPU (closed), the
 prefix-state layout + fine-tune-to-it (the one standing: the measured
 1.52-1.63x, awaiting the trainer-side layout implementation), and
 distillation to a half-size encoder (the bigger swing).
+
+## QEmbedTable: the embedding expansion eliminated, bit-exact (2026-12-09)
+
+The 256k x 768 token embedding table was candle's `dequantize` at load --
+~786 MB of F32 resident, the single biggest RAM item. It is looked up, not
+matmul'd, so `QEmbedTable` (laya_backbone.rs) keeps the Q4_0 blocks and
+dequantizes the ~200 rows a question touches (microseconds). Verified
+bit-exact -- the old-vs-new binaries over all 100 logits on the tip body
+read worst |delta| 0.000000 -- and measured on-device: the engine-load
+peak **917 MB / 834 MB resident** vs the pre-optimization 1.64 GB /
+1.52 GB. The legacy Q6K and non-Q4_0 layouts keep the old expansion path.
+
+(The deploy verification caught the fresh base bundle serving 0/19 -- the
+uncalibrated export's gate correctly declining; the fine-tuned model's
+retrain is the follow-up. The RAM numbers are content-independent: the
+engine-load measurement stands either way.)
