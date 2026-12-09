@@ -682,3 +682,27 @@ run log pulled (252 records). The ft9 retrain -- the ft6 recipe at the full
 1500 -> 1600 increments all tie within split-composition variance. The
 deployed ft6 stays; the fresh `bundle-ft9` is the host-side artifact going
 forward (equivalent performer, same recipe, the newer data).
+
+## The expr decomposition lever: measured and rejected (2026-12-09)
+
+The one remaining cloud dependency's structure: the expr options are SHORT
+(20-80 chars — the length hypothesis was wrong; the sequences fit every
+budget); the difficulty is the 8-way pick among near-duplicate formula
+variants. The pipeline lever suggested splitting that pick into sub-questions
+(the operation, then the operands) -- the pattern that works at 100% for the
+simple types. Measured on the deployed model's recorded expr logits (59
+pairs): the full 8-way pick reads 22%, the operation sub-pick 27% -- the
+errors sit at the *operation level* (divide vs multiply vs percent-of), the
+semantic core, not the operand combinatorics. Decomposition would not help;
+`expr` needs arithmetic-semantic understanding the current model+data does
+not have. The cloud tier keeps it.
+
+## The /tmp permanence fix (2026-12-09)
+
+The host artifacts were wiped twice by /tmp cleanups across session
+boundaries. The durable home is now the repo's git-ignored `.local-jev/`
+(on the persistent drive): the checkpoint re-downloads there
+(`snapshot_download` to `.local-jev/laya-base`), the bundles export there,
+and only the truly ephemeral scratch (the eval bodies, the fixture pairs)
+lives in /tmp. The reproduce steps in `README.md` §10 already match this
+layout.
