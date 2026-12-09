@@ -1,0 +1,1 @@
+Enter housemates and cleaning jobs with estimated minutes. Assign whole jobs to keep each person's total workload as even as practical, then show assignments.

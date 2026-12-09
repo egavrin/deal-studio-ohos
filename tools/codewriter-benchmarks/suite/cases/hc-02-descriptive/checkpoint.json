@@ -1,0 +1,269 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "hc-02-descriptive",
+  "prompt": "I'll enter the original serving count and ingredient quantities. Let me choose a new serving count and see proportionally adjusted amounts in the same units.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "I'll enter the original serving count and ingredient quantities. Let me choose a new serving count and see proportionally adjusted amounts in the same units."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Recipe Scaler\",\"eyebrow\":\"SCALE RECIPE\",\"subtitle\":\"Adjust ingredient amounts to a new serving count\",\"inputs\":[{\"id\":\"originalServings\",\"label\":\"Original servings\",\"kind\":\"count\",\"measure\":\"count\",\"min\":1,\"max\":100,\"value\":4,\"unit\":\"servings\"},{\"id\":\"newServings\",\"label\":\"New servings\",\"kind\":\"count\",\"measure\":\"count\",\"min\":1,\"max\":100,\"value\":6,\"unit\":\"servings\"},{\"id\":\"ingredientAmount\",\"label\":\"Ingredient amount\",\"kind\":\"amount\",\"measure\":\"number\",\"min\":0,\"max\":100000,\"value\":2,\"unit\":\"\"}],\"constants\":[{\"id\":\"scaleFactor\",\"label\":\"Scale factor\",\"value\":1.5,\"measure\":\"number\"}],\"needs\":[{\"type\":\"figure\",\"id\":\"scaleRatio\",\"label\":\"Scale ratio\",\"means\":\"how many times bigger the new batch is than the original\",\"format\":\"plain\",\"decimals\":2,\"shown\":false,\"formula\":\"newServings / originalServings\",\"example\":{\"given\":{\"newServings\":6,\"originalServings\":4},\"result\":1.5}},{\"type\":\"figure\",\"id\":\"adjustedAmount\",\"label\":\"Adjusted amount\",\"means\":\"the ingredient amount scaled to the new serving count\",\"format\":\"plain\",\"decimals\":2,\"unit\":\"\",\"formula\":\"ingredientAmount * scaleRatio\",\"example\":{\"given\":{\"ingredientAmount\":2,\"scaleRatio\":1.5},\"result\":3}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "originalServings",
+            "stepper"
+          ],
+          [
+            "newServings",
+            "stepper"
+          ],
+          [
+            "ingredientAmount",
+            "typed_number"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "scaleRatio",
+            {
+              "formula": "divide",
+              "a": "newServings",
+              "b": "originalServings",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ],
+          [
+            "adjustedAmount",
+            {
+              "formula": "multiply",
+              "a": "ingredientAmount",
+              "b": "scaleRatio",
+              "expr": "",
+              "reads": [],
+              "show": "hero",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "originalServings",
+          "label": "Original servings",
+          "kind": "count",
+          "min": 1,
+          "max": 100,
+          "value": 4,
+          "unit": "servings",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        },
+        {
+          "id": "newServings",
+          "label": "New servings",
+          "kind": "count",
+          "min": 1,
+          "max": 100,
+          "value": 6,
+          "unit": "servings",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        },
+        {
+          "id": "ingredientAmount",
+          "label": "Ingredient amount",
+          "kind": "amount",
+          "min": 0,
+          "max": 100000,
+          "value": 2,
+          "unit": "",
+          "measure": "number",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.87",
+        "widget.ingredientAmount=typed_number@1.00",
+        "show.scaleRatio=stat@0.60",
+        "expr.scaleRatio=divide:newServings:originalServings@0.99",
+        "steps.scaleRatio=one@0.86",
+        "show.adjustedAmount=hero@0.43",
+        "expr.adjustedAmount=multiply:ingredientAmount:scaleRatio@0.94",
+        "steps.adjustedAmount=one@0.74"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Recipe Scaler",
+        "eyebrow": "SCALE RECIPE",
+        "subtitle": "Adjust ingredient amounts to a new serving count",
+        "inputs": [
+          {
+            "id": "originalServings",
+            "label": "Original servings",
+            "kind": "count",
+            "min": 1,
+            "max": 100,
+            "value": 4,
+            "unit": "servings",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          },
+          {
+            "id": "newServings",
+            "label": "New servings",
+            "kind": "count",
+            "min": 1,
+            "max": 100,
+            "value": 6,
+            "unit": "servings",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          },
+          {
+            "id": "ingredientAmount",
+            "label": "Ingredient amount",
+            "kind": "amount",
+            "min": 0,
+            "max": 100000,
+            "value": 2,
+            "unit": "",
+            "measure": "number",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [
+          {
+            "id": "scaleFactor",
+            "label": "Scale factor",
+            "value": 1.5,
+            "measure": "number"
+          }
+        ],
+        "values": [
+          {
+            "id": "scaleRatio",
+            "label": "Scale ratio",
+            "means": "how many times bigger the new batch is than the original",
+            "format": "plain",
+            "unit": "",
+            "decimals": 2,
+            "formula": "newServings / originalServings",
+            "given": {
+              "$preparedMap": [
+                [
+                  "newServings",
+                  6
+                ],
+                [
+                  "originalServings",
+                  4
+                ]
+              ]
+            },
+            "result": 1.5,
+            "hidden": true,
+            "yesNo": false
+          },
+          {
+            "id": "adjustedAmount",
+            "label": "Adjusted amount",
+            "means": "the ingredient amount scaled to the new serving count",
+            "format": "plain",
+            "unit": "",
+            "decimals": 2,
+            "formula": "ingredientAmount * scaleRatio",
+            "given": {
+              "$preparedMap": [
+                [
+                  "ingredientAmount",
+                  2
+                ],
+                [
+                  "scaleRatio",
+                  1.5
+                ]
+              ]
+            },
+            "result": 3,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": []
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

@@ -1,0 +1,1 @@
+I want to enter each workout's date, activity, and minutes, then compare activity totals in a chart and see total exercise time.

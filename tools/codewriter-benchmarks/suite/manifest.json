@@ -1,0 +1,192 @@
+{
+  "schema": "codewriter-benchmarks-suite",
+  "id": "codewriter-benchmarks",
+  "captureComplete": true,
+  "workflowLockSha256": "353d3758607203b8fa888bcb32a42c58586d0d144c72ce4eeb39c26929db98b5",
+  "source": {
+    "method": "Saved prepared continuations, with concrete request frontiers independently regenerated and verified offline against the current workflow; no new preparation or inference.",
+    "checkpointFormat": "historical resolved planner/selector decisions; original raw Jev bodies unavailable; normalized without model calls; original capture lock unchanged"
+  },
+  "cases": [
+    {
+      "id": "hf-01-terse",
+      "prompt": "Track my glasses of water against a daily goal.",
+      "directory": "cases/hf-01-terse",
+      "checkpointSha256": "84a781d749098a39e9a7b6d3a6c1f37a95e62f045d7a30a1fcc021c31efe9a75"
+    },
+    {
+      "id": "hf-02-descriptive",
+      "prompt": "I want to enter each workout's date, activity, and minutes, then compare activity totals in a chart and see total exercise time.",
+      "directory": "cases/hf-02-descriptive",
+      "checkpointSha256": "b13bfdabdc517c50c82223965ca25d0d6c4227be3e43e04cdfde2ac56696151d"
+    },
+    {
+      "id": "hf-05-descriptive",
+      "prompt": "I take one tablet a day. Let me tick the days I took it, correct missed ticks, and see consecutive completed days through today.",
+      "directory": "cases/hf-05-descriptive",
+      "checkpointSha256": "9499b873e9bf55836f2570e56648d7ac80d263b91b818b95c2adfdb9e8e8aed5"
+    },
+    {
+      "id": "pf-01-terse",
+      "prompt": "Log my spending and chart it by category.",
+      "directory": "cases/pf-01-terse",
+      "checkpointSha256": "6a5fda121bd8158212c0a2d47127e29dc3d0737f649a050ec067f6215ddb8549"
+    },
+    {
+      "id": "pf-03-terse",
+      "prompt": "Work out who owes whom after our shared expenses.",
+      "directory": "cases/pf-03-terse",
+      "checkpointSha256": "bdfd73e4d799b471031999d7e488c37392407612f8d0874626c1a2cf930b664a"
+    },
+    {
+      "id": "pf-06-descriptive",
+      "prompt": "Let me record cash put into or taken out of named envelopes, and show each envelope's balance and the total cash left.",
+      "directory": "cases/pf-06-descriptive",
+      "checkpointSha256": "fc2275d6164fb3b7b9fcf64e88551a567023dd5f6764e9e7c4186ebb428e5cd2"
+    },
+    {
+      "id": "pt-01-terse",
+      "prompt": "Move my work tasks from planned to doing to finished.",
+      "directory": "cases/pt-01-terse",
+      "checkpointSha256": "d5feb88efb29ab19a925eb01e98b28fd26707b3005fe20942a2a0d2ef819b4a4"
+    },
+    {
+      "id": "pt-02-descriptive",
+      "prompt": "I'll give each task a benefit score and estimated minutes. Put the highest benefit per minute first so I can choose worthwhile quick wins.",
+      "directory": "cases/pt-02-descriptive",
+      "checkpointSha256": "881c46aeb32069cb48b2667747fca318ff3b463cca82725f6fcce910007bbcf0"
+    },
+    {
+      "id": "pt-06-descriptive",
+      "prompt": "Let me say which tasks must finish before others. Suggest a valid work order and flag circular dependencies instead of pretending they're possible.",
+      "directory": "cases/pt-06-descriptive",
+      "checkpointSha256": "f9c5bdf4c64f97e9a8f27b8dfae98a2d75b372a36404ed858c33dd08fd4688ad"
+    },
+    {
+      "id": "hc-02-descriptive",
+      "prompt": "I'll enter the original serving count and ingredient quantities. Let me choose a new serving count and see proportionally adjusted amounts in the same units.",
+      "directory": "cases/hc-02-descriptive",
+      "checkpointSha256": "fa38c6e3b1e47502d551275acd4ae15da126133fa12c67996bafcf478ac4a023"
+    },
+    {
+      "id": "hc-05-descriptive",
+      "prompt": "Save dated electricity meter readings and a price per kWh. Show the usage between consecutive readings and its cost, without connecting to the meter.",
+      "directory": "cases/hc-05-descriptive",
+      "checkpointSha256": "d97562475a6afaaf8d51f958873c2f28db14025866040574ee4093412a1c2fb3"
+    },
+    {
+      "id": "hc-06-descriptive",
+      "prompt": "Enter housemates and cleaning jobs with estimated minutes. Assign whole jobs to keep each person's total workload as even as practical, then show assignments.",
+      "directory": "cases/hc-06-descriptive",
+      "checkpointSha256": "94f3e0f96f14fb0b762b89b8d1a33b574ac6c229fd919b03e72da2d6ea79bbe4"
+    },
+    {
+      "id": "tp-01-terse",
+      "prompt": "Save places I want to visit and search my notes about them.",
+      "directory": "cases/tp-01-terse",
+      "checkpointSha256": "34a1d928451f0b36a209570199e6109376a7a9783881b68caf1a0c11ffa8c150"
+    },
+    {
+      "id": "tp-02-descriptive",
+      "prompt": "I'll enter the places and visit times for a day out. Show them in time order, let me mark each visited, and show progress without routing.",
+      "directory": "cases/tp-02-descriptive",
+      "checkpointSha256": "be42c6364de6fb9e5c854d4c1d5f93871f83bf845831981862f6d313c6d8aaea"
+    },
+    {
+      "id": "tp-06-descriptive",
+      "prompt": "Save my odometer and litres at each full-tank refill. From the second refill onward, show distance since the previous fill and litres per 100 km.",
+      "directory": "cases/tp-06-descriptive",
+      "checkpointSha256": "07f1076437dd1138b6f0bf8d287be0b458ff53662cf2c8c356130dfebc802a06"
+    },
+    {
+      "id": "el-01-terse",
+      "prompt": "Track books I plan to read, am reading, or have finished.",
+      "directory": "cases/el-01-terse",
+      "checkpointSha256": "4bb9f93c9eafe7c013b66f346f2c42ae0aab8623487580a18c807946c9a69c78"
+    },
+    {
+      "id": "el-02-descriptive",
+      "prompt": "Use a small vocabulary deck, one word at a time. Reveal its meaning, let me mark knew it or didn't know it, and show my score before restarting.",
+      "directory": "cases/el-02-descriptive",
+      "checkpointSha256": "b6bd5e3e180335bcbc8c0d2035692dbbe8fd315b4b803b403a1b6a9154c69b09"
+    },
+    {
+      "id": "el-05-descriptive",
+      "prompt": "Save a topic and its learning date. Schedule reviews one, three, and seven days later, and show upcoming reviews in date order without sending notifications.",
+      "directory": "cases/el-05-descriptive",
+      "checkpointSha256": "077cc005b2dd9715d21e372f11ca8dfae2d9669920a8a83f0a6a32e047330f2d"
+    },
+    {
+      "id": "gs-01-terse",
+      "prompt": "Keep two players' darts scores as we count down from 301.",
+      "directory": "cases/gs-01-terse",
+      "checkpointSha256": "19eb77ff17e9309ba8a62d34eafbb79d916b4ef5d74b704a0510af63116bff3d"
+    },
+    {
+      "id": "gs-05-descriptive",
+      "prompt": "Enter player names and produce rounds where each pair meets exactly once and nobody plays twice in one round. Include byes for odd numbers.",
+      "directory": "cases/gs-05-descriptive",
+      "checkpointSha256": "e21033c6d83aedeb0e5aa53f41341433b9b6870513a249f0023a0e1d3128d0c7"
+    },
+    {
+      "id": "gs-06-descriptive",
+      "prompt": "Let me choose how many sides each of two fair dice has. Show every possible sum with its number of outcomes and probability, without simulation.",
+      "directory": "cases/gs-06-descriptive",
+      "checkpointSha256": "c9856d42ae018d887a00f1cbc697c997f3298a94e90048c23a6ef80cb0c1d1a7"
+    },
+    {
+      "id": "sc-01-terse",
+      "prompt": "Keep a searchable directory of my club members.",
+      "directory": "cases/sc-01-terse",
+      "checkpointSha256": "16aaae7908b030b186e2b54365052a0911158338bbd508677b02579e2f383e83"
+    },
+    {
+      "id": "sc-05-descriptive",
+      "prompt": "Keep gifts with recipient, occasion, date, description, and cost. Let me revisit each entry and see total spending per person so I don't forget past gifts.",
+      "directory": "cases/sc-05-descriptive",
+      "checkpointSha256": "a7ebfece67aa9f9dc0bd80dca99829ad9ee87438d0763ebd224df364ab988a54"
+    },
+    {
+      "id": "sc-06-descriptive",
+      "prompt": "Record who hosted each group dinner. Recommend the next host by fewest past turns, breaking ties by who hosted least recently, with never-hosted people first.",
+      "directory": "cases/sc-06-descriptive",
+      "checkpointSha256": "7ff208117cd8677c011d7df7a9e33842d4e21f10e2e484265699b22c25256622"
+    },
+    {
+      "id": "si-01-terse",
+      "prompt": "Make a grocery list I can tick off at the shop.",
+      "directory": "cases/si-01-terse",
+      "checkpointSha256": "3d8c76f246640d12fd33ef9857245f34c49d140d065e1b833130361102497fae"
+    },
+    {
+      "id": "si-02-descriptive",
+      "prompt": "Give each pantry product a quantity. Let me add purchases, subtract what I use, correct mistakes, and see quantities per product and total units.",
+      "directory": "cases/si-02-descriptive",
+      "checkpointSha256": "f9785e15a04f0df36e041cdb88f5bd7d722461a5c322fcd9bd33fa81b1be8901"
+    },
+    {
+      "id": "si-05-descriptive",
+      "prompt": "For my stall, log incoming and sold T-shirts by size as positive and negative quantities. Show each size's balance, a size comparison chart, and total stock.",
+      "directory": "cases/si-05-descriptive",
+      "checkpointSha256": "95dcb14f8aca7b438b039e397106f9ac82db2bdac0d0651040dcdb17d6b4a991"
+    },
+    {
+      "id": "ts-01-terse",
+      "prompt": "Alternate focus and break countdowns for a set number of rounds.",
+      "directory": "cases/ts-01-terse",
+      "checkpointSha256": "ab96e0379072507fe1946b98046e1efe8be00d318589b4a1da4c9e0419af5d21"
+    },
+    {
+      "id": "ts-04-descriptive",
+      "prompt": "Enter each shift's start and end date and time, unpaid break minutes, and hourly rate. Show paid hours and earnings, including overnight shifts, without tax calculations.",
+      "directory": "cases/ts-04-descriptive",
+      "checkpointSha256": "2a4f6e3a1884fe91f95bd442c6c807d8abf9a11c9792e63d970f7580bded4342"
+    },
+    {
+      "id": "ts-06-descriptive",
+      "prompt": "Let me enter appointment start and end times for one day. List conflicting pairs and overlapping minutes; appointments that merely touch at an endpoint aren't conflicts.",
+      "directory": "cases/ts-06-descriptive",
+      "checkpointSha256": "4b049dab1accb2e00fd1ea5bc2812657d665c2d8e9fa1e926e68884853e0d876"
+    }
+  ]
+}

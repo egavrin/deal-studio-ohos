@@ -1,0 +1,1 @@
+Save dated electricity meter readings and a price per kWh. Show the usage between consecutive readings and its cost, without connecting to the meter.

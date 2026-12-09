@@ -113,6 +113,21 @@ export class ScreenPlan {
   slots: PlanSlot[] = []
   components: PlanComponent[] = []
 
+  /** Restore plan methods without replacing the snapshot's arrays, maps or slot identities. */
+  static fromSnapshot(source: ScreenPlan): ScreenPlan {
+    let plan = new ScreenPlan()
+    plan.appPlan = source.appPlan
+    plan.origin = source.origin
+    plan.prompt = source.prompt
+    plan.widget = source.widget
+    plan.layout = source.layout
+    plan.globals = source.globals
+    plan.state = source.state
+    plan.slots = source.slots
+    plan.components = source.components
+    return plan
+  }
+
   open(): PlanSlot[] {
     return this.slots.filter((s: PlanSlot): boolean => s.fill === FILL_OPEN)
   }

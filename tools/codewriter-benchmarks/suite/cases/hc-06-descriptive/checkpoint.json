@@ -1,0 +1,234 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "hc-06-descriptive",
+  "prompt": "Enter housemates and cleaning jobs with estimated minutes. Assign whole jobs to keep each person's total workload as even as practical, then show assignments.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Enter housemates and cleaning jobs with estimated minutes. Assign whole jobs to keep each person's total workload as even as practical, then show assignments."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Chore Balancer\",\"eyebrow\":\"FAIR SPLIT\",\"subtitle\":\"Split cleaning jobs so everyone's minutes come out even\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"housemates\",\"label\":\"Housemates\",\"fields\":[{\"id\":\"name\",\"label\":\"Name\",\"kind\":\"text\",\"value\":\"\"}]},{\"type\":\"entries\",\"id\":\"jobs\",\"label\":\"Cleaning jobs\",\"fields\":[{\"id\":\"jobName\",\"label\":\"Job\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"minutes\",\"label\":\"Minutes\",\"kind\":\"number\",\"measure\":\"minutes\",\"unit\":\"min\",\"value\":15,\"decimals\":0}]},{\"type\":\"figure\",\"id\":\"totalMinutes\",\"label\":\"Total minutes\",\"means\":\"All the cleaning minutes added up\",\"format\":\"minutes\",\"unit\":\"min\",\"formula\":\"jobs.total\",\"example\":{\"given\":{\"jobs.total\":120},\"result\":120}},{\"type\":\"figure\",\"id\":\"housemateCount\",\"label\":\"Housemates\",\"means\":\"How many housemates there are\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"housemates.count\",\"example\":{\"given\":{\"housemates.count\":3},\"result\":3}},{\"type\":\"figure\",\"id\":\"targetMinutes\",\"label\":\"Target per person\",\"means\":\"The even share of minutes each person should get\",\"format\":\"minutes\",\"unit\":\"min\",\"formula\":\"ceil(totalMinutes / housemateCount)\",\"example\":{\"given\":{\"totalMinutes\":120,\"housemateCount\":3},\"result\":40}},{\"type\":\"content\",\"what\":\"Shows the assignments: each housemate with the whole jobs given to them and their total minutes, so the person can see how close each total is to the even share. The phone assigns whole jobs to keep each person's total as even as practical.\",\"from\":\"Assign whole jobs to keep each person's total workload as even as practical, then show assignments\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "housemateCount",
+            {
+              "formula": "copy",
+              "a": "entryCount",
+              "b": "",
+              "expr": "",
+              "reads": [],
+              "show": "stat",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.37",
+        "ready.0=data_table@0.52",
+        "whose.0=written@0.12",
+        "real_data=false@0.94",
+        "show.totalMinutes=?",
+        "within.value.totalMinutes=none@0.92",
+        "show.housemateCount=stat@0.98",
+        "within.value.housemateCount=none@0.92",
+        "expr.housemateCount=copy:entryCount:@0.99",
+        "steps.housemateCount=one@0.50",
+        "show.targetMinutes=stat@0.94",
+        "within.value.targetMinutes=none@0.60",
+        "expr.targetMinutes=divide:totalMinutes:housemateCount@0.61",
+        "steps.targetMinutes=one@0.90",
+        "written.targetMinutes=wrong@0.60",
+        "list.part=record_log@0.29",
+        "within.other.0=none@0.66",
+        "covers.0=none@0.95",
+        "asked.other.0=asked@0.82",
+        "asked.field.name=asked@0.82",
+        "asked.value.totalMinutes=added@0.38",
+        "within.value.totalMinutes=none@0.92",
+        "asked.value.targetMinutes=added@0.40",
+        "within.value.targetMinutes=none@0.60"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "data_table"
+      ],
+      "live": [],
+      "readyKinds": [
+        "data_table"
+      ],
+      "realData": false,
+      "custom": [
+        "a second list of entries: Cleaning jobs",
+        "the figure \"Total minutes\": All the cleaning minutes added up (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as jobs.total; for jobs.total = 120 that is 120)",
+        "the figure \"Target per person\": The even share of minutes each person should get (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as ceil(totalMinutes / housemateCount); for totalMinutes = 120, housemateCount = 3 that is 40)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Chore Balancer",
+        "eyebrow": "FAIR SPLIT",
+        "subtitle": "Split cleaning jobs so everyone's minutes come out even",
+        "inputs": [],
+        "constants": [],
+        "values": [
+          {
+            "id": "housemateCount",
+            "label": "Housemates",
+            "means": "How many housemates there are",
+            "format": "count",
+            "unit": "",
+            "decimals": -1,
+            "formula": "housemates.count",
+            "given": {
+              "$preparedMap": [
+                [
+                  "housemates.count",
+                  3
+                ]
+              ]
+            },
+            "result": 3,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Housemates",
+          "fields": [
+            {
+              "id": "name",
+              "label": "Name",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Shows the assignments: each housemate with the whole jobs given to them and their total minutes, so the person can see how close each total is to the even share. The phone assigns whole jobs to keep each person's total as even as practical."
+        ],
+        "questions": [],
+        "other": [
+          "a second list of entries: Cleaning jobs"
+        ]
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__H1_IDX__",
+            "Housemate"
+          ],
+          [
+            "__H2_IDX__",
+            "Jobs"
+          ],
+          [
+            "__H3_IDX__",
+            "Minutes"
+          ],
+          [
+            "__ROWS_IDX__",
+            "ui.TableRow(\"default\", [\"Alex\", \"Kitchen, bins\", \"45\"]),\n        ui.TableRow(\"default\", [\"Priya\", \"Bathroom,\", \"50\"]),\n        ui.TableRow(\"default\", [\"Sam\", \"Dusting,\", \"40\"]),\n        ui.TableRow(\"default\", [\"Jo\", \"Floors,\", \"45\"])"
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__H1_IDX__",
+            "Housemate"
+          ],
+          [
+            "__H2_IDX__",
+            "Jobs"
+          ],
+          [
+            "__H3_IDX__",
+            "Minutes"
+          ],
+          [
+            "__ROWS_IDX__",
+            "ui.TableRow(\"default\", [\"Alex\", \"Kitchen, bins\", \"45\"]),\n        ui.TableRow(\"default\", [\"Priya\", \"Bathroom,\", \"50\"]),\n        ui.TableRow(\"default\", [\"Sam\", \"Dusting,\", \"40\"]),\n        ui.TableRow(\"default\", [\"Jo\", \"Floors,\", \"45\"])"
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "a second list of entries: Cleaning jobs",
+          ""
+        ],
+        [
+          "the figure \"Total minutes\": All the cleaning minutes added up (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as jobs.total; for jobs.total = 120 that is 120)",
+          ""
+        ],
+        [
+          "the figure \"Target per person\": The even share of minutes each person should get (a length of time in minutes: show it as minutes, or as hours and minutes) (the plan works it out as ceil(totalMinutes / housemateCount); for totalMinutes = 120, housemateCount = 3 that is 40)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

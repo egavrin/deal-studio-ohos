@@ -1,0 +1,166 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "sc-06-descriptive",
+  "prompt": "Record who hosted each group dinner. Recommend the next host by fewest past turns, breaking ties by who hosted least recently, with never-hosted people first.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Record who hosted each group dinner. Recommend the next host by fewest past turns, breaking ties by who hosted least recently, with never-hosted people first."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\": \"Dinner Host Tracker\", \"eyebrow\": \"HOST ROTATION\", \"subtitle\": \"Log each dinner's host and see who's up next\", \"inputs\": [], \"constants\": [], \"needs\": [{\"type\": \"entries\", \"id\": \"dinners\", \"label\": \"Group dinners\", \"fields\": [{\"id\": \"hostName\", \"label\": \"Host\", \"kind\": \"text\", \"value\": \"\"}, {\"id\": \"dinnerDate\", \"label\": \"Date\", \"kind\": \"date\", \"value\": \"\"}]}, {\"type\": \"figure\", \"id\": \"nextHost\", \"label\": \"Next host\", \"means\": \"the person with the fewest past turns, never-hosted first, ties broken by who hosted least recently\", \"format\": \"plain\", \"decimals\": 0, \"formula\": \"0\", \"example\": {\"given\": {\"dinners.count\": 3}, \"result\": 0}}, {\"type\": \"content\", \"what\": \"Lists the dinners already logged, each with its host and date, newest first, so the person can see the rotation so far; the person can remove a dinner that was logged by mistake.\", \"from\": \"Record who hosted each group dinner.\"}], \"questions\": [{\"id\": \"hostList\", \"ask\": \"Who is in the dinner group?\", \"options\": [\"Anna, Ben, Cara, Dan\", \"Anna, Ben, Cara\", \"Anna, Ben, Cara, Dan, Eve\"], \"default\": 0}]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.62",
+        "ready.0=none@0.37",
+        "whose.0=own@0.90",
+        "show.nextHost=hero@0.48",
+        "expr.nextHost=unavailable@1.00",
+        "steps.nextHost=more@0.94",
+        "written.nextHost=wrong@0.58",
+        "list.part=part@0.95",
+        "asked.field.hostName=asked@0.18",
+        "asked.field.dinnerDate=added@0.10",
+        "asked.value.nextHost=asked@0.84",
+        "within.value.nextHost=none@0.88"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists the dinners already logged, each with its host and date, newest first, so the person can see the rotation so far; the person can remove a dinner that was logged by mistake. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "the figure \"Next host\": the person with the fewest past turns, never-hosted first, ties broken by who hosted least recently (the plan works it out as 0; for dinners.count = 3 that is 0)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Dinner Host Tracker",
+        "eyebrow": "HOST ROTATION",
+        "subtitle": "Log each dinner's host and see who's up next",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Group dinners",
+          "fields": [
+            {
+              "id": "hostName",
+              "label": "Host",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "dinnerDate",
+              "label": "Date",
+              "kind": "date",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists the dinners already logged, each with its host and date, newest first, so the person can see the rotation so far; the person can remove a dinner that was logged by mistake."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [
+      {
+        "id": "custom.0",
+        "need": "Lists the dinners already logged, each with its host and date, newest first, so the person can see the rotation so far; the person can remove a dinner that was logged by mistake. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "reads": [],
+        "writes": [],
+        "when": "",
+        "phone": false,
+        "accepts": [],
+        "asked": true,
+        "fill": "part",
+        "by": 0,
+        "detail": "already on the screen"
+      }
+    ],
+    "looked": {
+      "$preparedMap": [
+        [
+          "the figure \"Next host\": the person with the fewest past turns, never-hosted first, ties broken by who hosted least recently (the plan works it out as 0; for dinners.count = 3 that is 0)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "pf-06-descriptive",
+  "prompt": "Let me record cash put into or taken out of named envelopes, and show each envelope's balance and the total cash left.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Let me record cash put into or taken out of named envelopes, and show each envelope's balance and the total cash left."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Envelope Cash\",\"eyebrow\":\"CASH ENVELOPES\",\"subtitle\":\"Track cash in and out of each named envelope\",\"inputs\":[{\"id\":\"envelopeName\",\"label\":\"Envelope name\",\"kind\":\"text\",\"value\":0,\"unit\":\"\"}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"label\":\"Cash movements\",\"fields\":[{\"id\":\"envelope\",\"label\":\"Envelope\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"amount\",\"label\":\"Amount\",\"kind\":\"number\",\"measure\":\"money\",\"unit\":\"$\",\"value\":0,\"decimals\":2},{\"id\":\"direction\",\"label\":\"Direction\",\"kind\":\"toggle\",\"value\":0}],\"id\":\"movements\"},{\"type\":\"figure\",\"id\":\"totalCash\",\"label\":\"Total cash left\",\"means\":\"All money put in minus all money taken out across every envelope\",\"format\":\"money\",\"unit\":\"$\",\"formula\":\"movements.total\",\"example\":{\"given\":{\"movements.total\":250},\"result\":250}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "envelopeName",
+            "text_field"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": [
+          [
+            "totalCash",
+            {
+              "formula": "copy",
+              "a": "entryTotal",
+              "b": "",
+              "expr": "",
+              "reads": [],
+              "show": "hero",
+              "scale": ""
+            }
+          ]
+        ]
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "input \"Envelope name\": nothing on the screen uses it"
+      ],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.77",
+        "show.totalCash=hero@0.31",
+        "expr.totalCash=copy:entryTotal:@0.42",
+        "steps.totalCash=more@0.00",
+        "list.part=part@0.51",
+        "asked.field.envelope=asked@0.82",
+        "asked.field.amount=asked@0.94",
+        "asked.field.direction=asked@0.78",
+        "within.input.envelopeName=?"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Envelope Cash",
+        "eyebrow": "CASH ENVELOPES",
+        "subtitle": "Track cash in and out of each named envelope",
+        "inputs": [
+          {
+            "id": "envelopeName",
+            "label": "Envelope name",
+            "kind": "text",
+            "min": 0,
+            "max": 100,
+            "value": 0,
+            "unit": "",
+            "measure": "number",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [
+          {
+            "id": "totalCash",
+            "label": "Total cash left",
+            "means": "All money put in minus all money taken out across every envelope",
+            "format": "money",
+            "unit": "$",
+            "decimals": -1,
+            "formula": "movements.total",
+            "given": {
+              "$preparedMap": [
+                [
+                  "movements.total",
+                  250
+                ]
+              ]
+            },
+            "result": 250,
+            "hidden": false,
+            "yesNo": false
+          }
+        ],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Cash movements",
+          "fields": [
+            {
+              "id": "envelope",
+              "label": "Envelope",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "amount",
+              "label": "Amount",
+              "kind": "number",
+              "measure": "money",
+              "unit": "$",
+              "decimals": 2,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "direction",
+              "label": "Direction",
+              "kind": "toggle",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": []
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

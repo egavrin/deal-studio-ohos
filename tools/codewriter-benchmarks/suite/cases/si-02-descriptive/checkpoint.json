@@ -1,0 +1,226 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "si-02-descriptive",
+  "prompt": "Give each pantry product a quantity. Let me add purchases, subtract what I use, correct mistakes, and see quantities per product and total units.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Give each pantry product a quantity. Let me add purchases, subtract what I use, correct mistakes, and see quantities per product and total units."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Pantry Tracker\",\"eyebrow\":\"PANTRY\",\"subtitle\":\"Track what you buy, use, and have on hand\",\"inputs\":[{\"id\":\"productName\",\"label\":\"Product\",\"kind\":\"text\",\"value\":0,\"unit\":\"\"},{\"id\":\"changeAmount\",\"label\":\"Amount\",\"kind\":\"count\",\"measure\":\"count\",\"min\":1,\"max\":999,\"value\":1,\"unit\":\"units\"}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"pantryEntries\",\"label\":\"Pantry changes\",\"fields\":[{\"id\":\"product\",\"label\":\"Product\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"amount\",\"label\":\"Amount\",\"kind\":\"number\",\"measure\":\"count\",\"unit\":\"units\",\"value\":1,\"decimals\":0},{\"id\":\"direction\",\"label\":\"Direction\",\"kind\":\"toggle\",\"value\":1}]},{\"type\":\"figure\",\"id\":\"totalUnits\",\"label\":\"Total units\",\"means\":\"All units in the pantry added up\",\"format\":\"count\",\"unit\":\"units\",\"formula\":\"pantryEntries.total\",\"example\":{\"given\":{\"pantryEntries.total\":42},\"result\":42}},{\"type\":\"content\",\"what\":\"Lists each product with its current quantity, worked out from the purchases added and the amounts used, so the person can see quantities per product and correct mistakes by removing a wrong entry.\",\"from\":\"see quantities per product and total units\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "productName",
+            "text_field"
+          ],
+          [
+            "changeAmount",
+            "typed_number"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [
+        {
+          "id": "productName",
+          "label": "Product",
+          "kind": "text",
+          "min": 0,
+          "max": 100,
+          "value": 0,
+          "unit": "",
+          "measure": "number",
+          "options": [],
+          "setting": false
+        },
+        {
+          "id": "changeAmount",
+          "label": "Amount",
+          "kind": "count",
+          "min": 1,
+          "max": 999,
+          "value": 1,
+          "unit": "units",
+          "measure": "count",
+          "options": [],
+          "setting": false
+        }
+      ],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.60",
+        "ready.0=data_table@0.79",
+        "whose.0=own@0.86",
+        "show.totalUnits=hero@0.44",
+        "expr.totalUnits=unavailable@0.42",
+        "steps.totalUnits=one@0.70",
+        "list.part=part@0.61",
+        "asked.field.product=asked@0.86",
+        "asked.field.amount=asked@0.88",
+        "asked.field.direction=asked@0.68",
+        "asked.value.totalUnits=asked@0.98",
+        "within.value.totalUnits=none@0.82",
+        "within.input.productName=none@0.50",
+        "asked.changeAmount=asked@0.92",
+        "within.input.changeAmount=none@0.74"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists each product with its current quantity, worked out from the purchases added and the amounts used, so the person can see quantities per product and correct mistakes by removing a wrong entry. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+        "the figure \"Total units\": All units in the pantry added up (the plan works it out as pantryEntries.total; for pantryEntries.total = 42 that is 42)"
+      ],
+      "customReads": [
+        "productName",
+        "changeAmount"
+      ],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Pantry Tracker",
+        "eyebrow": "PANTRY",
+        "subtitle": "Track what you buy, use, and have on hand",
+        "inputs": [
+          {
+            "id": "productName",
+            "label": "Product",
+            "kind": "text",
+            "min": 0,
+            "max": 100,
+            "value": 0,
+            "unit": "",
+            "measure": "number",
+            "options": [],
+            "setting": false
+          },
+          {
+            "id": "changeAmount",
+            "label": "Amount",
+            "kind": "count",
+            "min": 1,
+            "max": 999,
+            "value": 1,
+            "unit": "units",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Pantry changes",
+          "fields": [
+            {
+              "id": "product",
+              "label": "Product",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "amount",
+              "label": "Amount",
+              "kind": "number",
+              "measure": "count",
+              "unit": "units",
+              "decimals": 0,
+              "value": 1,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "direction",
+              "label": "Direction",
+              "kind": "toggle",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 1,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists each product with its current quantity, worked out from the purchases added and the amounts used, so the person can see quantities per product and correct mistakes by removing a wrong entry."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists each product with its current quantity, worked out from the purchases added and the amounts used, so the person can see quantities per product and correct mistakes by removing a wrong entry. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ],
+        [
+          "the figure \"Total units\": All units in the pantry added up (the plan works it out as pantryEntries.total; for pantryEntries.total = 42 that is 42)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

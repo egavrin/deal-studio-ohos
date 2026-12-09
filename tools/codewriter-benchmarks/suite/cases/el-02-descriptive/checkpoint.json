@@ -1,0 +1,165 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "el-02-descriptive",
+  "prompt": "Use a small vocabulary deck, one word at a time. Reveal its meaning, let me mark knew it or didn't know it, and show my score before restarting.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Use a small vocabulary deck, one word at a time. Reveal its meaning, let me mark knew it or didn't know it, and show my score before restarting."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Word Deck\",\"eyebrow\":\"FLASHCARDS\",\"subtitle\":\"Flip one word at a time and track your score\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"content\",\"what\":\"A small vocabulary deck of words, each with its meaning. The app shows one word at a time; the person taps to reveal its meaning, then marks whether they knew it or didn't. The deck moves to the next word after each mark.\",\"from\":\"Use a small vocabulary deck, one word at a time. Reveal its meaning\"},{\"type\":\"figure\",\"id\":\"knownCount\",\"label\":\"Knew it\",\"means\":\"How many words the person marked as known\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"missedCount\",\"label\":\"Didn't know\",\"means\":\"How many words the person marked as not known\",\"format\":\"count\",\"unit\":\"\",\"formula\":\"0\",\"example\":{\"given\":{},\"result\":0}},{\"type\":\"figure\",\"id\":\"scorePercent\",\"label\":\"Score\",\"means\":\"Share of marked words that were known, as a percent\",\"format\":\"percent\",\"unit\":\"\",\"formula\":\"knownCount / (knownCount + missedCount) * 100\",\"example\":{\"given\":{\"knownCount\":7,\"missedCount\":3},\"result\":70}},{\"type\":\"action\",\"id\":\"restartDeck\",\"when\":\"the person taps restart after the deck is finished\",\"what\":\"Resets the deck to the first word and clears the score\",\"asked\":true,\"on\":\"button\",\"from\":\"show my score before restarting\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [
+        "Resets the deck to the first word and clears the score (the person taps restart after the deck is finished)"
+      ],
+      "answers": [
+        "theme=clean@0.59",
+        "ready.0=none@0.90",
+        "whose.0=written@0.98",
+        "show.knownCount=?",
+        "written.knownCount=wrong@0.78",
+        "show.missedCount=stat@1.00",
+        "expr.missedCount=unavailable@1.00",
+        "steps.missedCount=more@0.16",
+        "written.missedCount=wrong@0.90",
+        "show.scorePercent=stat@0.53",
+        "expr.scorePercent=unavailable@0.98",
+        "steps.scorePercent=one@0.10",
+        "written.scorePercent=right@1.00",
+        "written.scorePercent: knownCount / (knownCount + missedCount) * 100",
+        "within.event.restartDeck=ready.0@0.40",
+        "effect.restartDeck=unavailable@1.00",
+        "moment.restartDeck=button@0.98",
+        "asked.value.knownCount=asked@0.68",
+        "within.value.knownCount=ready.0@0.84",
+        "asked.value.missedCount=asked@0.66",
+        "within.value.missedCount=ready.0@0.82",
+        "asked.value.scorePercent=asked@1.00",
+        "within.value.scorePercent=ready.0@0.82"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "A small vocabulary deck of words, each with its meaning. The app shows one word at a time; the person taps to reveal its meaning, then marks whether they knew it or didn't. The deck moves to the next word after each mark.",
+        "Resets the deck to the first word and clears the score (the person taps restart after the deck is finished)",
+        "the figure \"Knew it\": How many words the person marked as known (the plan works it out as 0; for its example that is 0)",
+        "the figure \"Didn't know\": How many words the person marked as not known (the plan works it out as 0; for its example that is 0)",
+        "the figure \"Score\": Share of marked words that were known, as a percent (a percent: show it with the % sign) (the plan works it out as knownCount / (knownCount + missedCount) * 100; for knownCount = 7, missedCount = 3 that is 70)"
+      ],
+      "customReads": [],
+      "phoneNeeds": [
+        "Resets the deck to the first word and clears the score (the person taps restart after the deck is finished)"
+      ],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Word Deck",
+        "eyebrow": "FLASHCARDS",
+        "subtitle": "Flip one word at a time and track your score",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [
+          {
+            "id": "restartDeck",
+            "when": "the person taps restart after the deck is finished",
+            "what": "Resets the deck to the first word and clears the score",
+            "asked": true
+          }
+        ],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A small vocabulary deck of words, each with its meaning. The app shows one word at a time; the person taps to reveal its meaning, then marks whether they knew it or didn't. The deck moves to the next word after each mark."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": {
+      "kind": "none",
+      "engine": "flat",
+      "title": "",
+      "design": "",
+      "scene": "",
+      "travel": "none"
+    },
+    "sceneAllowed": false,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "A small vocabulary deck of words, each with its meaning. The app shows one word at a time; the person taps to reveal its meaning, then marks whether they knew it or didn't. The deck moves to the next word after each mark.",
+          ""
+        ],
+        [
+          "Resets the deck to the first word and clears the score (the person taps restart after the deck is finished)",
+          ""
+        ],
+        [
+          "the figure \"Knew it\": How many words the person marked as known (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"Didn't know\": How many words the person marked as not known (the plan works it out as 0; for its example that is 0)",
+          ""
+        ],
+        [
+          "the figure \"Score\": Share of marked words that were known, as a percent (a percent: show it with the % sign) (the plan works it out as knownCount / (knownCount + missedCount) * 100; for knownCount = 7, missedCount = 3 that is 70)",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

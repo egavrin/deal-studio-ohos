@@ -1,0 +1,168 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "sc-05-descriptive",
+  "prompt": "Keep gifts with recipient, occasion, date, description, and cost. Let me revisit each entry and see total spending per person so I don't forget past gifts.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Keep gifts with recipient, occasion, date, description, and cost. Let me revisit each entry and see total spending per person so I don't forget past gifts."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Gift Log\",\"eyebrow\":\"GIFT TRACKER\",\"subtitle\":\"Remember every gift and what you spent per person\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"giftEntries\",\"label\":\"Gifts\",\"fields\":[{\"id\":\"recipient\",\"label\":\"Recipient\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"occasion\",\"label\":\"Occasion\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"giftDate\",\"label\":\"Date\",\"kind\":\"date\",\"value\":\"\"},{\"id\":\"description\",\"label\":\"Description\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"cost\",\"label\":\"Cost\",\"kind\":\"number\",\"measure\":\"money\",\"unit\":\"$\",\"value\":0,\"decimals\":2}]},{\"type\":\"content\",\"what\":\"Lists each recipient with the gifts given to them and the total spent on that person, so past gifts are easy to revisit; tapping a gift opens its full entry with occasion, date, description and cost.\",\"from\":\"see total spending per person so I don't forget past gifts\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "\"Gifts\": a section does it, not a part"
+      ],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.39",
+        "ready.0=none@0.60",
+        "whose.0=own@0.90",
+        "list.part=record_log@0.84"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "record_log"
+      ],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "Lists each recipient with the gifts given to them and the total spent on that person, so past gifts are easy to revisit; tapping a gift opens its full entry with occasion, date, description and cost. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [
+        {
+          "kind": "record_log",
+          "need": "Gifts",
+          "detail": ""
+        }
+      ],
+      "sketch": {
+        "title": "Gift Log",
+        "eyebrow": "GIFT TRACKER",
+        "subtitle": "Remember every gift and what you spent per person",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "Lists each recipient with the gifts given to them and the total spent on that person, so past gifts are easy to revisit; tapping a gift opens its full entry with occasion, date, description and cost."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add a Gift"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Recipient"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Cost"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            "$"
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Mom\", \"Dad\", \"Partner\", \"Sibling\", \"Friend\", \"Colleague\""
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add a Gift"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Recipient"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Cost"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            "$"
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Mom\", \"Dad\", \"Partner\", \"Sibling\", \"Friend\", \"Colleague\""
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "Lists each recipient with the gifts given to them and the total spent on that person, so past gifts are easy to revisit; tapping a gift opens its full entry with occasion, date, description and cost. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

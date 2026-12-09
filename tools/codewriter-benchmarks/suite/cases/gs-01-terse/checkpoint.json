@@ -1,0 +1,214 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "gs-01-terse",
+  "prompt": "Keep two players' darts scores as we count down from 301.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Keep two players' darts scores as we count down from 301."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Darts 301\",\"eyebrow\":\"DARTS SCORER\",\"subtitle\":\"Two players race down from 301\",\"inputs\":[{\"id\":\"startingScore\",\"label\":\"Starting score\",\"kind\":\"count\",\"measure\":\"count\",\"min\":101,\"max\":1001,\"value\":301,\"unit\":\"points\",\"setting\":true}],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"turns\",\"label\":\"Turns\",\"fields\":[{\"id\":\"player\",\"label\":\"Player\",\"kind\":\"text\",\"measure\":\"count\",\"unit\":\"\",\"value\":\"Player 1\"},{\"id\":\"points\",\"label\":\"Points scored\",\"kind\":\"number\",\"measure\":\"count\",\"unit\":\"points\",\"value\":0,\"decimals\":0}]},{\"type\":\"figure\",\"id\":\"player1Remaining\",\"label\":\"Player 1 left\",\"means\":\"301 minus everything Player 1 has scored\",\"format\":\"count\",\"unit\":\"points\",\"formula\":\"startingScore - sum of points where player is Player 1\",\"example\":{\"given\":{\"startingScore\":301,\"player1Points\":140},\"result\":161}},{\"type\":\"figure\",\"id\":\"player2Remaining\",\"label\":\"Player 2 left\",\"means\":\"301 minus everything Player 2 has scored\",\"format\":\"count\",\"unit\":\"points\",\"formula\":\"startingScore - sum of points where player is Player 2\",\"example\":{\"given\":{\"startingScore\":301,\"player2Points\":100},\"result\":201}},{\"type\":\"figure\",\"id\":\"player1Average\",\"label\":\"Player 1 average\",\"means\":\"points per turn for Player 1\",\"format\":\"plain\",\"unit\":\"points\",\"decimals\":1,\"formula\":\"sum of points where player is Player 1 / count of turns where player is Player 1\",\"example\":{\"given\":{\"player1Points\":140,\"player1Turns\":3},\"result\":46.7}},{\"type\":\"figure\",\"id\":\"player2Average\",\"label\":\"Player 2 average\",\"means\":\"points per turn for Player 2\",\"format\":\"plain\",\"unit\":\"points\",\"decimals\":1,\"formula\":\"sum of points where player is Player 2 / count of turns where player is Player 2\",\"example\":{\"given\":{\"player2Points\":100,\"player2Turns\":2},\"result\":50}}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "technical",
+      "widgets": {
+        "$preparedMap": [
+          [
+            "startingScore",
+            "typed_number"
+          ]
+        ]
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [
+        "value \"Player 1 left\": left to what the section that keeps the entries publishes",
+        "value \"Player 2 left\": left to what the section that keeps the entries publishes",
+        "value \"Player 1 average\": left to what the section that keeps the entries publishes",
+        "value \"Player 2 average\": left to what the section that keeps the entries publishes",
+        "\"Turns\": a section does it, not a part",
+        "input \"Starting score\": nothing on the screen uses it"
+      ],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=technical@0.80",
+        "show.player1Remaining=stat@0.86",
+        "expr.player1Remaining=subtract:startingScore:entryTotal@0.95",
+        "steps.player1Remaining=one@0.48",
+        "show.player2Remaining=stat@0.97",
+        "expr.player2Remaining=subtract:startingScore:entryTotal@0.62",
+        "steps.player2Remaining=more@0.06",
+        "show.player1Average=stat@1.00",
+        "expr.player1Average=divide:entryTotal:entryCount@0.62",
+        "steps.player1Average=one@0.04",
+        "show.player2Average=stat@1.00",
+        "expr.player2Average=divide:entryTotal:entryCount@0.60",
+        "steps.player2Average=more@0.46",
+        "list.part=record_log@0.81",
+        "asked.startingScore=added@0.10",
+        "within.input.startingScore=?"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [
+        "record_log"
+      ],
+      "live": [],
+      "readyKinds": [],
+      "realData": false,
+      "custom": [
+        "shows Player 1 left: 301 minus everything Player 1 has scored",
+        "shows Player 2 left: 301 minus everything Player 2 has scored",
+        "shows Player 1 average: points per turn for Player 1",
+        "shows Player 2 average: points per turn for Player 2"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [
+        {
+          "kind": "record_log",
+          "need": "Turns",
+          "detail": ""
+        }
+      ],
+      "sketch": {
+        "title": "Darts 301",
+        "eyebrow": "DARTS SCORER",
+        "subtitle": "Two players race down from 301",
+        "inputs": [
+          {
+            "id": "startingScore",
+            "label": "Starting score",
+            "kind": "count",
+            "min": 101,
+            "max": 1001,
+            "value": 301,
+            "unit": "points",
+            "measure": "count",
+            "options": [],
+            "setting": false
+          }
+        ],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": null,
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add Score"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Player"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Points scored"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            ""
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Player 1\", \"Player 2\""
+          ]
+        ]
+      }
+    ],
+    "baseValues": [
+      {
+        "$preparedMap": [
+          [
+            "__FORM_TITLE_IDX__",
+            "Add Score"
+          ],
+          [
+            "__WHO_LABEL_IDX__",
+            "Player"
+          ],
+          [
+            "__AMOUNT_LABEL_IDX__",
+            "Points scored"
+          ],
+          [
+            "__CURRENCY_IDX__",
+            ""
+          ],
+          [
+            "__LABELS_IDX__",
+            "\"Player 1\", \"Player 2\""
+          ]
+        ]
+      }
+    ],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "shows Player 1 left: 301 minus everything Player 1 has scored",
+          ""
+        ],
+        [
+          "shows Player 2 left: 301 minus everything Player 2 has scored",
+          ""
+        ],
+        [
+          "shows Player 1 average: points per turn for Player 1",
+          ""
+        ],
+        [
+          "shows Player 2 average: points per turn for Player 2",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}

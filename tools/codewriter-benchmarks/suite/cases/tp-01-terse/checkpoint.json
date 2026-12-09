@@ -1,0 +1,138 @@
+{
+  "schema": "codewriter-benchmarks-planning-checkpoint",
+  "id": "tp-01-terse",
+  "prompt": "Save places I want to visit and search my notes about them.",
+  "input": {
+    "entry": "buildScreen",
+    "prompt": "Save places I want to visit and search my notes about them."
+  },
+  "responses": [],
+  "resolved": {
+    "plannerResponse": "{\"title\":\"Places to Visit\",\"eyebrow\":\"TRAVEL NOTES\",\"subtitle\":\"Save places and keep searchable notes about each one\",\"inputs\":[],\"constants\":[],\"needs\":[{\"type\":\"entries\",\"id\":\"places\",\"label\":\"Places to visit\",\"fields\":[{\"id\":\"placeName\",\"label\":\"Place\",\"kind\":\"text\",\"value\":\"\"},{\"id\":\"notes\",\"label\":\"Notes\",\"kind\":\"text\",\"value\":\"\"}],\"uses\":[]},{\"type\":\"content\",\"what\":\"A search box above the list of saved places. As the person types, the list filters to places whose name or notes contain the typed words, ignoring case; clearing the box shows every place again.\",\"from\":\"search my notes about them\"}],\"questions\":[]}",
+    "composition": {
+      "deadline": "",
+      "theme": "clean",
+      "widgets": {
+        "$preparedMap": []
+      },
+      "bindings": {
+        "$preparedMap": []
+      },
+      "countdownFrom": "",
+      "countdownUnit": "seconds",
+      "effects": {
+        "$preparedMap": []
+      },
+      "args": {
+        "$preparedMap": []
+      },
+      "moments": {
+        "$preparedMap": []
+      },
+      "events": [],
+      "dropped": [],
+      "defaulted": [],
+      "inputs": [],
+      "unbound": [],
+      "unboundNeeds": [],
+      "answers": [
+        "theme=clean@0.86",
+        "ready.0=search_list@0.98",
+        "whose.0=own@0.90",
+        "list.part=part@1.00",
+        "asked.field.placeName=asked@0.70",
+        "asked.field.notes=asked@0.44"
+      ],
+      "provisional": false,
+      "widget": false,
+      "figures": false,
+      "blocks": [],
+      "live": [],
+      "readyKinds": [
+        ""
+      ],
+      "realData": false,
+      "custom": [
+        "A search box above the list of saved places. As the person types, the list filters to places whose name or notes contain the typed words, ignoring case; clearing the box shows every place again. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up"
+      ],
+      "customReads": [],
+      "phoneNeeds": [],
+      "customEffects": {
+        "$preparedMap": []
+      },
+      "claimed": [],
+      "replaced": [],
+      "sketch": {
+        "title": "Places to Visit",
+        "eyebrow": "TRAVEL NOTES",
+        "subtitle": "Save places and keep searchable notes about each one",
+        "inputs": [],
+        "constants": [],
+        "values": [],
+        "countdown": "",
+        "hasCountdown": false,
+        "countdownLength": "",
+        "stopwatch": "",
+        "hasStopwatch": false,
+        "list": {
+          "label": "Places to visit",
+          "fields": [
+            {
+              "id": "placeName",
+              "label": "Place",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            },
+            {
+              "id": "notes",
+              "label": "Notes",
+              "kind": "text",
+              "measure": "number",
+              "unit": "",
+              "decimals": -1,
+              "value": 0,
+              "seed": {
+                "$preparedNumber": "NaN"
+              }
+            }
+          ]
+        },
+        "events": [],
+        "live": [],
+        "liveCut": [],
+        "ready": [
+          "A search box above the list of saved places. As the person types, the list filters to places whose name or notes contain the typed words, ignoring case; clearing the box shows every place again."
+        ],
+        "questions": [],
+        "other": []
+      }
+    },
+    "brief": null,
+    "sceneAllowed": true,
+    "scene": "",
+    "widget": false,
+    "values": [],
+    "baseValues": [],
+    "holeBodies": {
+      "$preparedMap": []
+    },
+    "slotDecisions": [],
+    "looked": {
+      "$preparedMap": [
+        [
+          "A search box above the list of saved places. As the person types, the list filters to places whose name or notes contain the typed words, ignoring case; clearing the box shows every place again. -- these are the person's own: they add, change and remove them; the list starts empty and the app never makes any up",
+          ""
+        ]
+      ]
+    },
+    "cannot": {
+      "$preparedMap": []
+    }
+  }
+}
