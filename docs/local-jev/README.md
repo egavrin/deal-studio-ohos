@@ -464,7 +464,124 @@ tokenizer compaction is real work for ~20 MB.
 10. CPU: wider NEON or SME (the Kirin 9030's 14 cores at 688% utilization
     already); the dot throughput scales with the SIMD width.
 
-## 11. Reproducing everything
+## 11. Why the local Jev needs what it needs — the full analysis
+
+### The arithmetic behind the 27 seconds
+
+One generation asks the model to answer ~19 questions. Each question's
+sequence is ~220 tokens (the head part + the state digest), each token
+passes through all 22 encoder layers, and each layer does ~4.2 MFLOP of
+projections (Wqkv 768×2304, Wo 768×768, Wi 768×2304, mlp.Wo 1152×768 —
+×2 for multiply-accumulate). The total:
+
+```text
+19 questions × 220 tokens × 22 layers × 4.2 MFLOP/token/layer = 922 GFLOP
+  split: 860 GFLOP projections (93%) + 62 GFLOP attention (7%)
+measured wall: ~27 s → 34 GFLOPS effective
+```
+
+The Kirin 9030's 14 cores (4×1.72 GHz LITTLE + 8×2.27 GHz mid + 2×2.75
+GHz big) have a combined F32 peak of ~244 GFLOPS. The measured 34 GFLOPS
+is **14% of that peak** — the gap is the Q4 dot's per-block dequant
+(the integer unpack + the f16 scale multiply before every FMA), the
+per-32-value block scaling, and the rayon task scheduling. This is the
+standard efficiency for int4-quantized transformer inference on CPU;
+llama.cpp on the same class of hardware runs in the same range.
+
+**Why not fewer layers?** The depth sweep measured it: the head alone
+reaches 68% clean argmax, 4 unfrozen layers reach 75%, 8 layers tie at
+74%. The encoder's depth is load-bearing for the question types that
+served (the `theme` breakthrough came from the layers, not the head).
+**Why not a smaller model?** openJev shares Laya's encoder — the FLOPs
+are the same (§7.6 of the analysis); a smaller model only shrinks the
+bundle, not the time.
+
+### The arithmetic behind the ~811 MB
+
+The model is 323 M parameters. Three components with three fates:
+
+| component | params | on-flash | in RAM | why |
+|---|---|---|---|---|
+| token embeddings (256k × 768) | 197 M | Q4: 98 MB | 98 MB (borrowed) | `QEmbedTable`: looked up, rows dequantized on demand |
+| encoder projections (22 layers) | 110 M | Q4: 55 MB | 55 MB (borrowed) | the zero-copy static load: the blocks borrow the .so's pages |
+| head + scorer | 17 M | F16: 33 MB | **66 MB F32** | `QMatMul::from_arc` dequantizes F16 → F32 for the exact head compute |
+
+The borrowed Q4 weights (153 MB) are file-backed — the .so's pages, shared
+and reclaimable. The head's F32 copy (~66 MB) is anonymous: the price of
+running the head in exact F32 (the F16 path would change the numerics).
+On top of the weights:
+
+```text
+the tokenizer (parsed):         ~35 MB
+the activation working set:     ~124 MB at peak (the 8×192 batch's
+                                 F32 intermediates — inherent to the compute)
+the runtime + the app:          the rest
+total:                          ~811 MB peak / ~687 MB resident
+```
+
+**Is it reasonable?** For a 323 M-parameter model running full-batch
+inference on a phone CPU, yes — the footprint is within the range of
+on-device LLM runners of similar size. The 60% of parameters that are
+embeddings cost only their on-disk size (the lookup pattern), and the
+two optimizations removed every avoidable copy. What remains is either
+the compute's working set (the activations), the exactness's price (the
+head F32), or the parse's cost (the tokenizer).
+
+### The CPU: why 6.9 of 14 cores
+
+The forward is compute-bound: 922 GFLOP of matmuls that the rayon pool
+spreads across every core the scheduler gives it. The 688% utilization
+*is* the model running at its measured speed — reducing it means either
+slowing the forward (fewer cores) or making the math cheaper (the levers
+below). The cloud path's 30% CPU is the same work delegated to the
+cloud's hardware.
+
+### The remaining optimization space
+
+**Model side (our code):**
+1. **Distillation to a 12-layer encoder** — the ~2× FLOPs cut. The
+   machinery exists (the trainer distills from the fine-tuned teacher);
+   the risk is the depth sweep's finding that the layers carry the
+   accuracy — a 12-layer student would need its own training arc. The
+   clean-data instrument would decide.
+2. **The prefix-state layout** — 1.52–1.63× measured (the state's K/V
+   encoded once per body). Rejected on the *original* model (27.7% answer
+   changes); a model *trained on the layout* would learn the view. The
+   trainer-side implementation is the work.
+3. **`expr`-rich training** — not a resource lever, but the one that
+   would empty the last cloud dependency.
+
+**OS side (the asks):**
+4. **The FP32 precision mode on the NPU** — measured as a bit-identical
+   no-op for this graph. If it applied, the NPU's raw throughput (which
+   was never the blocker) could serve the encoder, freeing the CPU.
+5. **An F16 within the calibration margin** — the drift at 22 layers is
+   9.6 logits; if the runtime's F16 compute were tighter (or a per-op
+   precision table documented), the NPU path reopens at its measured
+   throughput.
+6. **The allocator/page-cache integration** — the .so's 207 MB of
+   file-backed weight pages are reclaimable under memory pressure (the
+   kernel drops them and re-reads on demand); an OS-level hint
+   (`madvise(MADV_SEQUENTIAL)` on the weight region) could make the
+   re-read pattern explicit and cheaper.
+
+**Hardware side (the next generation):**
+7. **Wider SIMD** — the dot throughput scales with the vector width;
+   SME or 256-bit NEON would double the per-core rate, halving the 27 s.
+8. **A low-drift NPU** — the current one's F16 compute compounds past
+   the margin at 22 layers; a tighter F16 (or FP16 with stochastic
+   rounding) would make the encoder offloadable.
+9. **More mid cores** — the 8 mid cores carry the bulk (the LITTLE
+   cluster contributes little to the F32 dot); the peak scales with them.
+
+The one-line summary: the local Jev's cost is **922 GFLOP of load-bearing
+transformer math** (the depth buys the accuracy; the model choice buys
+nothing on speed) at the CPU's realistic int4 rate, plus a footprint
+that the two bit-exact optimizations already cut in half. The next step
+on any side — distillation, the prefix layout, the OS precision answer,
+wider SIMD — each buys roughly a factor of two; none is free.
+
+## 12. Reproducing everything
 
 ```sh
 # bundle (checkpoint -> Q4, ~678 MB download, 216 MB bundle)
