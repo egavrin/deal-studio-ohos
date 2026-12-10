@@ -738,3 +738,40 @@ peak **917 MB / 834 MB resident** vs the pre-optimization 1.64 GB /
 uncalibrated export's gate correctly declining; the fine-tuned model's
 retrain is the follow-up. The RAM numbers are content-independent: the
 engine-load measurement stands either way.)
+
+## The zero-copy static load: the weight copies eliminated (2026-12-09)
+
+The gguf parse copied every weight tensor out of the static asset bytes
+into heap blocks -- ~198 MB of anonymous memory duplicating bytes already
+in the .so's file-backed pages. The vendored candle gained `StaticBlocks`
+(the QuantizedType over `&'static [T]`, cast in place), `Content::
+tensor_static` (the sub-slicing of the static buffer), and a local
+`varbuilder.rs` (the transformers' VarBuilder API plus the [out, in] gguf
+shape convention, learned the hard way). The engine's `embedded()` path
+constructs over the borrowed tensors; the file-based path keeps a bounded
+one-time copy. **Bit-exact: 0.000000 over all 100 logits, pre-vs-post.**
+Loaded state: **656 MB resident / ~754 MB peak** (from 834/917 after
+QEmbedTable; 1.52/1.64 GB originally).
+
+## The full chain verified under serving (2026-12-09)
+
+The head-ft10 retrain (the same recipe over the full run log; val 66% --
+the known plateau) rebuilt the fine-tuned model; the Q8-layer export plus
+the risk-tier manifest restored the serving configuration; the deploy
+carried both RAM optimizations. **The tip body: 19/19 questions answered
+locally** (theme 1/1, widget 3/3, asked 6/6, written 3/3, steps 3/3,
+show 3/3), compiled and rendered, ~35 s/run. **Under full serving: ~811 MB
+peak during inference, ~687 MB resident after** (from the pre-optimization
+1.64/1.52 GB -- the 55% reduction holding with the activations live).
+
+## The RAM accounting closed: the optimization converged (2026-12-09)
+
+The heap measured **flat across repeated generations** (677.1 -> 676.6 ->
+676.8 MB) -- no allocator retention to release, no leak. The live set:
+the head/scorer's F32 dequantization (~60 MB -- `QMatMul::from_arc`
+dequantizes F16 to F32; the price of the exact F32 head compute, the Q4
+projections correctly stay borrowed), the parsed tokenizer (~35 MB), the
+activation working set (~124 MB at peak, inherent to the 8x192 batch --
+smaller batches would slow it), and the runtime. The remaining levers
+each trade the constraint: the head's F16 path saves ~30 MB but is not
+bit-exact; the tokenizer compaction is real work for ~20 MB.
