@@ -505,7 +505,7 @@ function externalGraphChecks() {
   const expectedAccesses = ownership.D.accesses.flatMap(([file, owner, expression, use, count = 1]) =>
     Array.from({length: count}, () => [file, owner, tokens(expression)]))
   assert.equal(expectedAccesses.length, 49)
-  const inventory = (input, inspectStorage, inspectFile) => {
+  const inventory = (input, inspectStorage, inspectFile, propagate = true) => {
     assert(input.size <= 512, 'external inventory: file bound')
     const slash = value => value.split(path.sep).join('/')
     const virtual = name => slash(path.join(root, name.replace(/\.ets$/, '.ts')))
@@ -573,16 +573,18 @@ function externalGraphChecks() {
           augmented(tree) || (before && augmented(before))) { globalChange = true; break }
     }
     if (globalChange) for (const file of trees.keys()) changed.add(file)
-    for (let pass = 0; pass < trees.size; pass++) {
-      let added = false
-      for (const [file] of trees) {
-        if (changed.has(file)) continue
-        if (dependencies.get(file).some(name => candidates(name, file).some(candidate => changed.has(candidate)))) {
-          changed.add(file)
-          added = true
+    if (propagate) {
+      for (let pass = 0; pass < trees.size; pass++) {
+        let added = false
+        for (const [file] of trees) {
+          if (changed.has(file)) continue
+          if (dependencies.get(file).some(name => candidates(name, file).some(candidate => changed.has(candidate)))) {
+            changed.add(file)
+            added = true
+          }
         }
+        if (!added) break
       }
-      if (!added) break
     }
     if (inspectStorage) return inspectStorage({getChecker, trees, virtual, changed})
     getChecker()
@@ -799,6 +801,7 @@ function externalGraphChecks() {
     })
     const ioFile = 'runtime/StateIo.ets', poolFile = 'runtime/StateIoTaskPool.ets'
     const cleanupFile = 'runtime/StateCleanupTaskPool.ets', managerFile = 'runtime/StateManager.ets'
+    const readerFile = 'runtime/WidgetStateReader.ets'
     const formFile = 'vera/LiveFormService.ets', storeFile = 'vera/ProjectStore.ets'
     const protectedNodes = [
       ...declarations(ioFile, ['StateIo', 'runStateIoTask', 'runStateCleanupTask']),
@@ -806,7 +809,8 @@ function externalGraphChecks() {
       ...declarations(cleanupFile, ['StateCleanupTaskPool']),
       ...declarations('runtime/shared/StatePort.ets', ['StateStoragePort', 'StateStorageFactory']),
       ...declarations(poolFile, ['stateIoTask']),
-      ...declarations(cleanupFile, ['stateCleanupTask'])
+      ...declarations(cleanupFile, ['stateCleanupTask']),
+      ...declarations(readerFile, ['widgetStateReadTask'])
     ]
     const pinNode = (node, text, label) => {
       fail(canonical(print(node)) === canonical(text), 'reviewed boundary changed ' + label)
@@ -1251,6 +1255,43 @@ function externalGraphChecks() {
           return reply
         }
       }`)
+    pin(readerFile, 'widgetStateReadTask', `@Concurrent
+      function widgetStateReadTask(root: string, options: StateIoOptions, request: WidgetReadRequest): WidgetReadReply {
+        let load: LoadResult
+        try {
+          let io = new StateIo(root, options)
+          load = io.readCommittedReadOnly(request.appId, request.expectedStamp)
+        } catch (_error) { load = { kind: 'UNAVAILABLE', code: 'STATE_READ_FAILED', stage: 'widget-read-worker' } }
+        return { operationId: request.operationId, kind: request.kind, load: load }
+      }`)
+    pinMember(readerFile, 'WidgetStateReader', 'readCommitted', `async readCommitted(appId: string, expectedStamp: string): Promise<WidgetLoadResult> {
+      if (typeof this.root !== 'string' || !this.root.startsWith('/') || !stamp(this.root) ||
+          this.root.split('/').some((part: string) => part === '.' || part === '..') ||
+          !identity(appId) || !stamp(expectedStamp) || !counter(this.sequence + 1)) {
+        return unavailable('STATE_VALIDATION_FAILED', 'widget-read-input')
+      }
+      let request: WidgetReadRequest = {
+        operationId: '@widget-read:' + (++this.sequence), kind: 'readCommitted', appId: appId, expectedStamp: expectedStamp
+      }
+      let options: StateIoOptions = { directoryFsync: 'REQUIRED', lockTimeoutMs: 0, tmpOrphanAgeMs: 60000 }
+      let execution: Promise<Object>
+      try {
+        let task = new taskpool.Task(widgetStateReadTask, this.root, options, request)
+        task.setTransferList([])
+        execution = taskpool.execute(task, taskpool.Priority.MEDIUM)
+      } catch (_error) { return unavailable('STATE_TASK_SUBMIT_FAILED', 'widget-read-submit') }
+      let reply: WidgetReadReply
+      try { reply = await execution as WidgetReadReply }
+      catch (_error) { return unavailable('STATE_READ_FAILED', 'widget-read-execute') }
+      try {
+        if (!record(reply, ['operationId', 'kind', 'load']) ||
+            reply.operationId !== request.operationId || reply.kind !== request.kind) {
+          return unavailable('STATE_READ_FAILED', 'widget-read-correlation')
+        }
+        if (!validLoad(reply.load, appId, expectedStamp)) { return unavailable('STATE_READ_FAILED', 'widget-read-result') }
+        return ownedLoad(reply.load)
+      } catch (_error) { return unavailable('STATE_READ_FAILED', 'widget-read-result') }
+    }`)
     pin(formFile, 'FormCommittedStateIo', `class FormCommittedStateIo implements ProjectCommittedReadOnlyPort {
       private io: StateIo
       constructor(root: string) { this.io = new StateIo(root, { directoryFsync: 'REQUIRED' }) }
@@ -1278,12 +1319,12 @@ function externalGraphChecks() {
       create(): StateStoragePort { return store.createStateStorage() }
     }`)
     const allowedImports = {
-      StateIo: [formFile], runStateIoTask: [poolFile], runStateCleanupTask: [cleanupFile],
+      StateIo: [formFile, readerFile], runStateIoTask: [poolFile], runStateCleanupTask: [cleanupFile],
       StateIoTaskPool: [storeFile], StateCleanupTaskPool: [storeFile],
       StateStoragePort: [managerFile, storeFile, 'runtime/AppActor.ets'],
       StateStorageFactory: [managerFile, storeFile, 'runtime/AppActor.ets']
     }
-    for (const [file, name] of [[poolFile, 'stateIoTask'], [cleanupFile, 'stateCleanupTask']]) {
+    for (const [file, name] of [[poolFile, 'stateIoTask'], [cleanupFile, 'stateCleanupTask'], [readerFile, 'widgetStateReadTask']]) {
       fail(/^@Concurrent\s+function\b/.test(declarations(file, [name])[0].getText()), 'concurrent worker ' + name)
     }
     const dispatchSites = new Map([
@@ -1599,7 +1640,7 @@ function externalGraphChecks() {
       }
       return undefined
     }
-    const taskpoolSymbols = new Map([poolFile, cleanupFile].map(file => {
+    const taskpoolSymbols = new Map([poolFile, cleanupFile, readerFile].map(file => {
       const imports = trees.get(virtual(file)).statements.filter(node => ts.isImportDeclaration(node) &&
         node.moduleSpecifier.text === '@kit.ArkTS').flatMap(node => node.importClause?.namedBindings?.elements || [])
         .filter(node => (node.propertyName || node.name).text === 'taskpool')
@@ -1658,11 +1699,12 @@ function externalGraphChecks() {
             ['load', 'recoverLost', 'commit', 'publishGeneration', 'removeStateFilesKeepingStableLocks'].includes(node.name.text)) {
           fail(false, 'StateIo internal writer dispatch ' + owner)
         }
-        if ([ioFile, poolFile, cleanupFile].includes(file) && node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+        if ([ioFile, poolFile, cleanupFile, readerFile].includes(file) && node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
           const approved = (protectedNodes.includes(node) &&
-            !['stateIoTask', 'stateCleanupTask'].includes(node.name?.text)) ||
+            !['stateIoTask', 'stateCleanupTask', 'widgetStateReadTask'].includes(node.name?.text)) ||
             ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) ||
-            (file === ioFile && node.name?.text === 'StateIoError')
+            (file === ioFile && node.name?.text === 'StateIoError') ||
+            (file === readerFile && node.name?.text === 'WidgetStateReader' && ts.isClassDeclaration(node))
           fail(approved, 'unreviewed protected module export ' + file + ':' + (node.name ? print(node.name) : '<unnamed>'))
         }
         if (ts.isImportSpecifier(node)) {
@@ -1705,13 +1747,15 @@ function externalGraphChecks() {
             const call = ts.isCallExpression(parent) && parent.expression === node
             let allowed = false
             if (kind === 'StateIo') allowed = construction && ((file === formFile && owner === 'FormCommittedStateIo.constructor') ||
-              (file === ioFile && ['runStateIoTask', 'runStateCleanupTask'].includes(owner)))
+              (file === ioFile && ['runStateIoTask', 'runStateCleanupTask'].includes(owner)) ||
+              (file === readerFile && owner === 'widgetStateReadTask'))
             if (kind === 'runStateIoTask') allowed = call && file === poolFile && owner === 'stateIoTask'
             if (kind === 'runStateCleanupTask') allowed = call && file === cleanupFile && owner === 'stateCleanupTask'
-            if (kind === 'stateIoTask' || kind === 'stateCleanupTask') {
+            if (kind === 'stateIoTask' || kind === 'stateCleanupTask' || kind === 'widgetStateReadTask') {
               allowed = platformTask(parent, file) && parent.arguments?.[0] === node &&
                 ((kind === 'stateIoTask' && file === poolFile && owner === 'StateIoTaskPool.execute') ||
-                 (kind === 'stateCleanupTask' && file === cleanupFile && owner === 'StateCleanupTaskPool.execute'))
+                 (kind === 'stateCleanupTask' && file === cleanupFile && owner === 'StateCleanupTaskPool.execute') ||
+                 (kind === 'widgetStateReadTask' && file === readerFile && owner === 'WidgetStateReader.readCommitted'))
               if (allowed) taskSites.set(owner, [...(taskSites.get(owner) || []), canonical(print(parent))])
             }
             if (kind === 'StateIoTaskPool') allowed = construction && file === storeFile && owner === 'ProjectStore.createStateStorage'
@@ -1744,7 +1788,10 @@ function externalGraphChecks() {
             let allowed = file === managerFile && className === 'StateManager'
             if (kind === 'StateIo') allowed = (file === ioFile && ['runStateIoTask', 'runStateCleanupTask'].includes(owner) &&
               (ts.isNewExpression(node) || (invoked && node.getText() === 'io'))) ||
-              (file === formFile && className === 'FormCommittedStateIo')
+              (file === formFile && className === 'FormCommittedStateIo') ||
+              (file === readerFile && owner === 'widgetStateReadTask' &&
+                ((ts.isNewExpression(node) && ts.isVariableDeclaration(parent) && parent.name.getText() === 'io') ||
+                 (invoked && ts.isIdentifier(node) && node.text === 'io' && member === 'readCommittedReadOnly')))
             if (kind === 'StateIoTaskPool' || kind === 'StateStoragePort') allowed ||= invoked && file === storeFile &&
               ['ProjectStateTasks.load', 'ProjectStateTasks.readHeader'].includes(owner) &&
               ['load', 'readHeader', 'close', 'whenIdle'].includes(member)
@@ -1782,13 +1829,14 @@ function externalGraphChecks() {
     assert.deepEqual([...dispatchObserved].sort(), [...dispatchSites].sort(), 'sole writer: adapter dispatch inventory')
     assert.deepEqual([...taskSites].sort(), [
       ['StateIoTaskPool.execute', [canonical('new taskpool.Task(stateIoTask, this.root, this.options, request)')]],
-      ['StateCleanupTaskPool.execute', [canonical('new taskpool.Task(stateCleanupTask, this.root, this.options, request)')]]
+      ['StateCleanupTaskPool.execute', [canonical('new taskpool.Task(stateCleanupTask, this.root, this.options, request)')]],
+      ['WidgetStateReader.readCommitted', [canonical('new taskpool.Task(widgetStateReadTask, this.root, options, request)')]]
     ].sort(), 'sole writer: platform Task construction sites')
     const expected = new Map([
       [storeFile + ':ProjectStateCleanup.removeStateFilesKeepingStableLocks', [canonical('cleanup.removeStateFilesKeepingStableLocks(cleanupScope)')]]
     ])
     assert.deepEqual([...observed], [...expected], 'sole writer: reviewed cleanup write sites changed')
-  })
+  }, undefined, false)
   soleWriterGuard(sources)
   let soleWriterRejections = 0
   const rejectStorage = (name, input) => {
@@ -1816,6 +1864,26 @@ function externalGraphChecks() {
     ['pool re-export', `export { StateIoTaskPool } from '../runtime/StateIoTaskPool'`],
     ['typed port writer', `import type { StateStoragePort } from '../runtime/shared/StatePort'; function write(p: StateStoragePort) { return p.commit(request) }`]
   ]) rejectStorage(name, storageFile(text))
+  for (const [name, before, after] of [
+    ['reader writer', 'load = io.readCommittedReadOnly(request.appId, request.expectedStamp)', 'load = io.load(request.appId, request.expectedStamp)'],
+    ['reader IO escape', 'load = io.readCommittedReadOnly(request.appId, request.expectedStamp)', 'consume(io); load = io.readCommittedReadOnly(request.appId, request.expectedStamp)'],
+    ['reader worker extraction', 'constructor(root: string) { this.root = root }', 'constructor(root: string) { this.root = root; let run = widgetStateReadTask }'],
+    ['reader worker argument escape', 'constructor(root: string) { this.root = root }', 'constructor(root: string) { this.root = root; consume(widgetStateReadTask) }'],
+    ['reader direct invoke', 'constructor(root: string) { this.root = root }', 'constructor(root: string) { this.root = root; widgetStateReadTask(root, options, request) }'],
+    ['reader wrong context', 'constructor(root: string) { this.root = root }', 'constructor(root: string) { this.root = root; new taskpool.Task(widgetStateReadTask, root, options, request) }'],
+    ['reader IO wrong context', 'constructor(root: string) { this.root = root }', 'constructor(root: string) { this.root = root; new StateIo(root, options).readCommittedReadOnly(appId, expectedStamp) }'],
+    ['reader worker export', 'function widgetStateReadTask(', 'export function widgetStateReadTask('],
+    ['reader worker annotation', '@Concurrent\nfunction widgetStateReadTask(', 'function widgetStateReadTask('],
+    ['reader fake Task', 'let task = new taskpool.Task(widgetStateReadTask, this.root, options, request)', 'let taskpool = { Task: class {} }; let task = new taskpool.Task(widgetStateReadTask, this.root, options, request)'],
+    ['reader empty transfer list', 'task.setTransferList([])', 'task.setTransferList([request])'],
+    ['reader worker direct dispatch', 'let task = new taskpool.Task(widgetStateReadTask, this.root, options, request)', 'let task = widgetStateReadTask(this.root, options, request)']
+  ]) rejectStorage(name, storageReplace('runtime/WidgetStateReader.ets', before, after))
+  for (const addition of ['let write = io.commit;', 'io.commit(request);', 'io.recoverLost(request.appId, request.expectedStamp);',
+    'consume(io);', 'return io;', 'let erased: Object = io;', 'let {commit} = io;']) {
+    rejectStorage('reader worker IO ' + addition, storageReplace('runtime/WidgetStateReader.ets',
+      'load = io.readCommittedReadOnly(request.appId, request.expectedStamp)',
+      addition + ' load = io.readCommittedReadOnly(request.appId, request.expectedStamp)'))
+  }
   const poolAnchor = "let storage = this.store.createStateStorage()\n    try { return await storage.load(appId, stamp) }"
   for (const [name, addition] of [
     ['pool commit', 'storage.commit(request);'], ['pool publication', 'storage.publishGeneration(request);'],
@@ -1907,11 +1975,15 @@ function externalGraphChecks() {
     function benign() { throw new disk.StateIoError('STATE_READ_FAILED', 'benign') }`))
   console.log('sole-writer acceptance: ' + soleWriterRejections + ' independent in-memory rejection probes; bounded AST review, not whole-program proof')
   const reviewedImports = [
-    ['runtime/AppActor.ets', "import { VirtualMachine, deserializeVbc2, RuntimeValue, VeraNumberValue, NULL_VALUE, decodeRuntimeValue } from '../vera/VeraInterpreter'"],
+    ['runtime/AppActor.ets', "import { VirtualMachine, deserializeVbc2, RuntimeValue, VeraNumberValue, NULL_VALUE, encodeRuntimeValue, decodeRuntimeValue } from '../vera/VeraInterpreter'"],
     ['runtime/InProcessHost.ets', "import { RuntimeValue, VeraNumberValue, VeraStringValue, VeraBooleanValue } from '../vera/VeraInterpreter'"],
     ['runtime/shared/StatePort.ets', "import type { RuntimeValue } from '../../vera/VeraInterpreter'"],
     ['runtime/StateFormat.ets', "import { RuntimeValue, encodeRuntimeValue, decodeRuntimeValue } from '../vera/VeraInterpreter'"],
     ['runtime/StateManager.ets', "import type { RuntimeValue } from '../vera/VeraInterpreter'"],
+    ['runtime/WidgetActionValidation.ets', "import { VeraNumberValue, VeraBooleanValue, RuntimeValue } from '../vera/VeraInterpreter'"],
+    ['runtime/WidgetFrameBuilder.ets', "import { VirtualMachine, deserializeVbc2, decodeRuntimeValue, RuntimeValue, VeraNumberValue, RuntimeTrap, BytecodeModule } from '../vera/VeraInterpreter'"],
+    ['runtime/WidgetSettle.ets', "import { RuntimeValue, VeraNumberValue } from '../vera/VeraInterpreter'"],
+    ['vera/FormUpdater.ets', "import { deserializeVbc2 } from './VeraInterpreter'"],
     ['vera/ProjectStore.ets', "import { BytecodeModule, VirtualMachine, EmptyHostEnvironment, NULL_VALUE, decodeRuntimeValue } from './VeraInterpreter'"],
     ['vera/ProjectStore.ets', "import type { RuntimeValue } from './VeraInterpreter'"],
     ['vera/agent/AgentAppContract.ets', "import { BytecodeModule } from '../VeraInterpreter'"],
@@ -1945,7 +2017,7 @@ runtime/AppActor.ets
 @AppActorTurnCallbacks
 ["signature","constructor ( call: AppActorTurnCall ) RuntimeValue"]
 @AppActorTurnCoordinator.runTurn
-["calls.length === 0",[["if","calls.length === 0","condition"]]]
+["calls.length === 0 && hooks?.execute === undefined",[["if","calls.length === 0 && hooks?.execute === undefined","condition"]]]
 ["admitted = calls.map((call: AppActorTurnCall): AppActorTurnCall => {\n    return { entry: call.entry, args: call.args.slice(), useState: call.useState,\n        value: call.value, prepare: call.prepare };\n})",[]]
 ["admitted",[["loop","let call","admitted"],["try","body"],["try","body"]]]
 ["args = call.useState ? [this.state.getWorkingState()].concat(call.args) : call.args",[["loop","let call","admitted"],["try","body"],["try","body"]]]
@@ -1954,11 +2026,40 @@ runtime/AppActor.ets
 ["call.prepare !== undefined",[["if","call.prepare !== undefined","condition"],["loop","let call","admitted"],["try","body"],["try","body"]]]
 ["value = call.prepare(value)",[["if","call.prepare !== undefined","then"],["loop","let call","admitted"],["try","body"],["try","body"]]]
 ["this.state.setWorkingState(tx, value)",[["loop","let call","admitted"],["try","body"],["try","body"]]]
+@AppActorTurnCoordinator.runWidgetAction
+["this.runWidgetTurn('INPUT', calls, validate, checkDeadline)",[]]
+@AppActorTurnCoordinator.runWidgetEffectResult
+["this.runWidgetTurn('EFFECT_RESULT', calls, validate, checkDeadline)",[]]
+@AppActorTurnCoordinator.runWidgetTurn
+["result = await this.runTurn(source, true, calls, false, {\n    validate: (): boolean => {\n        if (this.state.status().phase !== 'READY') {\n            throw new AppActorTurnError('ACTOR_UNAVAILABLE', 'widgetAction');\n        }\n        validate();\n        return true;\n    },\n    precommit: (): void => {\n        let pending = this.host.pendingEffects;\n        if (pending.length > 1 || pending.some((effect: HostEffect): boolean => effect.rawTarget !== SOURCE_TARGET || effect.resultHandler.length === 0)) {\n            throw new AppActorTurnError('EFFECT_UNAVAILABLE', 'widgetAction');\n        }\n        effects = pending.length;\n        checkDeadline?.();\n    },\n    errorKind: 'widgetAction',\n    widgetView: true\n})",[]]
+["settlePending = discoverWidgetClockDrivers((): RuntimeValue => this.executeWidgetView({ entry: 'view', args: [], useState: true }), true).length > 0",[["if","source === 'INPUT' && effects === 0","then"]]]
+@AppActorTurnCoordinator.runSettleTurn
+["(entry: string, args: RuntimeValue[]): RuntimeValue => this.vm.execute(entry, args)",[]]
+["this.vm.executePure('view', [state])",[["try","body"]]]
+["(state: RuntimeValue): Object => encodeRuntimeValue(state) as Object",[]]
+["(encoded: Object): RuntimeValue => decodeRuntimeValue(encoded)",[]]
+["state = decodeRuntimeValue(JSON.parse(this.state.committedSnapshot()!.encoded) as Object)",[]]
+["run = settle.run(state, deadlineMs)",[]]
+["holder.run = run",[]]
+["run.outcome !== 'rested'",[["if","run.outcome !== 'rested'","condition"]]]
+["this.state.setWorkingState(tx, run.state)",[]]
+["run = holder.run",[]]
+["run !== null && run.outcome === 'rested' && result.status !== 'COMMITTED'",[["if","run !== null && run.outcome === 'rested' && result.status !== 'COMMITTED'","condition"]]]
+["run === null ? 'skipped' : run.outcome",[]]
+["run === null ? 0 : run!.steps",[]]
+["run === null ? 0 : run!.work",[]]
+["run === null ? 0 : run!.durationMs",[]]
 @AppActorTurnCoordinator.publishOwned
-["this.executePure(call)",[]]
+["widgetView && call.entry === 'view' ? this.executeWidgetView(call) : this.executePure(call)",[]]
 @AppActorTurnCoordinator.pure
 ["signature","pure ( call: AppActorTurnCall ) RuntimeValue"]
 ["this.executePure(call)",[["try","body"]]]
+@AppActorTurnCoordinator.executeWidgetView
+["signature","private executeWidgetView ( call: AppActorTurnCall ) RuntimeValue"]
+["this.executePure(call)",[["if","this.safety","then"]]]
+["copy = decodeRuntimeValue(encodeRuntimeValue(this.state.getWorkingState()))",[]]
+["value = this.vm.executePure(call.entry, call.useState ? [copy].concat(call.args) : call.args)",[["try","body"]]]
+["value",[["try","body"]]]
 @AppActorTurnCoordinator.executePure
 ["signature","private executePure ( call: AppActorTurnCall ) RuntimeValue"]
 ["root = this.state.getWorkingState()",[]]
@@ -1978,7 +2079,7 @@ runtime/AppActor.ets
 @AppActor.render
 ["signature","constructor ( call: AppActorTurnCall ) RuntimeValue"]
 @AppActor.activate
-["signature","private async activate ( program: ProgramRef options: AcquireOptions working: RuntimeValue | null recoveryOwner: ProjectStateRecoveryOwner | null = null ) Promise<void>"]
+["signature","private async activate ( program: ProgramRef options: AcquireOptions working: RuntimeValue | null recoveryOwner: ProjectStateRecoveryOwner | null = null validate?: () => void ) Promise<void>"]
 ["initialKind = working !== null || options.seedState.length > 0 && options.mode !== 'PREVIEW' ? 'carry' : 'init'",[]]
 ["working === null",[["if","working === null","condition"],["try","body"]]]
 ["managerOptions.initialState = working === null ? NULL_VALUE : working",[["try","body"]]]
@@ -1989,7 +2090,7 @@ runtime/AppActor.ets
 ["call = { entry: '', args: [], useState: false, value: this.manager!.getWorkingState() }",[["if","restored","then"],["try","body"]]]
 ["seed = decodeRuntimeValue(JSON.parse(payload) as Object)",[["if","options.seedState.length > 0 && this.mode !== 'PREVIEW'","then"],["if","restored","else"],["try","body"]]]
 ["call = { entry: 'init', args: [], useState: false,\n    prepare: (fresh: RuntimeValue): RuntimeValue => {\n        let carried = carryState(fresh, seed, this.vm!.classShapes());\n        let allowed = this.host!.effectsAllowed;\n        this.host!.effectsAllowed = false;\n        try {\n            this.vm!.executePure('view', [carried]);\n        }\n        finally {\n            this.host!.effectsAllowed = allowed;\n        }\n        return carried;\n    }\n}",[["if","options.seedState.length > 0 && this.mode !== 'PREVIEW'","then"],["if","restored","else"],["try","body"]]]
-["await this.coordinator!.runTurn(source, true, [call])",[["try","body"]]]
+["await this.coordinator!.runTurn(source, true, [call], false, validate === undefined ? undefined : {\n    validate: (): boolean => { validate(); return true; }\n})",[["try","body"]]]
 ["loaded.kind === 'LOST' && recoveryOwner !== null && working === null && persistent",[["if","loaded.kind === 'LOST' && recoveryOwner !== null && working === null && persistent","condition"],["try","body"]]]
 @AppActor.promote
 ["working = this.manager!.getWorkingState()",[]]
@@ -2005,10 +2106,16 @@ runtime/AppActor.ets
 @AppActor.buildScene
 ["decodeScene(this.pure(entry, 'BUILD'))",[]]
 @AppActor.turn
-["await this.coordinator!.runTurn(source, persist, calls, skipIfSame)",[["try","body"]]]
+["result = await this.coordinator!.runTurn(source, persist, calls, skipIfSame)",[["try","body"]]]
 @AppActor.dispatch
 ["signature","dispatch ( action: string payload: RuntimeValue persist: boolean = true kind: string = 'HANDLER' skipIfSame: boolean = false ) Promise<void>"]
 ["[payload]",[]]
+@AppActor.runWidgetAction
+["this.enqueueWidgetTurn('INPUT', calls, validate, checkDeadline)",[]]
+@AppActor.runWidgetEffectResult
+["this.enqueueWidgetTurn('EFFECT_RESULT', calls, validate, checkDeadline)",[]]
+@AppActor.enqueueWidgetTurn
+["result = source === 'EFFECT_RESULT' ? await this.coordinator!.runWidgetEffectResult(calls, validate, checkDeadline) :\n    await this.coordinator!.runWidgetAction(calls, validate, checkDeadline)",[]]
 @AppActor.frameHandlers
 ["calls = actions.filter((action: string): boolean => action.length > 0).map((action: string): AppActorTurnCall => {\n    return { entry: action, args: [new VeraNumberValue(elapsed)], useState: true };\n})",[]]
 ["calls.length === 0",[["if","calls.length === 0","condition"]]]
@@ -2028,6 +2135,16 @@ runtime/InProcessHost.ets
 ["pointerValue(payload.phase, payload.id, payload.x, payload.y)",[["case","'POINTER'"]]]
 ["sceneEventValue(scene.kind, scene.body, scene.other, scene.x, scene.y, scene.z, scene.speed, scene.bodies, scene.values, scene.dir === undefined ? [0, 0, 0] : scene.dir)",[["case","'SCENE'"]]]
 ["new VeraNumberValue(0)",[]]
+@InProcessHost.runWidgetEntry
+["[new VeraStringValue(text)]",[["if","entry.kind === 'WIDGET_EFFECT'","then"],["try","body"]]]
+["result = await actor.runWidgetEffectResult!([call], checkDeadline, checkDeadline)",[["if","entry.kind === 'WIDGET_EFFECT'","then"],["try","body"]]]
+["calls = validateWidgetDescriptor(action, frame, this.committedState(record.appId)!)",[["try","body"]]]
+["calls.length === 0",[["if","calls.length === 0","condition"],["try","body"]]]
+["result = await actor.runWidgetAction!(calls, validate, checkDeadline)",[["try","body"]]]
+@InProcessHost.runAppRefreshEntry
+["[new VeraStringValue(text)]",[["if","entry.kind === 'WIDGET_EFFECT'","then"],["try","body"]]]
+["result = await actor.runWidgetEffectResult!([call], checkDeadline, checkDeadline)",[["if","entry.kind === 'WIDGET_EFFECT'","then"],["try","body"]]]
+["result = await actor.runWidgetAction!([call], validate, validate)",[["if","entry.kind === 'WIDGET_EFFECT'","else"],["try","body"]]]
 @InProcessHost.runTurn
 ["actor.dispatch(entry.input!.action, this.payload(entry.input!.payload), entry.input!.persist, entry.input!.kind, entry.input!.skipIfSame || false)",[["case","'INPUT'"]]]
 ["actor.dispatch(entry.tick!.action, new VeraNumberValue(entry.tick!.elapsed), true, 'TICK')",[["case","'TICK'"]]]
@@ -2104,6 +2221,60 @@ runtime/StateManager.ets
 ["this.working = tx.originalRoot",[["if","this.safety","then"],["try","body"]]]
 @StateManager.confirmCommit
 ["this.decode(loaded.encodedState, this.generation, result.revision)",[["try","body"],["try","catch"]]]
+runtime/WidgetActionValidation.ets
+@validateWidgetDescriptor
+["[value]",[]]
+["[call(new VeraNumberValue(params.value))]",[["if","descriptor.kind === 'fixed' && exactParams(params, ['value']) &&\n    Number.isFinite(descriptor.value) && typeof params.value === 'number' && params.value === descriptor.value","then"],["if","descriptor.handler === action.actionId && action.actionId !== TOUCH_ACTION","then"],["if","descriptor.kind === 'TOUCH_ACTION'","else"],["loop","let descriptor","frame.actions"]]]
+["[call(new VeraBooleanValue(params.on))]",[["if","descriptor.kind === 'switch' && exactParams(params, ['on']) && typeof params.on === 'boolean'","then"],["if","descriptor.handler === action.actionId && action.actionId !== TOUCH_ACTION","then"],["if","descriptor.kind === 'TOUCH_ACTION'","else"],["loop","let descriptor","frame.actions"]]]
+["[call(pointerValue('down', 0, params.x, params.y)), call(pointerValue('up', 0, params.x, params.y))]",[["if","descriptor.kind === 'surface' && exactParams(params, ['x', 'y']) &&\n    Number.isFinite(descriptor.width) && descriptor.width > 0 &&\n    Number.isFinite(descriptor.height) && descriptor.height > 0 &&\n    typeof params.x === 'number' && Number.isFinite(params.x) && params.x >= 0 && params.x <= descriptor.width &&\n    typeof params.y === 'number' && Number.isFinite(params.y) && params.y >= 0 && params.y <= descriptor.height","then"],["if","descriptor.handler === action.actionId && action.actionId !== TOUCH_ACTION","then"],["if","descriptor.kind === 'TOUCH_ACTION'","else"],["loop","let descriptor","frame.actions"]]]
+runtime/WidgetFrameBuilder.ets
+@WidgetFrameHost.invoke
+["signature","invoke ( module: string name: string args: RuntimeValue[] awaited: boolean ) RuntimeValue"]
+["super.invoke(module, name, args, awaited)",[]]
+@WidgetFrameAdapter
+["root","state: RuntimeValue;"]
+["signature","constructor ( entry: string args: RuntimeValue[] ) RuntimeValue"]
+@projectWidgetFrame
+["!adapter.hasWidget",[["if","!adapter.hasWidget","condition"]]]
+["roots = decodeVeraUi(adapter.execute('widget', adapter.hasSize ? [adapter.state, new VeraNumberValue(size.dimension)] : [adapter.state]))",[]]
+["ops = decodeGfx(adapter.execute(node.label, [adapter.state]))",[]]
+["frame.token = program.versionId + ':' + (options.stateStamp === undefined ? veraStateStamp(program.vbc2) : options.stateStamp) + ':' + (options.tokenDigest === undefined ? stateDigestOf(adapter.encodedState()) : options.tokenDigest)",[]]
+@buildWidgetFrame
+["state = decodeRuntimeValue(raw)",[["try","body"],["try","body"]]]
+["scope = vm.beginTurn(new Object(), state)",[["try","body"]]]
+["result = vm.executePure(entry, args)",[["try","body"],["try","body"]]]
+["result",[["try","body"],["try","body"]]]
+["state",[["try","body"]]]
+runtime/WidgetSettle.ets
+@WidgetSettleCallbacks
+["signature","constructor ( entry: string args: RuntimeValue[] ) RuntimeValue"]
+["signature","constructor ( state: RuntimeValue ) RuntimeValue"]
+["signature","constructor ( state: RuntimeValue ) Object"]
+["signature","constructor ( encoded: Object ) RuntimeValue"]
+@WidgetSettleRun
+["root","readonly state: RuntimeValue;"]
+@widgetClockDrivers
+["signature","export widgetClockDrivers ( view: RuntimeValue ) WidgetClockDriver[]"]
+["walk(decodeVeraUi(view))",[]]
+@discoverWidgetClockDrivers
+["signature","constructor ( ) RuntimeValue"]
+["widgetClockDrivers(view())",[["try","body"]]]
+@WidgetSettle.copy
+["signature","copy ( state: RuntimeValue ) RuntimeValue"]
+["this.callbacks.decode(this.callbacks.encode(state))",[]]
+@WidgetSettle.drivers
+["signature","private drivers ( state: RuntimeValue ) WidgetClockDriver[]"]
+["discoverWidgetClockDrivers((): RuntimeValue => this.callbacks.view(state), this.callbacks.tolerateViewFailure === true)",[["try","body"]]]
+@WidgetSettle.run
+["signature","run ( state: RuntimeValue deadlineMs?: number ) WidgetSettleRun"]
+["current = state",[]]
+["drivers = this.drivers(current)",[["try","body"]]]
+["initialTree = this.callbacks.encode(current)",[["if","drivers.length === 0","else"],["try","body"]]]
+["drivers = this.drivers(current)",[["if","step > 0 && step % SETTLE_REASK_STEPS === 0","then"],["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["if","drivers.length === 0","else"],["try","body"]]]
+["current = this.callbacks.execute(driver.handler, [current, new VeraNumberValue(SETTLE_STEP_MS)])",[["if","driver.interval === 0","then"],["loop","let driver","drivers"],["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["if","drivers.length === 0","else"],["try","body"]]]
+["current = this.callbacks.execute(driver.handler, [current, new VeraNumberValue(driver.interval)])",[["loop","due >= driver.interval"],["loop","let driver","drivers"],["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["if","drivers.length === 0","else"],["try","body"]]]
+["tree = this.callbacks.encode(current)",[["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["if","drivers.length === 0","else"],["try","body"]]]
+["outcome === 'rested' ? current : state",[]]
 vera/ProjectStore.ets
 @ProjectInitialStateOptions
 ["root","initialState: RuntimeValue = NULL_VALUE;"]
@@ -2293,23 +2464,19 @@ vera/VeraLiveWidget.ets
 ["JSON.stringify(encodeRuntimeValue(this.state))",[]]
 @WidgetSession.restoreTap
 ["this.state = decodeRuntimeValue(JSON.parse(encoded) as Object)",[]]
-@WidgetSession.clockDrivers
-["signature","private clockDrivers ( state: RuntimeValue ) ClockDriver[]"]
-["view = this.vm.execute('view', [state])",[["try","body"]]]
-["walk(decodeVeraUi(view))",[["try","body"]]]
 @WidgetSession.settle
-["current = this.state",[]]
-["drivers = this.clockDrivers(current)",[]]
-["last = JSON.stringify(encodeRuntimeValue(current))",[]]
-["clocks.see(encodeRuntimeValue(current) as Object)",[]]
-["drivers = this.clockDrivers(current)",[["if","step > 0 && step % SETTLE_REASK_STEPS === 0","then"],["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["try","body"]]]
-["current = this.vm.execute(driver.handler, [current, new VeraNumberValue(SETTLE_STEP_MS)])",[["if","driver.interval === 0","then"],["loop","let driver","drivers"],["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["try","body"]]]
-["current = this.vm.execute(driver.handler, [current, new VeraNumberValue(driver.interval)])",[["loop","due >= driver.interval"],["loop","let driver","drivers"],["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["try","body"]]]
-["tree = encodeRuntimeValue(current) as Object",[["for","step < SETTLE_MAX_STEPS && !rested && this.work < SETTLE_MAX_WORK"],["try","body"]]]
-["this.state = current",[["if","rested","then"],["try","body"]]]
+["(entry: string, args: RuntimeValue[]): RuntimeValue => this.vm.execute(entry, args)",[]]
+["(state: RuntimeValue): RuntimeValue => this.vm.execute('view', [state])",[]]
+["(state: RuntimeValue): Object => encodeRuntimeValue(state) as Object",[]]
+["(encoded: Object): RuntimeValue => decodeRuntimeValue(encoded)",[]]
+["result = settle.run(this.state)",[["try","body"]]]
+["this.state = result.state",[["try","body"]]]
+["this.lastTapRested = result.outcome !== 'left'",[["try","body"]]]
+["result.outcome !== 'none'",[["if","result.outcome !== 'none'","condition"],["try","body"]]]
+["console.info('VERA-WIDGET settle ' + (this.lastTapRested ? 'rested' : 'left as tapped') +\n    ' steps=' + result.steps.toString() + ' work=' + result.work.toString() + ' ms=' + result.durationMs.toString())",[["if","result.outcome !== 'none'","then"],["try","body"]]]
 @WidgetSession.frame
-["roots = decodeVeraUi(this.executeRead('widget', this.hasSize ? [this.state, new VeraNumberValue(size.dimension)] : [this.state]))",[]]
-["ops = decodeGfx(this.executeRead(node.label, [this.state]))",[]]
+["this.state",[]]
+["(entry: string, args: RuntimeValue[]): RuntimeValue => this.executeRead(entry, args)",[]]
 @WidgetSession.refresh
 ["next = this.vm.execute('widgetRefresh', [this.state])",[["try","body"]]]
 ["this.state = next",[["try","body"]]]
@@ -3255,6 +3422,9 @@ components/WidgetPreview.ets
 ["WidgetPreview.run","this.session = new WidgetSession(this.vbc2, 'preview', before)",[["if","session === this.session","then"],["try","catch"]]]
 runtime/AppActor.ets
 ["AppActor.ready","phase = this.manager!.status().phase",[]]
+["AppActor.committedState","this.disposed || this.cancelled || !this.active || this.pendingInitializations !== 0 ||\n    this.mode !== 'LIVE_PERSISTENT' || this.manager === null || this.coordinator === null ||\n    this.program === null || !this.coordinator!.committedStateAvailable()",[["if","this.disposed || this.cancelled || !this.active || this.pendingInitializations !== 0 ||\n    this.mode !== 'LIVE_PERSISTENT' || this.manager === null || this.coordinator === null ||\n    this.program === null || !this.coordinator!.committedStateAvailable()","condition"]]]
+["AppActor.committedState","status = this.manager!.status()",[]]
+["AppActor.committedState","snapshot = this.manager!.committedSnapshot()",[]]
 ["AppActor.version","status = this.manager!.status()",[]]
 ["AppActor.closeRuntime","manager !== null",[["if","manager !== null","condition"],["if","coordinator !== null","else"],["try","body"]]]
 ["AppActor.closeRuntime","await manager.close()",[["if","manager !== null","then"],["if","coordinator !== null","else"],["try","body"]]]
@@ -3377,8 +3547,6 @@ runtime/StateManager.ets
 ["StateManager.checkOnResume","this.active !== null",[["if","this.active !== null","condition"]]]
 ["StateManager.preparePromotion","this.mode === 'LIVE_PERSISTENT' || this.active !== null || this.pending !== 0",[["if","this.mode === 'LIVE_PERSISTENT' || this.active !== null || this.pending !== 0","condition"]]]
 ["StateManager.close","this.active !== null",[["if","this.active !== null","condition"]]]
-vera/FormUpdater.ets
-["mainLiveBinding","frame = new WidgetSession(version.vbc2, version.id, saved, flags)\n    .frame(projectId, project.name, project.icon, frame.dimension)",[["if","saved.length === 0","else"],["if","version === null || version.vbc2.length === 0","else"],["if","project === null","else"],["if","projectId.length === 0","else"],["try","body"]]]
 vera/LiveFormService.ets
 ["liveFrame","session = new WidgetSession(version.vbc2, version.id, result.encodedState, store.runtimeFlags())",[["try","body"]]]
 ["liveFrame","session.frame(projectId, project.name, project.icon, dimension)",[["try","body"]]]

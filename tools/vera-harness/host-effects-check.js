@@ -1616,6 +1616,7 @@ const hostBaseline = {
   'entry/src/main/ets/components/VeraPreview.ets:<module>': ["import { VeraUiNode, formatVeraNumber, formatVeraClock, formatVeraDate, unitAfter, keepUnits } from '../vera/VeraUi';"],
   'entry/src/main/ets/runtime/AppActor.ets:<module>': [
     "import { UiHostEnvironment, HostEffect, VeraUiNode, decodeVeraUi } from '../vera/VeraUi';",
+    'export interface WidgetActorResult { readonly revision: number; readonly effects: number; readonly settlePending: boolean; }',
     'export interface AppActorTurnEffects extends AppActorTurnVersion { readonly effects: HostEffect[]; }',
     'export interface AppActorTurnCallbacks { snapshot: (snapshot: AppActorTurnSnapshot) => void; effects: (delivery: AppActorTurnEffects) => void; render: (version: AppActorTurnVersion, pure: (call: AppActorTurnCall) => RuntimeValue) => void | Promise<void>; error: (error: AppActorTurnError) => void; durable?: () => void; saved?: (version: AppActorTurnVersion) => void; resumed?: (changed: boolean) => void; }',
     'export interface AppActorCallbacks { render: (paint: boolean, reveal: boolean, version?: AppActorTurnVersion) => void | Promise<void>; snapshot: (encoded: string, version?: AppActorTurnVersion) => void; saved: (projectId: string) => void; effects: (effects: HostEffect[], version?: AppActorTurnVersion) => void; error: (kind: string, message: string) => void; version?: (version: AppActorTurnVersion) => void; durable?: () => void; identity?: () => string; generation?: () => number; recoveryOwner?: (owner: ProjectStateRecoveryOwner | null) => void; }'
@@ -1629,14 +1630,24 @@ const hostBaseline = {
     'hasEffects = this.host.pendingEffects.length > 0;', 'this.host.effectsAllowed = false;',
     'this.host.pendingEffects = [];', 'this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];',
     'this.host.pendingEffects = [];', 'this.host.pendingEffects = [];', 'this.host.pendingEffects = [];',
-    'effects = this.host.pendingEffects', 'this.host.pendingEffects = [];', 'before !== null && effects.length === 0', 'await this.publish(result, effects, owner, render);',
+    'effects = this.host.pendingEffects', 'this.host.pendingEffects = [];', 'before !== null && effects.length === 0', 'await this.publish(result, effects, owner, render, hooks?.widgetView === true);',
     'this.host.pendingEffects = [];', 'this.host.effectsAllowed = false;'
   ],
-  'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.publish': ['await this.publishOwned(result, effects, owner, render);'],
+  'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.runWidgetTurn': [
+    'pending = this.host.pendingEffects',
+    'pending.length > 1 || pending.some((effect: HostEffect): boolean => effect.rawTarget !== SOURCE_TARGET || effect.resultHandler.length === 0)',
+    'effects = pending.length;', "source === 'INPUT' && effects === 0",
+    'return { revision: result.revision, effects: effects, settlePending: settlePending };'
+  ],
+  'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.runSettleTurn': [
+    'this.host.effectsAllowed = false;', 'this.host.effectsAllowed = true;', 'this.host.pendingEffects = [];'
+  ],
+  'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.publish': ['await this.publishOwned(result, effects, owner, render, widgetView);'],
   'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.publishOwned': [
     'effects.length > 0', 'this.callbacks.effects({ mode: version.mode, vmGeneration: version.vmGeneration, stateRevision: version.stateRevision, effects: effects });'
   ],
   'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.executePure': ['this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];'],
+  'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.executeWidgetView': ['this.host.pendingEffects = [];'],
   'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.fence': ['this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];'],
   'entry/src/main/ets/runtime/AppActor.ets:AppActor': ['private host: UiHostEnvironment | null = null;'],
   'entry/src/main/ets/runtime/AppActor.ets:AppActorMemoryRuntime': ['host: UiHostEnvironment | null = null;'],
@@ -1655,10 +1666,21 @@ const hostBaseline = {
   'entry/src/main/ets/runtime/AppActor.ets:AppActor.dispose': ['this.host = null;'],
   'entry/src/main/ets/runtime/AppActor.ets:AppActor.pure': ['this.host!.effectsAllowed = false;'],
   'entry/src/main/ets/runtime/InProcessHost.ets:<module>': ["import { HostEffect, VeraUiNode } from '../vera/VeraUi';"],
-  'entry/src/main/ets/vera/VeraLiveWidget.ets:<module>': ["import { UiHostEnvironment, VeraUiNode, decodeVeraUi, formatVeraNumber } from './VeraUi';"],
+  'entry/src/main/ets/runtime/WidgetFrameBuilder.ets:<module>': ["import { UiHostEnvironment, VeraUiNode, decodeVeraUi, formatVeraNumber } from '../vera/VeraUi';"],
+  'entry/src/main/ets/runtime/WidgetFrameBuilder.ets:WidgetFrameHost': [
+    'extends UiHostEnvironment',
+    'invoke(module: string, name: string, args: RuntimeValue[], awaited: boolean): RuntimeValue'
+  ],
+  'entry/src/main/ets/runtime/WidgetFrameBuilder.ets:buildWidgetFrame': [
+    'host = new WidgetFrameHost()',
+    'host.effectsAllowed = false;',
+    "vm = new VirtualMachine(module, host, maxSteps - steps, { now: clock, deadlineMs: deadlineMs }, { journalMode: 'JOURNAL' })"
+  ],
+  'entry/src/main/ets/runtime/WidgetSettle.ets:<module>': ["import { VeraUiNode, decodeVeraUi } from '../vera/VeraUi';"],
+  'entry/src/main/ets/vera/VeraLiveWidget.ets:<module>': ["import { UiHostEnvironment } from './VeraUi';"],
   'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession': ['private host: UiHostEnvironment = new UiHostEnvironment();'],
   'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession.constructor': ['this.vm = readOnlyFlags === null ? new VirtualMachine(module, this.host, LIVE_MAX_STEPS) : new VirtualMachine(module, this.host, LIVE_MAX_STEPS, { now: (): number => Date.now(), deadlineMs: 1000 }, { journalMode: readOnlyFlags.journalMode });'],
-  'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession.settle': ['this.host.effectsAllowed = true;', 'this.host.pendingEffects = [];', 'this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];'],
+  'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession.settle': ['this.host.pendingEffects = [];', 'this.host.effectsAllowed = true;', 'this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];'],
   'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession.frame': ['this.host.effectsAllowed = false;'],
   'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession.refresh': ['this.host.effectsAllowed = true;', 'this.host.pendingEffects = [];', 'this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];'],
   'entry/src/main/ets/vera/VeraLiveWidget.ets:WidgetSession.answer': ['this.host.effectsAllowed = true;', 'this.host.pendingEffects = [];', 'this.host.pendingEffects.length > 0', 'this.host.effectsAllowed = false;', 'this.host.pendingEffects = [];'],
@@ -1791,7 +1813,7 @@ function hostSources() {
       const file = path.join(dir, item.name)
       if (item.isDirectory()) walk(file)
       else if (item.isFile() && hostGuardCoverage.extensions.includes(path.extname(file))) {
-        sources.set(path.relative(repo, file).split(path.sep).join('/'), fs.readFileSync(file, 'utf8'))
+        sources.set(path.relative(repo, file).split(path.sep).join('/'), fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))
       }
     }
   }
@@ -1817,7 +1839,7 @@ const hostBodyBaseline = {
   }`,
   'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.runTurn': `{
     this.assertIdle()
-    if (calls.length === 0) { throw new AppActorTurnError('STATE_VALIDATION_FAILED', 'handler') }
+    if (calls.length === 0 && hooks?.execute === undefined) { throw new AppActorTurnError('STATE_VALIDATION_FAILED', 'handler') }
     if (this.mode === 'PREVIEW' && source !== 'INIT' && source !== 'CARRY') {
       throw new AppActorTurnError('STATE_PREVIEW_SUPPRESSED', 'handler')
     }
@@ -1830,6 +1852,7 @@ const hostBodyBaseline = {
     this.currentPhase = 'EXECUTING'
     let release: () => void = (): void => {}
     this.settlement = new Promise<void>((resolve: () => void): void => { release = resolve })
+    let validated = hooks?.validate === undefined
     try {
       if (this.mode === 'LIVE_PERSISTENT' && commitClass === 'IMMEDIATE') {
         let ready = this.checkpointReady
@@ -1848,8 +1871,22 @@ const hostBodyBaseline = {
       let result: StateAcceptanceResult
       let hasEffects = false
       try {
+        if (hooks?.validate !== undefined) {
+          if (!hooks.validate()) {
+            return { status: 'UNCHANGED', vmGeneration: this.generation,
+              revision: this.state.status().baseRevision, reason: 'CLEAN' }
+          }
+          validated = true
+        }
         tx = this.state.beginTurn(commitClass, source)
         this.host.effectsAllowed = this.mode !== 'PREVIEW'
+        if (hooks?.execute !== undefined && !hooks.execute(tx)) {
+          this.state.proveNoMutation(tx)
+          this.state.rollbackTurn(tx)
+          tx = null
+          return { status: 'UNCHANGED', vmGeneration: this.generation,
+            revision: this.state.status().baseRevision, reason: 'CLEAN' }
+        }
         for (let call of admitted) {
           let args = call.useState ? [this.state.getWorkingState()].concat(call.args) : call.args
           if (!this.safety) { this.state.setWorkingState(tx, this.state.getWorkingState()) }
@@ -1859,6 +1896,7 @@ const hostBodyBaseline = {
           this.state.setWorkingState(tx, value)
           if (this.host.pendingEffects.length > 0) { this.state.markEffects(tx) }
         }
+        hooks?.precommit?.()
         hasEffects = this.host.pendingEffects.length > 0
         this.host.effectsAllowed = false
         this.currentPhase = 'COMMIT_PENDING'
@@ -1929,13 +1967,17 @@ const hostBodyBaseline = {
       if (before !== null && effects.length === 0) {
         try { render = this.state.captureWorkingSnapshot() !== before } catch (_error) {}
       }
-      await this.publish(result, effects, owner, render)
+      await this.publish(result, effects, owner, render, hooks?.widgetView === true)
       return result
     } catch (error) {
       this.host.pendingEffects = []
       if (this.mode === 'PREVIEW') { throw error as Error }
       if (!this.owns(owner)) { throw new AppActorTurnError('STATE_UNAVAILABLE', 'state') }
-      throw this.issue(error as Error, source === 'INIT' ? 'init' : source === 'CARRY' ? 'carry' : 'handler')
+      if (hooks?.quiet || !validated) { throw error as Error }
+      if (hooks?.errorKind !== undefined && error instanceof AppActorTurnError && error.kind !== hooks.errorKind) {
+        throw this.issue(new AppActorTurnError(error.code, hooks.errorKind, error.acceptance) as Error, hooks.errorKind)
+      }
+      throw this.issue(error as Error, hooks?.errorKind ?? (source === 'INIT' ? 'init' : source === 'CARRY' ? 'carry' : 'handler'))
     } finally {
       this.host.effectsAllowed = false
       this.observeFault()
@@ -1946,7 +1988,7 @@ const hostBodyBaseline = {
   }`,
   'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.publish': `{
     this.publications++
-    try { await this.publishOwned(result, effects, owner, render) }
+    try { await this.publishOwned(result, effects, owner, render, widgetView) }
     finally { this.publications-- }
   }`,
   'entry/src/main/ets/runtime/AppActor.ets:AppActorTurnCoordinator.publishOwned': `{
@@ -1995,7 +2037,7 @@ const hostBodyBaseline = {
       this.assertOwner(owner)
       this.assertAvailable()
       if (!reading) { throw new AppActorTurnError('STATE_TURN_PENDING', 'view') }
-      return this.executePure(call)
+      return widgetView && call.entry === 'view' ? this.executeWidgetView(call) : this.executePure(call)
     }
     try {
       await this.callbacks.render(version, pure)
