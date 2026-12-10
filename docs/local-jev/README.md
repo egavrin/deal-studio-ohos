@@ -355,8 +355,15 @@ static pages (`StaticBlocks` in the vendored candle, `VarBuilder::
 from_gguf_static`) instead of being copied into the heap — the ~198 MB of
 block copies eliminated. Together: **1.64 GB / 1.52 GB → 754 MB peak / 656
 MB resident** (a 55% reduction), with the `.so`'s 207 MB file-backed and
-reclaimable. The remaining anonymous ~200 MB is the tokenizer, the small
-dequantized tensors, and the runtime.
+reclaimable. The remaining anonymous memory is accounted (measured flat across repeated
+generations -- no allocator retention): the head/scorer's F32
+dequantization (~60 MB, `QMatMul::from_arc` dequantizes F16 to F32 -- the
+price of the exact F32 head compute; the Q4 projections stay borrowed), the
+parsed tokenizer (~35 MB), the batched forward's activation working set
+(~124 MB at peak, inherent to the 8x192 compute -- smaller batches would
+slow it), and the runtime. The next items would each trade something: the
+head's F16 path saves ~30 MB but changes the numerics; the tokenizer
+compaction is real work for ~20 MB.
 
 The w/o comparison (the same app, `jevLocal 0`, the model never loads —
 identical sampling, same prompt):
