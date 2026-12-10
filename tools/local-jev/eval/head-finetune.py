@@ -136,6 +136,101 @@ class Laya(torch.nn.Module):
         x = self.embed(ids)
         return self.layers(x, 0, self.nlayers)
 
+    def encode_prefix(self, state_ids):
+        with torch.no_grad():
+            t = self.t
+            seq = len(state_ids)
+            idx = torch.tensor(state_ids, dtype=torch.long)
+            x = t['encoder.embeddings.tok_embeddings.weight'][idx]
+            x = self.ln(x, t['encoder.embeddings.norm.weight'])
+            cache = []
+            for i in range(self.nlayers):
+                local = (i % self.global_every) != 0
+                theta = self.theta_local if local else self.theta_global
+                cos, sin = self.rope(seq, theta, x.device)
+                res = x
+                an = 'encoder.layers.%d.attn_norm.weight' % i
+                h = self.ln(x, t[an]) if an in t else x
+                qkv = h @ t['encoder.layers.%d.attn.Wqkv.weight' % i].T
+                qkv = qkv.reshape(seq, 3, HEADS, HD)
+                q, k, v = qkv[:, 0], qkv[:, 1], qkv[:, 2]
+                q, k, v = (a.transpose(0, 1) for a in (q, k, v))
+                q = q / 8.0
+                cos64 = torch.cat([cos, cos], -1)[None]
+                sin64 = torch.cat([sin, sin], -1)[None]
+                def rope_fn(x):
+                    x1, x2 = x[..., :32], x[..., 32:]
+                    rot = torch.cat([-x2, x1], -1)
+                    return x * cos64 + rot * sin64
+                q, k = rope_fn(q), rope_fn(k)
+                cache.append((k.clone(), v.clone()))
+                scores = q @ k.transpose(-1, -2)
+                if local:
+                    pos = torch.arange(seq, device=x.device)
+                    dist = (pos[:, None] - pos[None, :]).abs()
+                    scores = scores.masked_fill(dist[None] > LOCAL_WINDOW, float('-inf'))
+                a = torch.softmax(scores, -1) @ v
+                a = a.transpose(0, 1).reshape(seq, D)
+                a = a @ t['encoder.layers.%d.attn.Wo.weight' % i].T
+                x = res + a
+                res = x
+                h = self.ln(x, t['encoder.layers.%d.mlp_norm.weight' % i])
+                wi = h @ t['encoder.layers.%d.mlp.Wi.weight' % i].T
+                gate, up = wi[..., :wi.shape[-1] // 2], wi[..., wi.shape[-1] // 2:]
+                m = (torch.nn.functional.gelu(gate, approximate='none') * up) @ t['encoder.layers.%d.mlp.Wo.weight' % i].T
+                x = res + m
+            hidden = self.ln(x, t['encoder.final_norm.weight'])
+        return cache, hidden
+
+    def forward_with_prefix(self, question_ids, cache):
+        t = self.t
+        q_len = len(question_ids)
+        prefix_len = cache[0][0].shape[1]
+        idx = torch.tensor(question_ids, dtype=torch.long)
+        x = t['encoder.embeddings.tok_embeddings.weight'][idx]
+        x = self.ln(x, t['encoder.embeddings.norm.weight'])
+        for i in range(self.nlayers):
+            local = (i % self.global_every) != 0
+            theta = self.theta_local if local else self.theta_global
+            inv = 1.0 / theta ** (torch.arange(0, 64, 2, device=x.device, dtype=torch.float32) / 64)
+            t_pos = (torch.arange(q_len, device=x.device, dtype=torch.float32)[:, None] + prefix_len) * inv[None, :]
+            cos = t_pos.cos()
+            sin = t_pos.sin()
+            cos64 = torch.cat([cos, cos], -1)[None]
+            sin64 = torch.cat([sin, sin], -1)[None]
+            res = x
+            an = 'encoder.layers.%d.attn_norm.weight' % i
+            h = self.ln(x, t[an]) if an in t else x
+            qkv = h @ t['encoder.layers.%d.attn.Wqkv.weight' % i].T
+            qkv = qkv.reshape(q_len, 3, HEADS, HD)
+            q, k, v = qkv[:, 0], qkv[:, 1], qkv[:, 2]
+            q, k, v = (a.transpose(0, 1) for a in (q, k, v))
+            q = q / 8.0
+            def rope_fn(x):
+                x1, x2 = x[..., :32], x[..., 32:]
+                rot = torch.cat([-x2, x1], -1)
+                return x * cos64 + rot * sin64
+            q, k = rope_fn(q), rope_fn(k)
+            k_full = torch.cat([cache[i][0], k], dim=1)
+            v_full = torch.cat([cache[i][1], v], dim=1)
+            scores = q @ k_full.transpose(-1, -2)
+            if local:
+                pos_q = torch.arange(prefix_len, prefix_len + q_len, device=x.device)
+                pos_all = torch.arange(prefix_len + q_len, device=x.device)
+                dist = (pos_q[:, None] - pos_all[None, :]).abs()
+                scores = scores.masked_fill(dist[None] > LOCAL_WINDOW, float('-inf'))
+            a = torch.softmax(scores, -1) @ v_full
+            a = a.transpose(0, 1).reshape(q_len, D)
+            a = a @ t['encoder.layers.%d.attn.Wo.weight' % i].T
+            x = res + a
+            res = x
+            h = self.ln(x, t['encoder.layers.%d.mlp_norm.weight' % i])
+            wi = h @ t['encoder.layers.%d.mlp.Wi.weight' % i].T
+            gate, up = wi[..., :wi.shape[-1] // 2], wi[..., wi.shape[-1] // 2:]
+            m = (torch.nn.functional.gelu(gate, approximate='none') * up) @ t['encoder.layers.%d.mlp.Wo.weight' % i].T
+            x = res + m
+        return self.ln(x, t['encoder.final_norm.weight'])
+
     def embed(self, ids):
         t = self.t
         idx = torch.tensor(ids, dtype=torch.long)
@@ -264,6 +359,7 @@ def main():
                     help='LR for the unfrozen encoder layers (the head keeps --lr)')
     ap.add_argument('--wd', type=float, default=0.01,
                     help='AdamW weight decay')
+    ap.add_argument('--prefix-state', action='store_true')
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--out', help='write the fine-tuned head tensors as safetensors')
     args = ap.parse_args()
@@ -276,6 +372,17 @@ def main():
     cfg = SeqConfig(args.ckpt + '/tokenizer')
     tok = Tokenizer.from_file(args.ckpt + '/tokenizer/tokenizer.json')
 
+    model = Laya(args.ckpt, device)
+    n_unfreeze = min(args.unfreeze, model.nlayers)
+    first_unfrozen = model.nlayers - n_unfreeze
+    layer_key = lambda k: int(k.split('.')[2]) if k.startswith('encoder.layers.') else -1
+    trainable_keys = [k for k in model.t
+                      if k.startswith(('head.layers.', 'scorer.', 'type_emb.'))
+                      or (n_unfreeze > 0 and k == 'encoder.final_norm.weight')
+                      or (n_unfreeze > 0 and k.startswith('encoder.layers.')
+                          and layer_key(k) >= first_unfrozen)]
+    for k in model.t:
+        model.t[k].requires_grad_(k in trainable_keys)
     pairs = pairs_from_runlog(args.runlog)
     # dedup identical (state, question) across runs (repeated prompts)
     seen = set()
@@ -288,6 +395,108 @@ def main():
         uniq.append(p)
     pairs = uniq
     print('run-log pairs: %d (deduped from %d)' % (len(pairs), len(seen)))
+
+    if args.prefix_state:
+        print('building prefix-state pairs from %d pairs...' % len(pairs))
+        prefix_data = []
+        body_groups = {}
+        for p in pairs:
+            bs = id(p['body'])
+            if bs not in body_groups:
+                body_groups[bs] = (p['body'], [])
+            body_groups[bs][1].append(p)
+        for bs, (body, plist) in body_groups.items():
+            state_text = body.get('state', '')
+            state_ids = [cfg.cls] + tok.encode(state_text, add_special_tokens=False).ids + [cfg.sep]
+            cache, hidden = model.encode_prefix(state_ids)
+            plen = len(state_ids)
+            for p in plist:
+                q = p['q']
+                crit = q.get('criteria') or {}
+                opts = sorted(crit.items()) if q.get('type') != 'noul' else [('false', crit.get('false', '')), ('true', crit.get('true', ''))]
+                def toks(text):
+                    return tok.encode(text.replace(cfg.mask_str, ' '), add_special_tokens=False).ids
+                instr = toks('%s question: %s' % (q.get('type', 'choice'), q.get('instructions', '')))
+                q_ids = [cfg.cls] + instr + [cfg.sep]
+                markers = []
+                for oid, desc in opts:
+                    ot = toks(' %s: %s' % (oid, desc))
+                    markers.append(len(q_ids))
+                    q_ids.append(cfg.mask)
+                    q_ids.extend(ot)
+                q_ids.append(cfg.sep)
+                if len(q_ids) > 1024 or len(markers) < 2:
+                    continue
+                prefix_data.append({
+                    'q_ids': q_ids, 'markers': markers, 'label': p['label'],
+                    'type': p['type'], 'cache': cache, 'hidden': hidden, 'plen': plen
+                })
+        print('prefix-state pairs: %d (from %d bodies)' % (len(prefix_data), len(body_groups)))
+        by_type = {}
+        for i, d in enumerate(prefix_data):
+            by_type.setdefault(d['type'], []).append(i)
+        train_idx, val_idx = set(), set()
+        for t, idxs in by_type.items():
+            random.shuffle(idxs)
+            half = len(idxs) // 2
+            train_idx.update(idxs[:half])
+            val_idx.update(idxs[half:])
+        def forward_from_prefix(d):
+            q_h = model.forward_with_prefix(d['q_ids'], d['cache'])
+            x = torch.cat([d['hidden'], q_h], dim=0)
+            x = model.head(x, 0)
+            return model.marker_logits(x, [m + d['plen'] for m in d['markers']])
+        def eval_argmax(indices):
+            correct = {}
+            total = {}
+            with torch.no_grad():
+                for i in indices:
+                    d = prefix_data[i]
+                    logits = forward_from_prefix(d)
+                    pick = int(torch.argmax(logits))
+                    t = d['type']
+                    total[t] = total.get(t, 0) + 1
+                    correct[t] = correct.get(t, 0) + (1 if pick == d['label'] else 0)
+            return correct, total
+        head_params = [model.t[k] for k in trainable_keys if not k.startswith('encoder.')]
+        enc_params = [model.t[k] for k in trainable_keys if k.startswith('encoder.')]
+        groups = [{'params': head_params, 'lr': args.lr}]
+        if enc_params:
+            groups.append({'params': enc_params, 'lr': args.encoder_lr})
+        opt = torch.optim.AdamW(groups, weight_decay=args.wd)
+        order = sorted(train_idx)
+        best = {'acc': -1, 'state': None}
+        for epoch in range(args.epochs):
+            random.shuffle(order)
+            model.train()
+            tot_loss = 0.0
+            for i in order:
+                d = prefix_data[i]
+                logits = forward_from_prefix(d)
+                loss = torch.nn.functional.cross_entropy(logits[None], torch.tensor([d['label']]))
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+                tot_loss += float(loss.detach())
+            c, t = eval_argmax(val_idx)
+            acc = sum(c.values()) / max(1, sum(t.values()))
+            print(f'epoch {epoch}: loss {tot_loss / len(order):.4f}  val acc {100 * acc:.0f}% ({sum(c.values())}/{sum(t.values())})')
+            if acc > best['acc']:
+                best['acc'] = acc
+                best['state'] = {k: model.t[k].detach().clone() for k in trainable_keys}
+        for k, v in best['state'].items():
+            model.t[k] = v
+        c1, t1 = eval_argmax(val_idx)
+        print()
+        print('AFTER (val, best epoch):')
+        for t in sorted(t1):
+            print('  %-10s %2d/%2d (%.0f%%)' % (t, c1.get(t, 0), t1[t], 100 * c1.get(t, 0) / t1[t]))
+        print(f'  overall    {sum(c1.values())}/{sum(t1.values())} ({100 * sum(c1.values()) / max(1, sum(t1.values())):.0f}%)')
+        if args.out:
+            from safetensors.torch import save_file
+            save_file({k: v.to(torch.float16) for k, v in best['state'].items()}, args.out)
+            print('wrote %s' % args.out)
+        sys.exit(0)
 
     # build sequences
     data = []

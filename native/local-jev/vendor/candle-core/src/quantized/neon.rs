@@ -44,49 +44,90 @@ pub(crate) fn vec_dot_q4_0_q8_0(n: usize, xs: &[BlockQ4_0], ys: &[BlockQ8_0]) ->
     );
     let nb = n / QK8_0;
     unsafe {
-        // Two blocks per iteration with independent accumulators, as in
-        // llama.cpp's ggml vec_dot_q4_0_q8_0: hides the dequant latency and
-        // keeps the SDOT pipeline full.
+        // Four blocks per iteration: more ILP (the dequant of blocks 3-4
+        // overlaps the dot of blocks 1-2), better cache locality (72 bytes
+        // of consecutive Q4 per load), and fewer accumulator combines.
+        // The tail handles 2-block and 1-block remainders.
         let mut sumv0 = vdupq_n_f32(0.0f32);
         let mut sumv1 = vdupq_n_f32(0.0f32);
         let m4b = vdupq_n_u8(0x0F);
         let s8b = vdupq_n_s8(0x8);
         let mut i = 0;
+        while i + 4 <= nb {
+            // Load all 4 Q4 blocks upfront (the dequant of 3-4 overlaps the dot of 1-2)
+            let x0 = &xs[i];
+            let x1 = &xs[i + 1];
+            let x2 = &xs[i + 2];
+            let x3 = &xs[i + 3];
+
+            let v0_0 = vld1q_u8(x0.qs.as_ptr());
+            let v1_0 = vld1q_u8(x1.qs.as_ptr());
+            let v2_0 = vld1q_u8(x2.qs.as_ptr());
+            let v3_0 = vld1q_u8(x3.qs.as_ptr());
+
+            // Dequant all 4 blocks
+            let v0_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v0_0, m4b)), s8b);
+            let v0_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v0_0, 4)), s8b);
+            let v1_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v1_0, m4b)), s8b);
+            let v1_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v1_0, 4)), s8b);
+            let v2_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v2_0, m4b)), s8b);
+            let v2_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v2_0, 4)), s8b);
+            let v3_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v3_0, m4b)), s8b);
+            let v3_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v3_0, 4)), s8b);
+
+            // Load all 4 Q8 blocks
+            let y0l = vld1q_s8(ys[i].qs.as_ptr());
+            let y0h = vld1q_s8(ys[i].qs.as_ptr().add(16));
+            let y1l = vld1q_s8(ys[i + 1].qs.as_ptr());
+            let y1h = vld1q_s8(ys[i + 1].qs.as_ptr().add(16));
+            let y2l = vld1q_s8(ys[i + 2].qs.as_ptr());
+            let y2h = vld1q_s8(ys[i + 2].qs.as_ptr().add(16));
+            let y3l = vld1q_s8(ys[i + 3].qs.as_ptr());
+            let y3h = vld1q_s8(ys[i + 3].qs.as_ptr().add(16));
+
+            // 4 independent dot products
+            let p0 = vaddq_s32(vdotq_s32(v0_0l, y0l), vdotq_s32(v0_0h, y0h));
+            let p1 = vaddq_s32(vdotq_s32(v1_0l, y1l), vdotq_s32(v1_0h, y1h));
+            let p2 = vaddq_s32(vdotq_s32(v2_0l, y2l), vdotq_s32(v2_0h, y2h));
+            let p3 = vaddq_s32(vdotq_s32(v3_0l, y3l), vdotq_s32(v3_0h, y3h));
+
+            // Scale and accumulate
+            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * ys[i].d.to_f32());
+            sumv1 = vmlaq_n_f32(sumv1, vcvtq_f32_s32(p1), x1.d.to_f32() * ys[i + 1].d.to_f32());
+            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p2), x2.d.to_f32() * ys[i + 2].d.to_f32());
+            sumv1 = vmlaq_n_f32(sumv1, vcvtq_f32_s32(p3), x3.d.to_f32() * ys[i + 3].d.to_f32());
+            i += 4;
+        }
+        // 2-block tail
         while i + 2 <= nb {
             let x0 = &xs[i];
             let x1 = &xs[i + 1];
-            let y0 = &ys[i];
-            let y1 = &ys[i + 1];
-
             let v0_0 = vld1q_u8(x0.qs.as_ptr());
             let v1_0 = vld1q_u8(x1.qs.as_ptr());
             let v0_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v0_0, m4b)), s8b);
             let v0_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v0_0, 4)), s8b);
             let v1_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v1_0, m4b)), s8b);
             let v1_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v1_0, 4)), s8b);
-
-            let y0l = vld1q_s8(y0.qs.as_ptr());
-            let y0h = vld1q_s8(y0.qs.as_ptr().add(16));
-            let y1l = vld1q_s8(y1.qs.as_ptr());
-            let y1h = vld1q_s8(y1.qs.as_ptr().add(16));
-
+            let y0l = vld1q_s8(ys[i].qs.as_ptr());
+            let y0h = vld1q_s8(ys[i].qs.as_ptr().add(16));
+            let y1l = vld1q_s8(ys[i + 1].qs.as_ptr());
+            let y1h = vld1q_s8(ys[i + 1].qs.as_ptr().add(16));
             let p0 = vaddq_s32(vdotq_s32(v0_0l, y0l), vdotq_s32(v0_0h, y0h));
             let p1 = vaddq_s32(vdotq_s32(v1_0l, y1l), vdotq_s32(v1_0h, y1h));
-            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * y0.d.to_f32());
-            sumv1 = vmlaq_n_f32(sumv1, vcvtq_f32_s32(p1), x1.d.to_f32() * y1.d.to_f32());
+            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * ys[i].d.to_f32());
+            sumv1 = vmlaq_n_f32(sumv1, vcvtq_f32_s32(p1), x1.d.to_f32() * ys[i + 1].d.to_f32());
             i += 2;
         }
-        // The tail (nb is odd only when n is not a multiple of 64).
+        // 1-block tail
         if i < nb {
             let x0 = &xs[i];
-            let y0 = &ys[i];
             let v0_0 = vld1q_u8(x0.qs.as_ptr());
             let v0_0l = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v0_0, m4b)), s8b);
             let v0_0h = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v0_0, 4)), s8b);
-            let y0l = vld1q_s8(y0.qs.as_ptr());
-            let y0h = vld1q_s8(y0.qs.as_ptr().add(16));
+            let y0l = vld1q_s8(ys[i].qs.as_ptr());
+            let y0h = vld1q_s8(ys[i].qs.as_ptr().add(16));
             let p0 = vaddq_s32(vdotq_s32(v0_0l, y0l), vdotq_s32(v0_0h, y0h));
-            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * y0.d.to_f32());
+            sumv0 = vmlaq_n_f32(sumv0, vcvtq_f32_s32(p0), x0.d.to_f32() * ys[i].d.to_f32());
         }
         vaddvq_f32(vaddq_f32(sumv0, sumv1))
     }
