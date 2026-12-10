@@ -341,30 +341,27 @@ cloud.
 
 | resource | value | note |
 |---|---|---|
-| RAM, idle (app started, model not yet run) | **181 MB** RSS | the shell + the UI; the engine loads lazily |
+| RAM, idle (app started, model not yet run) | **185 MB** RSS | the shell + the UI; the engine loads lazily |
 | RAM, during inference | **~811 MB** peak RSS | the activation working set over the borrowed weights |
-| RAM, after a generation | **~661–687 MB** resident | the weights borrow the .so's pages; activations freed |
+| RAM, after a generation | **~687 MB** resident | the weights borrow the `.so`'s pages; activations freed |
 | CPU during the local call | **688%** (6.9 of 14 cores) | the rayon pool across the mid+big clusters |
 | threads | 70 | the pool + the runtime |
+| ROM: `liblocaljev.so` | **232 MB** | the bundle embedded in the library |
+| ROM: the app bundle | **298 MB** | the .so + libc++ + the other natives |
+| ROM: app data | ~252 MB | the run log, projects, state |
+| total installed | **~550 MB** | |
 
-*(2026-12-09, after `QEmbedTable` + the zero-copy static load)*: two
-changes, each bit-exact. First, the token embedding table no longer expands
-to F32 — it stays Q4_0 with rows dequantized on lookup (the ~786 MB
-expansion eliminated). Second, the gguf weight tensors borrow the `.so`'s
-static pages (`StaticBlocks` in the vendored candle, `VarBuilder::
-from_gguf_static`) instead of being copied into the heap — the ~198 MB of
-block copies eliminated. Together, verified under full serving (19/19 questions answered locally):
-**1.64 GB / 1.52 GB → ~811 MB peak / ~687 MB resident** (a ~50% reduction;
-the load-only state without the activations reads 754/656 MB), with the
-`.so`'s 207 MB file-backed and reclaimable. The remaining anonymous memory is accounted (measured flat across repeated
-generations -- no allocator retention): the head/scorer's F32
-dequantization (~60 MB, `QMatMul::from_arc` dequantizes F16 to F32 -- the
-price of the exact F32 head compute; the Q4 projections stay borrowed), the
-parsed tokenizer (~35 MB), the batched forward's activation working set
-(~124 MB at peak, inherent to the 8x192 compute -- smaller batches would
-slow it), and the runtime. The next items would each trade something: the
-head's F16 path saves ~30 MB but changes the numerics; the tokenizer
-compaction is real work for ~20 MB.
+**The RAM campaign (2026-12-09, both changes bit-exact — 0.000000
+old-vs-new).** First, `QEmbedTable`: the token embedding table no longer
+expands to F32 — it stays Q4_0 with rows dequantized on lookup (the ~786
+MB expansion eliminated). Second, the zero-copy static load: the gguf
+weight tensors borrow the `.so`'s static pages (`StaticBlocks` in the
+vendored candle, `VarBuilder::from_gguf_static`) instead of being copied
+into the heap (the ~198 MB of block copies eliminated). Together, verified
+under full serving (19/19 questions answered locally): **1.64 GB / 1.52
+GB → ~811 MB peak / ~687 MB resident** (a ~50% reduction; the load-only
+state without the activations reads 754/656 MB), with the `.so`'s 207 MB
+file-backed and reclaimable.
 
 The w/o comparison (the same app, `jevLocal 0`, the model never loads —
 identical sampling, same prompt):
@@ -377,25 +374,24 @@ identical sampling, same prompt):
 | CPU, during a generation | **688%** (6.9 cores) | **30%** (~1 core, network-bound) |
 | ROM: `liblocaljev.so` | 232 MB | 17 MB (the stub build) |
 
-The local Jev's cost profile: **+1.3 GB RAM during and +1.2 GB resident**
-(the F32 expansion — the paged-dequant TODO targets this), **~23x the CPU
-utilization** (7 cores of compute vs network-bound idle), and **+215 MB
-ROM** — bought against the API spend, the offline capability, and the
-decision coverage. The generation wall-clock: the local call itself runs
-~27-39 s (the forward is the critical path) where the all-cloud path's
-selector finishes in ~3 s; the hybrid trades that latency for the local
-answers.
-| ROM: `liblocaljev.so` | **232 MB** | the bundle embedded in the library |
-| ROM: the app bundle | **298 MB** | the .so + libc++ + the other natives |
-| ROM: app data | ~252 MB | the run log, projects, state |
-| total installed | **~550 MB** | |
+The local Jev's cost profile, after the RAM campaign: **~460 MB more RAM
+during a generation and ~390 MB more resident** (was +1.3 GB / +1.2 GB
+before `QEmbedTable` and the zero-copy load), **~23x the CPU utilization**
+(7 cores of compute vs network-bound idle), and **+215 MB ROM** — bought
+against the API spend, the offline capability, and the decision coverage.
+The generation wall-clock: the local call itself runs ~27–39 s (the
+forward is the critical path) where the all-cloud path's selector finishes
+in ~3 s; the hybrid trades that latency for the local answers.
 
-The RAM story (updated 2026-12-09): the embedding table's F32 expansion
-(the single biggest item, ~786 MB) is eliminated — `QEmbedTable` keeps it
-Q4_0 and dequantizes rows on lookup, bit-exact. What remains resident is
-the Q4 tensors (the gguf parse's copies), the head/scorer, and the runtime;
-the next RAM lever is a zero-copy/zero-parse load of the Q4 blocks (the
-weights are already in the .so's pages) — a candle integration item.
+The remaining anonymous memory is accounted (measured flat across repeated
+generations — no allocator retention): the head/scorer's F32
+dequantization (~60 MB, `QMatMul::from_arc` dequantizes F16 to F32 — the
+price of the exact F32 head compute; the Q4 projections stay borrowed),
+the parsed tokenizer (~35 MB), the batched forward's activation working
+set (~124 MB at peak, inherent to the 8×192 compute — smaller batches
+would slow it), and the runtime. The next items would each trade
+something: the head's F16 path saves ~30 MB but changes the numerics; the
+tokenizer compaction is real work for ~20 MB.
 
 ### The key challenges (each measured, each with its verdict)
 
