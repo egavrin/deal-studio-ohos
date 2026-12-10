@@ -7,11 +7,12 @@ offline operation as the end goal. This file is the current-state summary; the
 measurement log and history live in `host-eval.md`, the how-to in `build.md`,
 and the full analysis in `replacement-analysis.md`.
 
-**Status (2026-12-04): local in (nearly) all cases.** The risk-tiered
+**Status (2026-12-10): local in (nearly) all cases.** The risk-tiered
 architecture serves **every question type on-device except `expr`** (the
-formula — a wrong pick is wrong math): the tip body answers 15/15+ of its
-non-formula questions locally, the cloud Jev reduced to the formula tier plus
-rare gated declines. The model behind it is the fine-tuned Laya (the campaign:
+formula — a wrong pick is wrong math): the tip body answers **19/19**
+questions locally, the cloud Jev reduced to the formula tier plus rare
+gated declines. The RAM campaign (two bit-exact optimizations) brought the
+footprint from 1.64/1.52 GB to **~811 MB peak / ~687 MB resident**. The model behind it is the fine-tuned Laya (the campaign:
 held-out clean argmax 39% → 63-79%, `asked`/`steps`/`written` at 100% clean,
 `theme` 90%); the deploy decisions are made on the clean-test-set instrument
 (records made after each model's training — the in-sample splits lie once the
@@ -54,8 +55,8 @@ cloud tier:          expr (the formula — wrong pick is wrong math)
 Validated by the clean-data refit (454 genuinely held-out pairs):
 `asked`/`steps`/`written` 100% clean argmax, `theme` 90%, `within` 88%,
 `widget` 83%, `show` 74% — the always-serve choices hold on fresh data. On
-a typical generation the tip body answers **15/15+ non-formula questions
-locally**; show-heavy chart bodies answer 3/3 (previously ~0). The cloud
+a typical generation the tip body answers **19/19 questions locally**;
+show-heavy chart bodies answer 3/3 (previously ~0). The cloud
 Jev's remaining role is the formula tier plus rare gated declines.
 
 **Pipeline integration.** The composer's `askJev` routes through
@@ -82,7 +83,7 @@ the hard tier, so the refit dataset covers every question of a run, and
 `fixture-pairs.py` adds 43 free labelled pairs from the host fixtures.
 
 **Deployment.** The Rust/Candle runner cross-compiles for
-`aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (233 MB with
+`aarch64-unknown-linux-ohos` and links into `liblocaljev.so` (232 MB with
 the bundle embedded; 284 MB system-signed HAP), behind a unified NAPI shared
 with the local selector. Installed in place on the engineering phone and
 verified end to end. Without an archive, the same build is a 17 MB stub
@@ -119,7 +120,8 @@ the whole campaign) reached 90% clean. The method that made the deploy
 decisions honest: **the clean test set** (records made *after* each model's
 training — the in-sample splits overstate once the models memorize; the
 in-sample refit claimed `expr` 66% while fresh data read 28-45%).
-**On-device: the tip body went 4/19 → 15/15+ non-formula questions local.**
+**On-device: the tip body went 4/19 → 15/15 (the campaign) → 19/19 (the
+current serving, all types except expr).**
 
 ## 3. The NPU — measured, closed
 
@@ -153,10 +155,10 @@ OS-team questions.
 
 | what | number | source |
 |---|---|---|
-| served fraction | **every type except `expr`** (the risk-tiered architecture); the tip body 15/15+ non-formula questions, a show-heavy chart body 3/3 (previously ~0) | run log |
+| served fraction | **every type except `expr`** (the risk-tiered architecture); the tip body 19/19 questions, a show-heavy chart body 3/3 (previously ~0) | run log |
 | per type (clean test set, 454 pairs) | asked/steps/written 100%, theme 90%, within 88%, widget 83%, show 74%, whose 67%, expr 40% — the in-sample tables overstate (memorization); the clean set is the honest measure | clean-data refit |
-| CPU forward, short bodies | 5.8–6.0 s/question (16 q in 93–97 s) | run log |
-| CPU forward, heavy bodies | 13–15 s/question (21 q in 274 s; 56 q in 859 s) | run log |
+| CPU forward, tip body (19 q) | ~27–39 s per body (~1.4–2.0 s/question, batched) | run log |
+| CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
 | NPU, encoder-split experiment | **27.4 s steady state (parity with the batched CPU), worst 9.6 logits drift, 2/19 flips** — strictly dominated, closed | run log + buildlog |
@@ -453,11 +455,13 @@ tokenizer compaction is real work for ~20 MB.
    layers — or a documented per-op precision table.
 
 **Hardware expectations (for the next device generation)**
-8. RAM: the current footprint needs ~2 GB free for the app; a paged
-   dequant or an int4-native kernel would bring it to ~500 MB.
+8. RAM: the current footprint peaks at ~811 MB and settles at ~687 MB
+   resident (after the two bit-exact optimizations; was 1.64/1.52 GB) —
+   plan for ~1 GB free. The remaining RAM (the head F32, the tokenizer,
+   the activations) is accounted in §10.
 9. NPU: FP32 or low-drift F16 execution for transformer encoders; the
    current NPU's raw throughput was never the blocker.
-10. CPU: wider NEON or SME (the Kirin 9030's 14 cores at 637% utilization
+10. CPU: wider NEON or SME (the Kirin 9030's 14 cores at 688% utilization
     already); the dot throughput scales with the SIMD width.
 
 ## 11. Reproducing everything
