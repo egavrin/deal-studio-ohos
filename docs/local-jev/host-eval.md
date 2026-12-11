@@ -775,3 +775,50 @@ activation working set (~124 MB at peak, inherent to the 8x192 batch --
 smaller batches would slow it), and the runtime. The remaining levers
 each trade the constraint: the head's F16 path saves ~30 MB but is not
 bit-exact; the tokenizer compaction is real work for ~20 MB.
+
+## The prefix-state campaign and the honest re-measurement (2026-12-11)
+
+The two speed levers run in parallel, each measured in isolation.
+
+**The fused kernel (4-block ILP) — the first A/B was VOID.** The original
+host A/B (2.85–2.95 s vs 2.76–2.93 s, "neutral") ran against the base Q4
+bundle, whose manifest carries no calibration: the scorer exits with
+`laya_not_human_calibrated` before any forward -- those runs measured only
+the model load. The honest redo against the ft10 bundle (a real 19-question
+batched forward): **2-block 57.2–65.8 s, 4-block 58.7–59.0 s -- neutral
+(within run-to-run noise)**, bit-exact (0.000000 over 100 logits). The
+kernel stays in (strictly better code, no downside) but the lever is
+closed at this investment level: the phone's 34 GFLOPS = 14% of the F32
+peak is bound by the memory subsystem, not the kernel instructions.
+
+**The prefix-state training (ft11-prefix).** The trainer
+(`head-finetune.py --prefix-state`) encodes each body's state once
+(`encode_prefix`, no_grad), trains each question's forward against the
+cached per-layer K/V (`forward_with_prefix`) with the head over
+`[prefix | question]`: 1204 pairs from 352 bodies, 12 epochs, the best val
+70% (the exact-path fine-tune's 75% -- the layout costs 5 points in
+sample). The splice (`gguf-splice.py`) writes the 56 fine-tuned tensors
+into a copy of the base Q4 bundle (per the gguf's storage types; manifest
+hashes recomputed; `prefix_state: true`).
+
+**The phone A/B (the same weights, only the flag, cold, the tip body,
+1 local call, 19 questions): exact 39.9 s vs prefix 30.6 s -- 1.30x,
+-23% time.** Both serve 19/19, both compile. The host twin A/B (the same
+isolation): 55.6–57.7 s vs 43.6–48.0 s -- 1.2–1.3x, consistent. The
+earlier 1.52–1.63x claim was measured on the pre-RAM-campaign engine;
+the current honest number is **-23%**. The multi-call compose flow (the
+agent route asks Jev at several stages; the stopwatch body made 4 local
+calls of 1/13/3/1 questions) dilutes the amortization -- the prefix
+re-encodes each call's evolved state, and single-question calls get no
+benefit (the 4-call body measured 66.2 s for 18 questions on the prefix
+path; the exact twin for the same body was not captured).
+
+**The quality cost.** The fixture serving check (the prefix layout, the
+ft10 thresholds): **64% overall agreement vs the exact path's 74%** --
+the layout costs 10 points at the same gates. Per-type: asked 100%,
+moment 100%, steps 85%, widget 82%, show 69%, theme 38%, arg 50%. On the
+phone both measured bodies served fully and compiled -- the app works --
+but 64% agreement is below the risk-tier's design bar. The per-type
+threshold refit over the full 1647-pair record is the open question: if
+the refit cannot recover >=90% served-subset agreement, the prefix-state
+lever does not ship, and that is the honest answer.
