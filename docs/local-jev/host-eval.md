@@ -822,3 +822,31 @@ but 64% agreement is below the risk-tier's design bar. The per-type
 threshold refit over the full 1647-pair record is the open question: if
 the refit cannot recover >=90% served-subset agreement, the prefix-state
 lever does not ship, and that is the honest answer.
+
+## The verdict: the prefix-state lever does not clear the bar (2026-12-11)
+
+Three instruments agree. The trainer's val (578 questions): theme 64%,
+show 76%, widget 85%. The fixture serving check (75 questions, the engine
+layout): theme 38%, show 69%, widget 82%. The fixture threshold fit: at a
+90% per-type agreement target, **theme, show, widget, effect, arg and expr
+cannot reach 90% at any threshold** -- only asked, moment, steps and the
+small types fit; the fittable serve rate collapses to 21/75 (28%) against
+the exact path's ~80%. The always-serve cosmetic types are the risk-tier's
+foundation (wrong theme is recoverable, wrong arg is not); at 38% theme
+agreement the app still compiles and renders -- the phone runs -- but it
+picks the wrong theme most of the time.
+
+The mechanism: the theme decision lives in the state's bidirectional
+interaction with the question -- exactly what the prefix approximation
+removes (the state is encoded without seeing the question). The 4-layer
+unfreezing could not relearn it from 1204 pairs.
+
+**Closed, with the honest numbers**: the prefix path is correct and
+measured (engine flag `prefix_state`, -23% time on the phone at the same
+weights, 19/19 served, both bodies compile) but the model trained on the
+layout does not reach the serving quality. The ft10 exact-path build is
+restored on the phone and verified (19/19, compiled, 39.1 s cold). The
+full 1647-pair refit (in-sample, optimistic) continues; it cannot
+resurrect the types the in-sample fixture fit already fails. The
+`-37%` claim in the slides and README §10 is corrected to **-23%, not
+shippable**; the engine flag stays for a future model that clears the bar.
