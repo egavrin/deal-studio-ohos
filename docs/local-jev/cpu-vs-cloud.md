@@ -1,5 +1,7 @@
 # Local Jev model on CPU vs cloud — fair, like-for-like report (2026-11-24)
 
+> **Current state (2026-12-11)**: this is the dated 2026-11-24 report. The batched path now runs ~1.4–2.0 s/question (~27–39 s per 19-question body); the prefix-state and fused-kernel levers have since been measured and closed — see `README.md` §10 and `host-eval.md`.
+
 Same bodies, same input, same machine, for both sides. This file **replaces** an earlier
 version whose table was not apples-to-apples; the corrections are listed at the end.
 

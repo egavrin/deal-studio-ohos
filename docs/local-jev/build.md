@@ -135,19 +135,30 @@ the fine-tuned bundle); what follows is the dated bring-up record.
   question batch 4→8 gained ~5%; halving `max_len` 1024→512 gained only ~3% with
   identical answers, so the cost is **not** attention/length-bound and truncating state
   is not worth it (config kept at 1024). The structural levers, one now measured:
-  - **Shared state encoding (prefix KV) — implemented and REJECTED (2026-11-25).**
-    The state is encoded once per body and each question attends to the cached
-    per-layer K/V (`prefix_state` in the bundle config, default off; the parity
-    harness is `tools/local-jev/eval/prefix-parity.py`). Host-measured: the
-    **speedup is real (1.52–1.63×)** over the 8 fixture bodies, but the
-    approximation is not sound — the state's bidirectional interaction with the
-    question is signal, not redundancy: **27.7% of argmax picks change**, mean
-    logit drift 0.8, confidence systematically drops on the `steps` types the
-    calibration serves, and a prefix-specific calibration refit caps at ~85–87%
-    cloud-agreement vs the exact path's 94.4%. Not shippable; kept behind the
-    flag for a model trained with a state-first layout, where it would be exact.
-  - **Better Q4 kernels** (candle's run at ~4 GFLOPS effective on the phone — a
-    llama.cpp-grade rewrite).
+  - **Shared state encoding (prefix KV) — implemented, trained, and CLOSED
+    (the 2026-11-25 rejection, re-tested 2026-12-11).** The state is encoded
+    once per body and each question attends to the cached per-layer K/V
+    (`prefix_state` in the bundle config, default off; the parity harness is
+    `tools/local-jev/eval/prefix-parity.py`). The 2026-11-25 measurement:
+    1.52–1.63× host speedup but 27.7% argmax changes, a prefix-specific
+    calibration refit capping at ~85–87% cloud-agreement. The 2026-12-11
+    campaign trained a model ON the layout (`head-finetune.py
+    --prefix-state`, 1204 pairs) and measured it in isolation on the phone
+    (the same weights, only the flag): **−23% (39.9 → 30.6 s)** — the
+    speedup is real but smaller than the old claim. **The quality closed it
+    for good**: theme agreement 38% vs the exact path's 90% — the state's
+    bidirectional interaction with the question is signal the layout cannot
+    relearn at this scale. Not shippable; the flag stays in the engine and
+    the splice/serve/refit tooling is `tools/local-jev/eval/{gguf-splice,
+    prefix-serving-check,prefix-refit}.py`.
+  - **Better Q4 kernels — measured and closed (2026-12-11).** The 4-block
+    ILP fused dequant-dot is bit-exact and committed, but the honest A/B (a
+    real 19-question forward) measured **neutral within noise** (2-block
+    57.2–65.8 s vs 4-block 58.7–59.0 s host). candle's effective ~4 GFLOPS
+    on the phone is memory-bound, not kernel-bound; a llama.cpp-grade
+    rewrite would need Q4_K's per-group scales to batch the float
+    conversion. The remaining kernel-side project is cache blocking in the
+    matmul orchestration — different work.
   - **The NPU** (§7.11) or **decision caching** (§5.C of the analysis).
   - A smaller model is **not** a speed lever: openJev-151M shares Laya's encoder
     (§7.6's corrected math) — same FLOPs; it is a bundle-size and

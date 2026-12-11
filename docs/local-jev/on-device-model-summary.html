@@ -200,7 +200,7 @@
 
 <ul>
   <li><strong>Compute per question</strong>: ~20.5 GFLOP at ~110 tokens (Laya encoder, 22×768). This is fixed by architecture — the rejected openJev-151M shares the same encoder, so a smaller parameter count was <em>not</em> a speed lever (the parameter difference is embedding lookups, no FLOPs).</li>
-  <li><strong>Speed levers already tried and measured</strong>: question batch 4→8 kept (+5%); max_len 512 halving rejected (+3%, identical answers); threading already parallel; state-sharing (prefix KV) rejected on quality (27.7% argmax flips, ~86% agreement ceiling).</li>
+  <li><strong>Speed levers already tried and measured</strong>: question batch 4→8 kept (+5%); max_len 512 halving rejected (+3%, identical answers); threading already parallel; state-sharing (prefix KV): rejected on quality on the original model (27.7% argmax flips), and re-tested 2026-12-11 with a model trained on the layout — measured −23% on the phone but theme agreement 38% vs the exact path's 90%; closed for good.</li>
   <li><strong>Calibration is the serving gate</strong>: fitted in-sample (n=109); the per-type refit at scale is the documented follow-up.</li>
 </ul>
 
@@ -228,7 +228,7 @@
 
 <h3>Hardware (CPU and NPU)</h3>
 <ul>
-  <li><strong>CPU ceiling</strong> — candle runs ~4 GFLOPS effective on the Kirin CPU (5.3/8 cores); a llama.cpp-grade Q4 kernel rewrite is the only remaining CPU lever, est. 2–3×.</li>
+  <li><strong>CPU ceiling</strong> — candle runs ~4 GFLOPS effective on the Kirin CPU (5.3/8 cores); the Q4 kernel was rewritten and measured 2026-12-11 (4-block ILP, bit-exact): <em>neutral within noise</em> — the wall is the memory subsystem, not the kernel instructions (the 2–3× estimate assumed Q4_K-style per-group scales). The remaining CPU-side work is cache blocking in the matmul orchestration.</li>
   <li><strong>NPU generation</strong> — the Kirin 9030 executes the full attention stack once the attr bug is fixed; older HiAI builds (106/107 on the other phones) need the re-run to confirm the same. NPU FLOPS at B=8/S=256 imply ~17–20 GFLOPS effective — an order over CPU, with the fixed-shape overhead, not compute, as today's limiter.</li>
   <li><strong>DSP/other accelerators</strong> — HiAI exposes AIPP + quantized-tuning options at build time; exploring INT8 execution for the encoder is the natural next experiment.</li>
 </ul>
