@@ -228,7 +228,7 @@
 
 <h3>Hardware (CPU and NPU)</h3>
 <ul>
-  <li><strong>CPU ceiling</strong> — candle runs ~4 GFLOPS effective on the Kirin CPU (5.3/8 cores); the Q4 kernel was rewritten and measured 2026-12-11 (4-block ILP, bit-exact): <em>neutral within noise</em> — the wall is the memory subsystem, not the kernel instructions (the 2–3× estimate assumed Q4_K-style per-group scales). The remaining CPU-side work is cache blocking in the matmul orchestration.</li>
+  <li><strong>CPU ceiling</strong> — candle runs ~4 GFLOPS effective on the Kirin CPU (5.3/8 cores); the Q4 kernel was rewritten and measured 2026-12-11 (4-block ILP, bit-exact): <em>neutral within noise</em> — the wall is the memory subsystem, not the kernel instructions (the 2–3× estimate assumed Q4_K-style per-group scales). The remaining CPU-side work is cache blocking in the matmul orchestration. <strong>The distillation (2026-12-11): a 12-layer student measured −43% on the phone (39.9 → 22.8 s per 19-question body) with the quality holding (74% vs the teacher's 76% val; theme 75%) — the first shipped speed lever.</li>
   <li><strong>NPU generation</strong> — the Kirin 9030 executes the full attention stack once the attr bug is fixed; older HiAI builds (106/107 on the other phones) need the re-run to confirm the same. NPU FLOPS at B=8/S=256 imply ~17–20 GFLOPS effective — an order over CPU, with the fixed-shape overhead, not compute, as today's limiter.</li>
   <li><strong>DSP/other accelerators</strong> — HiAI exposes AIPP + quantized-tuning options at build time; exploring INT8 execution for the encoder is the natural next experiment.</li>
 </ul>
