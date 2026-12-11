@@ -438,8 +438,11 @@ tokenizer compaction is real work for ~20 MB.
    question is the signal the approximation removes, and 4-layer unfreezing
    cannot relearn it. The engine flag stays; a future model that clears the
    bar can use it. See `host-eval.md` 2026-12-11.
-2. Distillation to a 12-layer encoder — the ~2x swing, all machinery
-   exists, the quality risk is real.
+2. Distillation to a 12-layer encoder — **MEASURED (2026-12-11): −43%
+   on the phone** (39.9 → 22.8 s, 19/19 served, compiled) with the quality
+   holding (val 74% vs the teacher's 76%; the fixtures 82%, theme 75%).
+   Deployed on the phone; the clean-set instrument and a threshold refit
+   remain before it becomes the default bundle. See `host-eval.md` 12-11.
 3. `expr`: a genuinely different lever — expr-rich training data at
    ~10x the current volume, or a stronger base model.
 
@@ -552,11 +555,14 @@ cloud's hardware.
 ### The remaining optimization space
 
 **Model side (our code):**
-1. **Distillation to a 12-layer encoder** — the ~2× FLOPs cut. The
-   machinery exists (the trainer distills from the fine-tuned teacher);
-   the risk is the depth sweep's finding that the layers carry the
-   accuracy — a 12-layer student would need its own training arc. The
-   clean-data instrument would decide.
+1. **Distillation to a 12-layer encoder — MEASURED and shipped to the
+   phone (2026-12-11): −43%** (39.9 → 22.8 s, 19/19 served, compiled).
+   The training arc ran (the KD loss over 1170 pairs); the quality held:
+   val 74% vs the teacher's 76%, the fixtures 82% with theme 75% (the
+   structure the prefix destroyed). The depth risk did not materialize —
+   the layer-selection init transfers, and the distillation retrains.
+   The clean-set instrument and the threshold refit remain before it is
+   the default bundle.
 2. **The prefix-state layout** — closed (2026-12-11): −23% measured on
    the phone with the trained model, but theme agreement collapses (38%
    vs 90%) — the approximation removes the state's bidirectional
