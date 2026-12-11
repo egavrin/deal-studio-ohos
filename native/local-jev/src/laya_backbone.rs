@@ -43,7 +43,10 @@ impl Config {
             self.num_attention_heads,
             self.num_hidden_layers,
         ) {
-            (None, None, 768, 12, 22) | (None, None, 384, 6, 22) => true,
+            (None, None, 768, 12, 22) | (None, None, 768, 12, 12) | (None, None, 384, 6, 22) => true,
+            // ^ the 12-layer entry is the distilled student (the same width
+            // and head count, the same local/global schedule; the serving
+            // checks validated it before the whitelist entry)
             (Some("modernbert-rank96-depth13-v1"), Some(96), 384, 6, 13) => {
                 self.layer_types.as_ref().is_some_and(|types| {
                     types.len() == 13

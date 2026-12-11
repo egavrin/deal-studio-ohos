@@ -88,8 +88,11 @@ def main():
                 dims, _, _ = info[name]
                 out_tensors.append((name, list(dims), 8, enc_q8_0(v)))
             else:
-                # the student's layer tensors: Q8_0 at the teacher's dims
-                dims = list(v.shape)
+                # the student's layer tensors: Q8_0. the gguf header dims are
+                # (ne0=fastest, ...): the REVERSED logical shape (the reader
+                # reshapes to reversed(dims)) — a [out, in] array writes
+                # header dims [in, out]
+                dims = list(v.shape)[::-1]
                 out_tensors.append((name, dims, 8, enc_q8_0(v)))
         elif name in info:
             # the frozen tensor: the teacher's exact bytes
@@ -118,13 +121,15 @@ def main():
         f.write(struct.pack('<I', GGUF_VERSION))
         f.write(struct.pack('<Q', len(out_tensors)))
         f.write(struct.pack('<Q', 0))  # n_kv: the laya gguf has no KV metadata
-        # the tensor directory with the running offsets (aligned to 32)
+        # the tensor directory with the running offsets: each tensor's data
+        # is 32-byte aligned within the data section (candle's convention,
+        # verified against the teacher's offsets)
         offset = 0
         entries = []
         for name, dims, tid, payload in out_tensors:
             entries.append((name, dims, tid, offset, payload))
             offset += len(payload)
-        pad = (-offset) % 32
+            offset += (-offset) % 32  # align the next tensor's offset
         for name, dims, tid, off, payload in entries:
             f.write(write_str(name))
             f.write(struct.pack('<I', len(dims)))
@@ -132,9 +137,12 @@ def main():
                 f.write(struct.pack('<Q', d))
             f.write(struct.pack('<I', tid))
             f.write(struct.pack('<Q', off))
-        f.write(b'\0' * pad)
+        # the data section starts at the next 32-boundary after the directory
+        pos = f.tell()
+        f.write(b'\0' * ((-pos) % 32))
         for _, _, _, _, payload in entries:
             f.write(payload)
+            f.write(b'\0' * ((-len(payload)) % 32))
     print('wrote %s (%d bytes)' % (out / 'model.gguf', (out / 'model.gguf').stat().st_size))
 
     # ---- the config: num_hidden_layers=N ----

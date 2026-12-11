@@ -65,7 +65,7 @@ def enc_q8_0(v):
     amax = np.abs(blocks).max(axis=1)
     d32 = amax / 127.0
     d16 = d32.astype('<f2').astype(np.float32)
-    q = np.rint(blocks / np.where(d16 == 0, 1.0, d16)[None, :])
+    q = np.rint(blocks / np.where(d16 == 0, 1.0, d16)[:, None])
     q = np.clip(q, -127, 127).astype(np.int8)
     out = np.zeros((nb, 34), dtype=np.uint8)
     out[:, :2] = d16.astype('<f2').view(np.uint8).reshape(nb, 2)
