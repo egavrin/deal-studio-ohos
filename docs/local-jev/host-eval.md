@@ -850,3 +850,36 @@ full 1647-pair refit (in-sample, optimistic) continues; it cannot
 resurrect the types the in-sample fixture fit already fails. The
 `-37%` claim in the slides and README §10 is corrected to **-23%, not
 shippable**; the engine flag stays for a future model that clears the bar.
+
+## The distillation: −43% measured, the quality holds — the first lever that ships (2026-12-11)
+
+The campaign: `distill-train.py` (the teacher = the ft10 serving weights
+via the gguf injection; the student = 12 layers selected pattern-matched
+from the 22 — every global slot global, [0,2,4,6,8,10,12,14,16,18,20,21];
+the KD loss KL@T2 + CE, alpha 0.5; the teacher logits precomputed once).
+The smoke's early signal held: the student matches the teacher's class
+through training. **The val split: 74% vs the teacher's 76%** — a 2-point
+cost for a 45% depth cut. The curve: 69% at epoch 0 (the raw layer
+selection already works), 74% at the best epoch 9.
+
+The export (`gguf-build.py`) writes a NEW gguf at the changed layer count:
+the student's layers Q8_0, the frozen parts byte-copied. Two format
+findings, both fixed: the gguf header dims are the REVERSED logical shape
+(the ggml ne0-fastest convention), and each tensor's data offset is
+32-byte aligned. The engine whitelist gained the 12-layer entry
+(`supported_architecture`: 768/12/12) — the first engine change of the
+campaign.
+
+**The phone A/B (the same cold conditions, the tip body, 19 questions,
+1 local call): exact 22-layer 39.9 s vs distilled 12-layer 22.8 s —
+1.75×, −43% — with 19/19 served, compiled, "Ready in 35.1 s".** The warm
+mortgage body (31 questions): 54.3 s, 31/31 served, compiled. The
+fixture serving check: **82% agreement (theme 75%, show 92%, widget 91%,
+steps 92%, asked 100%) — the per-type structure the prefix campaign
+destroyed at 38% theme holds through the distillation.**
+
+What remains before promotion to the deployed default: the clean-set
+instrument (new recordings after training — the campaign's own lesson:
+the in-sample splits lie once models memorize) and a threshold refit for
+the student's confidence distribution. The distill-12 is deployed on the
+phone now and serves; whether it becomes THE bundle is that decision.
