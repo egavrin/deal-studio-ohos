@@ -431,8 +431,13 @@ tokenizer compaction is real work for ~20 MB.
 ### The TODO list (in order)
 
 **Model tuning**
-1. The prefix-state layout training — the one standing internal speed
-   lever (the measured 1.52-1.63x; the trainer-side layout is the work).
+1. The prefix-state layout training — **measured and closed (2026-12-11)**:
+   the trained model gives −23% time on the phone (39.9 → 30.6 s, same
+   weights, only the flag) but the theme agreement collapses (38% vs the
+   exact path's 90%) — the state's bidirectional interaction with the
+   question is the signal the approximation removes, and 4-layer unfreezing
+   cannot relearn it. The engine flag stays; a future model that clears the
+   bar can use it. See `host-eval.md` 2026-12-11.
 2. Distillation to a 12-layer encoder — the ~2x swing, all machinery
    exists, the quality risk is real.
 3. `expr`: a genuinely different lever — expr-rich training data at
@@ -544,10 +549,11 @@ cloud's hardware.
    the risk is the depth sweep's finding that the layers carry the
    accuracy — a 12-layer student would need its own training arc. The
    clean-data instrument would decide.
-2. **The prefix-state layout** — 1.52–1.63× measured (the state's K/V
-   encoded once per body). Rejected on the *original* model (27.7% answer
-   changes); a model *trained on the layout* would learn the view. The
-   trainer-side implementation is the work.
+2. **The prefix-state layout** — closed (2026-12-11): −23% measured on
+   the phone with the trained model, but theme agreement collapses (38%
+   vs 90%) — the approximation removes the state's bidirectional
+   interaction with the question, which the theme decision needs. Not
+   shippable; the engine flag stays for a future model.
 3. **`expr`-rich training** — not a resource lever, but the one that
    would empty the last cloud dependency.
 
