@@ -450,8 +450,16 @@ tokenizer compaction is real work for ~20 MB.
    ~687 MB (from 1.64/1.52 GB), bit-exact. The remaining RAM is the tokenizer, the small
    dequantized tensors, and the runtime; the next step would be the
    tokenizer's parse (~35 MB) and the in_proj dequantization.
-5. The int4-native dot (SDOT was neutral because the dequant overhead
-   dominates; a fused dequant-dot is the real kernel project).
+5. ~~The int4-native dot~~ **measured and closed** (2026-12-11): the 4-block
+   ILP fused dequant-dot is bit-exact and committed, but the honest A/B
+   (a real 19-question batched forward — the first attempt was void: the
+   uncalibrated bundle exits before any forward) measured **neutral
+   within noise** (2-block 57.2–65.8 s vs 4-block 58.7–59.0 s). The
+   phone's 14%-of-peak is the memory subsystem, not the kernel
+   instructions; the ×1.5–2 llama.cpp reference class needs Q4_K's
+   per-group scales, not our Q4_0 per-block f32 scales. The next kernel
+   project, if any, is cache blocking in the matmul orchestration — a
+   different kind of work.
 
 **Device optimization (NPU) — the OS asks**
 6. An FP32-honoring precision mode that actually applies (both F32
