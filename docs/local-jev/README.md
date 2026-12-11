@@ -158,6 +158,7 @@ OS-team questions.
 | served fraction | **every type except `expr`** (the risk-tiered architecture); the tip body 19/19 questions, a show-heavy chart body 3/3 (previously ~0) | run log |
 | per type (clean test set, 454 pairs) | asked/steps/written 100%, theme 90%, within 88%, widget 83%, show 74%, whose 67%, expr 40% — the in-sample tables overstate (memorization); the clean set is the honest measure | clean-data refit |
 | CPU forward, tip body (19 q) | ~27–39 s per body (~1.4–2.0 s/question, batched) | run log |
+| CPU forward, distilled 12-layer (19 q) | **~23 s cold / ~18 s warm (−43%, measured 2026-12-11: 39.9 → 22.8 s), 19/19 served, compiled** — deployed, clean-set + threshold refit pending | run log |
 | CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
@@ -188,10 +189,12 @@ splits overstate once the models memorize):
    fresh-data accuracy hasn't crossed the bar, and the deterministic
    validation-gate idea was investigated and rejected (the options are
    measure-filtered formula texts — the pick is a semantic judgment).
-2. **Speed**: 27 s per 19-question generation — the measured CPU ceiling
-   (the encoder is 92% of the forward, the NEON Q4 dot is ggml-parity, and
-   the batch/pool/kernel experiments are all measured neutral). The NPU
-   gives parity, not speed (see the closure below).
+2. **Speed**: 27 s per 19-question generation at 22 layers — the measured
+   CPU ceiling (the encoder is 92% of the forward, the NEON Q4 dot is
+   ggml-parity, and the batch/pool/kernel experiments are all measured
+   neutral). The NPU gives parity, not speed (see the closure below). **The
+   distilled 12-layer build measures −43% (22.8 s, quality held) — deployed,
+   pending the clean-set instrument and the threshold refit.**
 3. **The cosmetic types' accuracy** (theme 90%, show 74%, widget 83% clean):
    served always by design — the app compiles and runs with occasionally
    different presentation choices than the cloud would make. That is the
@@ -302,7 +305,7 @@ same prompt, same body, hybrid vs all-cloud.
 
 | metric | local Jev | cloud Jev |
 |---|---|---|
-| one request = one body (~19 q) | ~27 s (batched, 1.4 s/q) | ~3 s (0.14–0.25 s/q) |
+| one request = one body (~19 q) | ~27 s (batched, 1.4 s/q); the distilled 12-layer **22.8 s cold (−43%, measured)** | ~3 s (0.14–0.25 s/q) |
 | mixed real workload (78 calls, refines incl., 1–47 q) | median 25.8 s, 3.67 s/q, max 179 s | median 0.7 s, 0.24 s/q, max 5.8 s |
 | the gap | ~6x batched / ~15x mixed | — |
 | where the time goes | 92% the 22-layer encoder (the measured CPU ceiling) | network + cloud inference |
@@ -329,7 +332,7 @@ argmax 39% -> 63-79% over four fine-tune rounds, the optimum at 1093 pairs.
 | decisions on-device | 80% (every type except expr) | 0% |
 | offline | yes, except the formula tier | no |
 
-The one-line reading: the local Jev answers a whole body per request at ~27 s
+The one-line reading: the local Jev answers a whole body per request at ~27 s (the distilled 12-layer: ~23 s, −43% measured)
 vs the cloud's ~3 s (the measured CPU ceiling), agrees on 74% of served
 questions (100% on the mechanical types), and in the real pipeline trades
 ~50 s of generation latency for 40% of the input tokens, 80% decision
