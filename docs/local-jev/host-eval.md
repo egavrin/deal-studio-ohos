@@ -883,3 +883,33 @@ instrument (new recordings after training — the campaign's own lesson:
 the in-sample splits lie once models memorize) and a threshold refit for
 the student's confidence distribution. The distill-12 is deployed on the
 phone now and serves; whether it becomes THE bundle is that decision.
+
+## The E2E token A/B: the stage-level breakdown (2026-12-14)
+
+The run log now records `stageCalls` — the per-call (purpose, in/out/cached
+tokens) of the plan of needs, the compose side calls and the writer
+attempts; the Jev selection stays per-call in `selectorCalls`. The stage
+split reconciles exactly with the aggregate (the tip: plan 3,457 +
+selection 1,414 = 4,871).
+
+**The campaign**: 6 test prompts (tip, BMI, egg timer, stopwatch, fuel,
+mortgage), each generated twice on the phone — once with the local Jev
+(the distill-12) serving the selection, once all-cloud. 15 records.
+
+**The controlled effect — the selection stage**: the cloud arm spends
+**6,220 input tokens per generation** on the Jev questions; the local arm
+**1,332 — a 79% cut**, with **130/132 questions (98%) answered
+on-device** for zero cloud tokens. The plan stage is identical by
+construction (3,457 in both arms).
+
+**The E2E picture**: on the compose-path bodies (tip/BMI/egg/fuel) the
+saving is **26–44% input tokens** (the tip: 4,871/327 vs 8,174/365 —
+exactly the historical comparison). The stopwatch and the mortgage took
+different generation paths across arms (compose vs full-generate, the
+model's own path choice — not a Jev effect), so their E2E totals are
+path-dominated; the per-stage table is the controlled comparison. The
+price: wall time 38 s vs 7 s mean (the on-device decision compute).
+
+The artifacts: `local-jev-token-ab-2026-12-14.pptx` (the 4-slide report),
+`tools/local-jev/eval/{token-ab-analyze,token-ab-deck}.py`, the run log
+saved at `.local-jev/runlog-ab-campaign.jsonl`.
