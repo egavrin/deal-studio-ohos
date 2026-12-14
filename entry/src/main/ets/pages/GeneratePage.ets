@@ -34,7 +34,7 @@ import { loadCatalogFile } from '../vera/VeraCatalogFile'
 import { modelSupportNote } from '../vera/VeraEmbeddings'
 import { ensureSdkEmbeddings } from '../vera/VeraSdkEmbeddingCache'
 import { ensureIntentEmbeddings } from '../vera/VeraIntentEmbeddingCache'
-import { RunLogRecord, appendRunLog } from '../vera/VeraRunLog'
+import { RunLogRecord, appendRunLog, StageCall } from '../vera/VeraRunLog'
 import { benchmarkRequested, runSearchBenchmark } from '../vera/VeraSearchBenchmark'
 import { sdkSearchRequested, runSdkSearchProbe } from '../vera/VeraSdkProbe'
 import { uiEvalRequested, runUiEval } from '../vera/VeraUiEval'
@@ -540,6 +540,8 @@ export struct GeneratePage {
   private metricPriced: boolean = false
   private metricRates: number[] = []
   private metricSeenSideCalls: Set<SideCall> = new Set<SideCall>()
+  /** The stage-level calls of the current run, for the run log's stageCalls. */
+  private runStageCalls: StageCall[] = []
   private metricPendingRuns: Set<number> = new Set<number>()
   private metricStaleRuns: Set<number> = new Set<number>()
 
@@ -571,6 +573,9 @@ export struct GeneratePage {
       settings.getBaseUrl().replace(/\/+$/, '') === 'https://api.deepseek.com'
     this.metricRates = [this.ratePerMillion('cache'), this.ratePerMillion('fresh'), this.ratePerMillion('output')]
     this.metricSeenSideCalls = new Set<SideCall>()
+    // The stage-level calls of THIS run (plan / compose side calls / writer
+    // attempts), for the run log's stageCalls breakdown.
+    this.runStageCalls = []
     // A new run starts its own figures here; the cumulative ones above go on
     // accumulating for the Metrics tab and the saved version.
     this.runMetrics = new VersionMetrics()
@@ -631,6 +636,14 @@ export struct GeneratePage {
     for (let call of deepseek.getSideCalls(this.activeOperation)) {
       if (this.metricSeenSideCalls.has(call)) { continue }
       this.metricSeenSideCalls.add(call)
+      // Record the stage call for the run log's breakdown.
+      let stage = new StageCall()
+      stage.purpose = call.purpose
+      stage.inputTokens = call.inputTokens
+      stage.cachedTokens = call.cachedTokens
+      stage.outputTokens = call.outputTokens
+      stage.ok = call.ok
+      this.runStageCalls.push(stage)
       // Every side call is one model request this run sent, answered or not.
       this.runModelCalls++
       if (!call.ok || (call.inputTokens === 0 && call.outputTokens === 0)) {
@@ -650,6 +663,14 @@ export struct GeneratePage {
   private recordMetricResult(run: number, result: GenerateResult): void {
     if (this.metricRunId !== run) { return }
     let known = result.inputTokens > 0 || result.outputTokens > 0
+    // The program (writer) attempt, recorded as a stage call for the run log.
+    let stage = new StageCall()
+    stage.purpose = 'Program (writer attempt)'
+    stage.inputTokens = known ? result.inputTokens : 0
+    stage.cachedTokens = result.cacheHitTokens
+    stage.outputTokens = known ? result.outputTokens : 0
+    stage.ok = known
+    this.runStageCalls.push(stage)
     let completeCache = this.metricMode === MODE_DEEPSEEK
     let cached = completeCache && known ? result.cacheHitTokens : -1
     this.addMetricUsage(known ? result.inputTokens : -1, cached,
@@ -732,6 +753,7 @@ export struct GeneratePage {
       rec.localDecisionTypes = selectors.localTypes
       rec.recordedBodies = selectorRecording()
       rec.modelCalls = this.runModelCalls + selectors.requests + selectors.localCalls
+      rec.stageCalls = this.runStageCalls
       rec.inputTokens = run.inputTokens
       rec.cacheHitTokens = run.cacheHitTokens
       rec.outputTokens = run.outputTokens
@@ -810,6 +832,7 @@ export struct GeneratePage {
     this.metricTotals = new VersionMetrics()
     this.metricRunId = -1
     this.metricSeenSideCalls = new Set<SideCall>()
+    this.runStageCalls = []
     this.compiledSource = ''
     this.compiledVbc2 = ''
     this.generatedSource = ''

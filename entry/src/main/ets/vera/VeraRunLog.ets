@@ -2,6 +2,19 @@ import { fileIo as fs } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
 import { SelectorCall } from './SelectorMetrics'
 
+/** One stage-level model call of a run: the plan, a compose side call, or
+ *  a program (writer) attempt -- with its own token usage, so the run log
+ *  can break the generation down by stage (planning / composing / code
+ *  generation; the Jev selection is already per-call in selectorCalls). */
+export class StageCall {
+  purpose: string = ''
+  inputTokens: number = 0
+  cachedTokens: number = 0
+  outputTokens: number = 0
+  ok: boolean = true
+}
+
+
 /**
  * An append-only record of one completed generation run, kept so that
  * latency, token use, cost and correctness can be tracked across runs
@@ -58,6 +71,10 @@ export class RunLogRecord {
   /** Present only under dev selector recording: each call's body and reply. */
   recordedBodies: boolean = false
   selectorCalls: SelectorCall[] = []
+  /** The stage-level model calls (plan / compose side calls / writer
+   *  attempts) with per-call tokens; the Jev selection lives in
+   *  selectorCalls. Empty on old records. */
+  stageCalls: StageCall[] = []
   /** Prompt tokens (-1 when the provider did not report usage). */
   inputTokens: number = -1
   /** Prompt tokens reported as a cache hit (-1 when not reported). */
