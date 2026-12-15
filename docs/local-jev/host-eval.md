@@ -1044,3 +1044,29 @@ sections) scale with whatever structure the pipeline chose — they swing
 outputs at the same section count: the baby fever 6 sections → 8,498
 local vs 5,546 cloud output tokens) — while the selection tier (the only
 stage the arm controls) stays clean at −83%.
+
+## The match-hunting rounds: 8 matched sample pairs (2026-12-15)
+
+Three more rounds per arm for each unmatched sample (Pills, Exam prep,
+GPA, Timetable) — the structures are per-run samples, so more rounds
+sample more structures until matches appear. **They did**: the Exam
+(0-sec and 4-sec), the GPA (3-sec), and the Timetable (1-sec, 2-sec,
+4-sec) all found matches; where an arm produced multiple matched
+instances, the stable value is the mean.
+
+**The matched showcase set (8 pairs)**: the selection tier 6,406 vs
+49,491 in per generation (**−87%** — the strongest effect in the corpus;
+946/1048 questions, 90%, on-device across all 24 local runs); the E2E
+mean **−33%** — converging with the 15-pair tool set's −34%: once the
+structures match, both corpora tell the same story. The per-pair E2E
+spans −2% to −77%, exactly as the mechanism analysis predicts.
+
+**The Pills never matched — a systematic divergence, not noise**: the
+local composed 1–3 sections in all 5 runs, the cloud 0 sections in all 5
+— the answer-source difference steers this body's composition
+consistently (the local's answers favor the sectioned medicine card, the
+cloud's the simple template). Reported as a divergence, excluded from the
+token means.
+
+The decks: both showcase slides now carry the 8-pair matched table; the
+campaign log: 380 records.
