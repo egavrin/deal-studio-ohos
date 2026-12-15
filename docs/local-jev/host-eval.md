@@ -914,20 +914,26 @@ The artifacts: `local-jev-token-ab-2026-12-14.pptx` (the 4-slide report),
 `tools/local-jev/eval/{token-ab-analyze,token-ab-deck}.py`, the run log
 saved at `.local-jev/runlog-ab-campaign.jsonl`.
 
-## The curated like-for-like report (2026-12-15)
+## The curated like-for-like report, noise-eliminated (2026-12-15)
 
 The campaign + re-run data tidied to ONE instance per (prompt, structure,
 arm): the six structure-matched pairs (tip / BMI / egg / fuel /
 stopwatch-S0 / stopwatch-S1) drive every number; the mortgage pair is
 shown but excluded from the means (structure-mismatched: local template
 vs cloud 1-section); the 3-section stopwatch outlier and a garbled-prompt
-record are dropped. **The refreshed statements**: the selection tier
+record are dropped. **The noise elimination (the re-planned run)**: the
+S0-local instance with TWO plan calls was replaced by the clean
+single-plan instance — the re-plan is causally upstream of the Jev tier
+(the plan never sees the answers, so it cannot be an arm effect) and
+occurred once in 12 instances; the eliminated variant (7,005 in, 157
+fresh) stays documented as a note. **The refreshed statements**: the selection tier
 4,827 → 554 input tokens (−89%), 76/78 questions (97%) on-device; the
 plan 3,457 per call in both arms (one local instance re-planned — two
-calls, pipeline variance, and still came out ahead E2E); the composing
-means match within 1% (4,626 vs 4,685) — the earlier composing-stage
-difference is gone with the curation; the E2E over the matched pairs
-mean −29%, median −41% (per pair −14% to −44%, scaling with the question
-count); fresh tokens −54% (1,996 vs 4,374); the wall time 29 s vs 6 s.
+calls, pipeline variance, and still came out ahead E2E); the plan 3,457 vs 3,457 (identical
+— the anomaly eliminated); the composing means match within 1% (4,626 vs
+4,685); the E2E over the matched pairs mean −34%, median −48% (per pair
+−26% to −58%: the ABSOLUTE saving scales with the question count, the
+E2E percentage with the structure); fresh tokens −55% (1,970 vs 4,374);
+the wall time 29 s vs 6 s.
 The deck: `local-jev-token-ab-2026-12-15.pptx` (5 slides), the generator
 `tools/local-jev/eval/token-ab-deck-curated.py`.

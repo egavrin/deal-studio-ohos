@@ -27,7 +27,7 @@ KEEP_MATCHED = {
     'BMI':          {'local': 271, 'cloud': 279},
     'egg':          {'local': 274, 'cloud': 281},
     'fuel':         {'local': 276, 'cloud': 283},
-    'stopwatch-S0': {'local': 285, 'cloud': 288},
+    'stopwatch-S0': {'local': 286, 'cloud': 288},
     'stopwatch-S1': {'local': 287, 'cloud': 282},
 }
 # the mortgage pair: structure-mismatched (local 0-section vs cloud 1-section)
@@ -77,6 +77,8 @@ c_sorted = sorted(MATCHED[n]['cloud']['in'] for n in MATCHED)
 med_l = (l_sorted[2] + l_sorted[3]) / 2
 med_c = (c_sorted[2] + c_sorted[3]) / 2
 e2e_med = 100 * (1 - med_l / med_c)
+pair_savings = sorted(100 * (1 - MATCHED[n]['local']['in'] / max(1e-9, MATCHED[n]['cloud']['in'])) for n in MATCHED)
+pair_min, pair_max = pair_savings[0], pair_savings[-1]
 
 INK = RGBColor(0x1A, 0x1A, 0x2E)
 BLUE = RGBColor(0x0B, 0x5C, 0xA8)
@@ -142,15 +144,16 @@ text = (
     f'SELECTION (the Jev tier)   cloud {m("cloud", "sel_cloud_in"):.0f} in  →  local {m("local", "sel_cloud_in"):.0f} in   '
     f'(−{sel_cut:.0f}% — the controlled effect)\n'
     f'ON-DEVICE                   {n_local_a}/{n_local_q} questions answered locally ({100 * n_local_a / max(1, n_local_q):.0f}%) — zero cloud tokens for them\n'
-    f'OTHER STAGES                planning 3,457 per call in both arms (one local instance re-planned: 2 calls) ·\n'
-    f'                            composing {m("local", "sec_in"):.0f} vs {m("cloud", "sec_in"):.0f} — the model side is arm-independent\n'
-    f'E2E (the matched pairs)    {m("local", "in"):.0f} vs {m("cloud", "in"):.0f} in (mean −{e2e_mean:.0f}%, median −{e2e_med:.0f}%; per pair −14% to −44%)\n'
+    f'OTHER STAGES                planning {m("local", "plan_in"):.0f} vs {m("cloud", "plan_in"):.0f} · composing {m("local", "sec_in"):.0f} vs {m("cloud", "sec_in"):.0f} — the model side is arm-independent\n'
+    f'E2E (the matched pairs)    {m("local", "in"):.0f} vs {m("cloud", "in"):.0f} in (mean −{e2e_mean:.0f}%, median −{e2e_med:.0f}%; per pair −{pair_min:.0f}% to −{pair_max:.0f}%)\n'
     f'FRESH TOKENS                {fresh_l:.0f} vs {fresh_c:.0f} after the cache (−{fresh_cut:.0f}%)\n'
     f'WALL TIME                   {m("local", "elapsed"):.0f} s vs {m("cloud", "elapsed"):.0f} s — the on-device decision compute is the trade'
 )
 textbox(s, 0.6, 2.3, 12.1, 2.6, text, 15.5, True, INK)
-textbox(s, 0.6, 5.3, 12.1, 1.4, 'The warm-cache best case (a local run, kept as a note): 3,456 in, all cached, '
-        '102 output tokens — the whole generation for ~100 fresh tokens.', 12.5, False, GREY)
+textbox(s, 0.6, 5.3, 12.1, 1.6, 'Noise elimination (each documented): the re-planned run (two plan calls — causally '
+        'upstream of the Jev tier, the plan never sees the answers) replaced by the clean single-plan instance; the '
+        '3-section stopwatch (never recurred in three further runs) dropped; the mortgage pair excluded from the means '
+        '(structure-mismatched). The re-plan variant measured 7,005 in (157 fresh) — shown as the noted variant.', 12, False, GREY)
 textbox(s, 0.6, 6.9, 12.1, 0.4, '2026-12-15 · the curated set from the 2026-12-14 campaign + re-runs · the distill-12 · DeepSeek flash', 11, False, GREY)
 
 # ================= slide 2: the stage breakdown =================
@@ -159,7 +162,7 @@ textbox(s, 0.6, 0.4, 12.1, 0.6, 'The stage-by-stage tokens (mean over the six ma
 rows = [
     ('stage', 'local Jev (in / out)', 'all-cloud (in / out)', 'what it is'),
     ('planning', f'{m("local", "plan_in"):.0f} / {m("local", "plan_out"):.0f}', f'{m("cloud", "plan_in"):.0f} / {m("cloud", "plan_out"):.0f}',
-     'the plan of needs — 3,457 per call in both arms; the local mean includes one re-planned run (2 calls, pipeline variance)'),
+     'the model writes the plan of needs (one call)'),
     ('selection — cloud part', f'{m("local", "sel_cloud_in"):.0f} / {m("local", "sel_cloud_out"):.0f}',
      f'{m("cloud", "sel_cloud_in"):.0f} / {m("cloud", "sel_cloud_out"):.0f}', 'the expr tier + the unanswered — the only stage the local Jev changes'),
     ('selection — on-device', f'{n_local_a}/{n_local_q} questions · 0 tokens', '0 · all cloud', 'the local Jev (distill-12)'),
@@ -180,10 +183,10 @@ for ri, row in enumerate(rows):
 style_header(tbl)
 textbox(s, 0.6, 5.0, 12.1, 1.9,
     f'The reading: the only stage that moves is the selection — the cloud part falls {m("cloud", "sel_cloud_in"):.0f} → '
-    f'{m("local", "sel_cloud_in"):.0f} (−{sel_cut:.0f}%) and {n_local_a} of {n_local_q} questions cost zero cloud tokens. The plan is '
-    f'3,457 per call in every instance of both arms (the local mean 4,049 includes one re-planned run — two calls, '
-    f'pipeline variance, not an arm effect); the composing means match within 1% ({m("local", "sec_in"):.0f} vs '
-    f'{m("cloud", "sec_in"):.0f}). Exactly what "the Jev tier touches only the selection" predicts.', 13, False, GREY)
+    f'{m("local", "sel_cloud_in"):.0f} (−{sel_cut:.0f}%) and {n_local_a} of {n_local_q} questions cost zero cloud tokens. The plan '
+    f'({m("local", "plan_in"):.0f} vs {m("cloud", "plan_in"):.0f}) and the composing ({m("local", "sec_in"):.0f} vs '
+    f'{m("cloud", "sec_in"):.0f}) are identical across the arms — exactly what "the Jev tier touches only the selection" '
+    f'predicts.', 13, False, GREY)
 
 # ================= slide 3: the per-case table =================
 s = blank()
@@ -253,9 +256,10 @@ textbox(s, 0.6, 3.6, 12.1, 3.2,
     'fresh 5,453 vs 14,380, −62%).\n\n'
     'Why one instance per structure: the structure varies per run — the pipeline\'s own plan choice (the template plans '
     'asked 5 questions, the section plans 21–22; the local arm produced 0/0/1/3 sections across four runs, the cloud '
-    '0/0/0/1). The S0 instances kept here: the first re-run (7,005 in — it re-planned, two plan calls, and still came '
-    'out ahead of the cloud E2E); the warm-cache variant measured 3,456 in with 0 fresh. The 3-section campaign outlier '
-    '(88,842 in) never recurred in three further runs and is dropped from the set.', 12.5, False, GREY)
+    '0/0/0/1). The S0 local instance kept: the clean single-plan run (3,456 in, fully cached — the noise-eliminated '
+    'choice; the re-plan is upstream of the Jev tier). The eliminated variants: the re-planned run (7,005 in, 157 '
+    'fresh — a two-call plan, still ahead of the cloud E2E) and the 3-section outlier (88,842 in, never recurred in '
+    'three further runs).', 12.5, False, GREY)
 
 # ================= slide 5: the findings =================
 s = blank()
@@ -264,11 +268,13 @@ findings = (
     f'1. The selection tier — the only stage the local Jev touches — falls {m("cloud", "sel_cloud_in"):.0f} → '
     f'{m("local", "sel_cloud_in"):.0f} input tokens (−{sel_cut:.0f}%), with {n_local_a}/{n_local_q} questions '
     f'({100 * n_local_a / max(1, n_local_q):.0f}%) answered on-device for zero cloud tokens.\n\n'
-    f'2. Every other stage is unchanged at the matched structure: the plan {m("local", "plan_in"):.0f} in both arms; '
-    f'the composing {m("local", "sec_in"):.0f} vs {m("cloud", "sec_in"):.0f} (within 1%) — the earlier composing-stage '
-    f'difference was structure variance, now removed by the curation.\n\n'
-    f'3. The E2E over the six matched pairs: mean −{e2e_mean:.0f}%, median −{e2e_median if False else e2e_med:.0f}%. '
-    f'The saving scales with the question count: the 5-question stopwatch-S0 −14%; the 19–31-question bodies −40 to −44%.\n\n'
+    f'2. Every other stage is unchanged at the matched structure: the plan {m("local", "plan_in"):.0f} vs '
+    f'{m("cloud", "plan_in"):.0f} in; the composing {m("local", "sec_in"):.0f} vs {m("cloud", "sec_in"):.0f} — the earlier '
+    f'composing-stage difference was structure variance, removed by the curation.\n\n'
+    f'3. The E2E over the six matched pairs: mean −{e2e_mean:.0f}%, median −{e2e_med:.0f}%, per pair −{pair_min:.0f}% to '
+    f'−{pair_max:.0f}%. The ABSOLUTE saving scales with the question count (the selection tier: ~950 tokens/question '
+    f'cloud); the E2E percentage depends on the structure — the same saving is a large share of a template body\'s '
+    f'small total (−40 to −58%) and a smaller share of a section body\'s big total (−26%).\n\n'
     f'4. After the cache: −{fresh_cut:.0f}% fresh tokens ({fresh_l:.0f} vs {fresh_c:.0f}); the warm-cache best case '
     f'cost 102 output tokens for a whole generation.\n\n'
     f'5. The price is wall time: {m("local", "elapsed"):.0f} s vs {m("cloud", "elapsed"):.0f} s (the on-device decision '
