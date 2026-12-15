@@ -287,6 +287,37 @@ findings = (
 )
 textbox(s, 0.6, 1.4, 12.1, 5.4, findings, 14.5, False, INK)
 
+
+# ---- slide 5: the app's showcase samples ----
+s = blank(prs)
+textbox(s, 0.6, 0.4, 12.1, 0.6, 'The app\'s showcase samples (Trip plan · Baby fever · Pills · Exam prep · Grades & GPA · Timetable)', 18, True, INK)
+textbox(s, 0.6, 1.05, 12.1, 0.45, '12 local + 12 cloud generations of the app\'s own starter cards — the heaviest bodies in the corpus '
+        '(49–71 Jev questions per run, up to 7 sections).', 12, False, GREY)
+rows = [
+    ('', 'LOCAL (12 runs, all built)', 'CLOUD (12 runs, 11 built)'),
+    ('SELECTION (the Jev tier)', '6,887 in per generation', '39,497 in per generation   −83%, ~32,600 saved'),
+    ('ON-DEVICE', '518/576 questions (90%) — the biggest bodies yet', '0 · all cloud'),
+    ('The matched-structure pairs', 'Trip 3-sec: 93,343 vs 215,751 (−57%)\nBaby fever 6-sec: 228,501 vs 232,622 (−2%)',
+     'the model side dominates the huge bodies:\nthe section content varies run-to-run'),
+    ('The structure-mismatched (shown, excluded)', 'Pills (1-sec vs 0-sec) · Exam (5 vs 4)\nGPA (4-sec vs 1-sec; one cloud run not built)\nTimetable (1–2-sec vs 3–4-sec)',
+     'the showcase bodies vary ±1–3 sections\nrun-to-run — the model\'s own plan choice'),
+    ('WALL TIME', '59–459 s per generation', '5–47 s per generation'),
+]
+tbl = s.shapes.add_table(len(rows), 3, Inches(0.6), Inches(1.65), Inches(12.1), Inches(3.5)).table
+tbl.columns[0].width = Inches(3.0)
+tbl.columns[1].width = Inches(4.6)
+tbl.columns[2].width = Inches(4.5)
+for ri, row in enumerate(rows):
+    for ci, val in enumerate(row):
+        set_cell(tbl.rows[ri].cells[ci], val, size=11 if ri == 0 else 10.5, bold=(ri == 0))
+style_header(tbl)
+textbox(s, 0.6, 5.5, 12.1, 1.6, 'The reading: on the showcase bodies the selection tier is even bigger (the cloud spends '
+    '~39.5k tokens per generation answering 49–71 questions; the local Jev answers 90% of them on-device for zero '
+    'cloud tokens, saving ~32.6k tokens per generation — the strongest absolute effect in the corpus). The E2E '
+    'percentages on these bodies are structure-dominated: the matched trip pair shows −57%, but the matched '
+    'baby-fever pair shows −2% because its 6 sections (~228k tokens of model-side work) are the same cost in '
+    'both arms and vary more run-to-run than the selection saving. The per-stage selection comparison is the '
+    'controlled one.', 11.5, False, GREY)
 prs.save('local-jev-token-ab-2026-12-15-extended.pptx')
 print('EN deck written')
 print('the stable numbers:')
@@ -420,5 +451,32 @@ findings = (
 )
 textbox(s, 0.6, 1.4, 12.1, 5.4, findings, 14.5, False, INK)
 
+
+# ---- 第 5 页:应用自带的示例任务 ----
+s = blank(prs)
+textbox(s, 0.6, 0.4, 12.1, 0.6, '应用自带的示例任务(旅行计划 · 宝宝发热 · 吃药提醒 · 备考 · 成绩绩点 · 课表)', 18, True, INK)
+textbox(s, 0.6, 1.05, 12.1, 0.45, '端侧 12 次 + 全云 12 次生成——语料中最重的题组(单次 49–71 道 Jev 决策题、最多 7 个段落)。', 12, False, GREY)
+rows = [
+    ('', '端侧(12 次,全部编译)', '全云(12 次,11 次编译)'),
+    ('选择层(Jev 决策)', '每次 6,887 输入 token', '每次 39,497 输入 token   −83%,省约 32,600'),
+    ('端侧作答', '518/576 题(90%)——最大的题组', '0 · 全云'),
+    ('结构配对成功的样本', '旅行 3 段:93,343 对 215,751(−57%)\n宝宝发热 6 段:228,501 对 232,622(−2%)',
+     '大题组由模型侧主导:\n段落内容逐轮变化'),
+    ('结构不匹配(展示但不计入)', '吃药(1 段对 0 段) · 备考(5 对 4)\n绩点(4 段对 1 段;全云一次未编译)\n课表(1–2 段对 3–4 段)',
+     '示例题组的段数逐轮 ±1–3\n——模型自己的规划选择'),
+    ('耗时', '每次 59–459 秒', '每次 5–47 秒'),
+]
+tbl = s.shapes.add_table(len(rows), 3, Inches(0.6), Inches(1.65), Inches(12.1), Inches(3.5)).table
+tbl.columns[0].width = Inches(3.0)
+tbl.columns[1].width = Inches(4.6)
+tbl.columns[2].width = Inches(4.5)
+for ri, row in enumerate(rows):
+    for ci, val in enumerate(row):
+        set_cell(tbl.rows[ri].cells[ci], val, size=11 if ri == 0 else 10.5, bold=(ri == 0))
+style_header(tbl)
+textbox(s, 0.6, 5.5, 12.1, 1.6, '读法:在示例题组上,选择层的绝对效应最强——全云每次要花约 3.95 万 token 回答 49–71 题,'
+    '而端侧 Jev 把其中 90% 的题在端上作答、零云端 token,每次省约 3.26 万。端到端的百分比则被结构主导:配对成功的'
+    '旅行样本 −57%,但宝宝发热样本只有 −2%——它的 6 个段落(约 22.8 万 token 的模型侧工作)在两条路线上开销相同,'
+    '且逐轮波动大于选择层的节省。按环节的选择层对比才是受控结论。', 11.5, False, GREY)
 prs.save('local-jev-token-ab-2026-12-15-zh.pptx')
 print('zh deck written')

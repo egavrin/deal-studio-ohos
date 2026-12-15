@@ -981,3 +981,27 @@ the 11-pair set); 250/256 questions (98%) on-device; planning 3,556 vs
 median −41%; fresh −46%; wall 37 s vs 7 s. The decks:
 `local-jev-token-ab-2026-12-15-extended.pptx` + the zh (4 slides each,
 the pair table now 33 rows incl. the flagged budget rows).
+
+## The app's showcase samples (2026-12-15)
+
+The six starter cards (Trip plan, Baby fever, Pills, Exam prep, Grades &
+GPA, Timetable) — clicked from the app's own carousel so the exact
+showcase prompts ran — 12 generations per arm. These are the heaviest
+bodies in the corpus: 49–71 Jev questions per run, up to 7 sections.
+
+**The selection tier on the samples** (the controlled stage, over all the
+runs regardless of structure): the cloud 39,497 in per generation vs the
+local 6,887 — **−83%, ~32,600 tokens saved per generation** (the strongest
+absolute effect in the corpus); 518/576 questions (90%) answered
+on-device.
+
+**The E2E is structure-dominated on these bodies**: the matched Trip pair
+(3 sections) shows −57%, but the matched Baby-fever pair (6 sections)
+shows −2% — its ~228k tokens of model-side section work cost the same in
+both arms and vary more run-to-run than the selection saving. Four of the
+six samples have no exact structure match across arms (the section count
+varies ±1–3 run-to-run; one cloud GPA run did not build) — shown and
+excluded per the rules. The wall time: 59–459 s local vs 5–47 s cloud.
+
+Both decks gain the showcase slide (slide 5); the campaign log is saved
+at `.local-jev/runlog-ab-campaign.jsonl` (356 records).
