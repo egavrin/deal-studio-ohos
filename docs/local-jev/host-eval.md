@@ -1005,3 +1005,42 @@ excluded per the rules. The wall time: 59–459 s local vs 5–47 s cloud.
 
 Both decks gain the showcase slide (slide 5); the campaign log is saved
 at `.local-jev/runlog-ab-campaign.jsonl` (356 records).
+
+## Why the sample results vary between the arms (the mechanism, measured 2026-12-15)
+
+Three compounding sources, in order of magnitude:
+
+**1. The pipeline's own non-determinism — the dominant source, arm-independent.**
+The plan of needs is sampled: the same prompt drew plans asking 45–83
+questions across runs, with only ~50–75% of the question KEYS shared
+between two runs of the SAME arm (the trip: 51 vs 59 questions, 27 shared;
+the timetable: 56 vs 65, 44 shared). Even the theme differed between two
+local runs of the same prompt ('technical' vs 'soft'). The within-arm
+variance equals or exceeds the cross-arm variance (the trip's plans: 63/76
+local vs 56/78 cloud — the ranges fully overlap). The extreme case: the
+cloud GPA run 2's plan exploded to 14,175 output tokens (16× a normal
+plan) and the run did not build — a model-side failure unrelated to the
+Jev arm.
+
+**2. The question contexts differ because the plans differ.** The state
+carries the plan, so even the SHARED question keys get different bodies —
+and 2–11% of the shared answers differ WITHIN the same arm (the trip 3/27,
+the baby fever 4/44, the GPA 1/44, the timetable 3/44). The local Jev is
+deterministic; the differing answers on shared keys come from the
+differing contexts.
+
+**3. The answer-source difference — the actual arm effect.** The local Jev
+answers ~90% on-device and its picks differ from the cloud's on the
+~20–25% disagreement class (the 74–82% agreement measured in the
+fine-tune campaigns). Each differing answer steers a composition
+decision; on 50–70-question bodies 10–15 of them compound into the
+structural divergences (the timetable: the local composed 1–2 sections vs
+the cloud's 3–4; the GPA: the local 4 vs the cloud 1 — the direction is
+NOT systematic, consistent with answer-steering, not bias).
+
+The token accounting follows: the model-side costs (the plan + the
+sections) scale with whatever structure the pipeline chose — they swing
+2–4× run-to-run and dominate the E2E on the heavy bodies (the section
+outputs at the same section count: the baby fever 6 sections → 8,498
+local vs 5,546 cloud output tokens) — while the selection tier (the only
+stage the arm controls) stays clean at −83%.
