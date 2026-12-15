@@ -34,7 +34,13 @@ PAIRS = {
     'water':        {'local': [296, 297], 'cloud': [306, 307]},
     'converter':    {'local': [299], 'cloud': [309]},
     'mortgage':     {'local': [300, 301], 'cloud': [310, 311]},
+    'pace':         {'local': [312, 313], 'cloud': [322, 323]},
+    'temperature':  {'local': [314, 315], 'cloud': [324, 325]},
+    'bill':         {'local': [316, 317], 'cloud': [326, 327]},
+    'pomodoro':     {'local': [319], 'cloud': [328, 329]},
 }
+# the structure-mismatched pair (shown, excluded from the means)
+BUDGET = {'local': [320, 321], 'cloud': [330, 331]}
 
 
 def split(r):
@@ -159,7 +165,7 @@ prs = new_prs()
 # ---- slide 1 ----
 s = blank(prs)
 textbox(s, 0.6, 0.5, 12.1, 0.8, 'The Vera pipeline token A/B — the extended, stable report', 26, True, INK)
-textbox(s, 0.6, 1.32, 12.1, 0.5, f'Eleven structure-matched pairs from 46 generations (each prompt × arm run multiple '
+textbox(s, 0.6, 1.32, 12.1, 0.5, f'Fifteen structure-matched pairs from 66 generations (each prompt × arm run multiple '
         f'times; the stable value is the mean over the matched instances). Every number derives from this set.', 12.5, False, GREY)
 text = (
     f'SELECTION (the Jev tier)   cloud {fmt(m("cloud", "sel_cloud_in"))} in  →  local {fmt(m("local", "sel_cloud_in"))} in   '
@@ -176,8 +182,9 @@ textbox(s, 0.6, 2.25, 12.1, 2.7, text, 15, True, INK)
 textbox(s, 0.6, 5.3, 12.1, 1.5, 'Noise elimination (each documented): the re-planned run replaced by the clean '
         'single-plan instance (the re-plan is upstream of the Jev tier); the 3-section stopwatch dropped (never '
         'recurred); the converter\'s 2-section cloud run and the countdown\'s 1-section local run excluded as '
-        'unmatched structure variants; the garbled-prompt record dropped. The local Jev\'s remaining cloud-side '
-        'selection is the expr tier (the formula questions the local model never serves by design).', 11.5, False, GREY)
+        'unmatched structure variants; the pomodoro\'s 1-section local run and the budget pair (local template / '
+        'cloud 1-section) excluded as unmatched structures; the garbled-prompt record dropped. The local\'s '
+        'remaining cloud-side selection is the expr tier (the formula questions the local model never serves by design).', 11.5, False, GREY)
 textbox(s, 0.6, 6.95, 12.1, 0.4, '2026-12-15 · the extended campaign · the distill-12 · DeepSeek flash', 11, False, GREY)
 
 # ---- slide 2: the stage table ----
@@ -215,7 +222,7 @@ textbox(s, 0.6, 5.0, 12.1, 1.9, f'The reading: the only stage that moves is the 
 # ---- slide 3: the per-pair table ----
 s = blank(prs)
 textbox(s, 0.6, 0.35, 12.1, 0.5, 'The test pairs — the stable values (the means over the matched runs)', 20, True, INK)
-n_rows = 1 + n_pairs * 2
+n_rows = 1 + n_pairs * 2 + 2
 tbl = s.shapes.add_table(n_rows, 7, Inches(0.45), Inches(0.95), Inches(12.4), Inches(0.25 * n_rows)).table
 widths = (2.35, 0.75, 1.25, 1.15, 2.35, 0.75, 3.8)
 for ci, w in enumerate(widths):
@@ -225,6 +232,11 @@ for ci, h in enumerate(headers):
     set_cell(tbl.rows[0].cells[ci], h, size=11)
 style_header(tbl)
 ri = 1
+BUDGET_SPLIT = {}
+for arm, idxs in BUDGET.items():
+    splits = [split(RECS[i]) for i in idxs]
+    BUDGET_SPLIT[arm] = {k: sum(s[k] for s in splits) / len(splits) for k in splits[0]}
+    BUDGET_SPLIT[arm]['n_runs'] = len(splits)
 for name in MATCHED:
     for arm in ('local', 'cloud'):
         d = MATCHED[name][arm]
@@ -239,6 +251,19 @@ for name in MATCHED:
         for ci, v in enumerate(vals):
             set_cell(tbl.rows[ri].cells[ci], v, size=9.5, color=GREEN if arm == 'local' else INK)
         ri += 1
+for arm in ('local', 'cloud'):
+    d = BUDGET_SPLIT[arm]
+    struct = 'template' if d['n_sec'] < 0.5 else f"{d['n_sec']:.0f} section"
+    q = f"{d['a']:.0f}/{d['q']:.0f}" if arm == 'local' else '—'
+    fresh = d['in'] - d['cache']
+    vals = (
+        f"budget ⚠ ({struct}, {d['n_runs']} runs)", arm, q, fmt(d['sel_cloud_in']),
+        f"{fmt(d['in'])} / {fmt(d['out'])} ({fmt(fresh)})", f"{d['elapsed']:.0f}s",
+        'compiled — ⚠ structure-mismatched, excluded',
+    )
+    for ci, v in enumerate(vals):
+        set_cell(tbl.rows[ri].cells[ci], v, size=9.5, color=GREY)
+    ri += 1
 y_after = 0.95 + 0.25 * n_rows + 0.12
 textbox(s, 0.45, y_after, 12.1, 0.6, 'The stability: the repeated pairs agree within ~1% on the local side '
         '(grade 4,829/4,826; mortgage 6,638/6,614) — the structure choice, not the arm, drives the run-to-run spread; '
@@ -331,6 +356,7 @@ textbox(s, 0.6, 5.0, 12.1, 1.9, f'读法:真正移动的只有选择层——云
 s = blank(prs)
 textbox(s, 0.6, 0.35, 12.1, 0.5, '11 组测试对——稳定值(同构样本均值)', 20, True, INK)
 n_rows = 1 + n_pairs * 2
+n_rows = 1 + n_pairs * 2 + 2
 tbl = s.shapes.add_table(n_rows, 7, Inches(0.45), Inches(0.95), Inches(12.4), Inches(0.25 * n_rows)).table
 for ci, w in enumerate((2.35, 0.75, 1.25, 1.15, 2.35, 0.75, 3.8)):
     tbl.columns[ci].width = Inches(w)
@@ -341,7 +367,8 @@ style_header(tbl)
 ri = 1
 ZH_NAME = {'tip': '小费计算', 'BMI': 'BMI 计算', 'egg': '煮蛋计时', 'fuel': '油费计算',
            'stopwatch-S0': '秒表·模板', 'stopwatch-S1': '秒表·单段', 'countdown': '倒计时',
-           'grade': '成绩计算', 'water': '饮水记录', 'converter': '单位换算', 'mortgage': '房贷计算'}
+           'grade': '成绩计算', 'water': '饮水记录', 'converter': '单位换算', 'mortgage': '房贷计算',
+           'pace': '配速计算', 'temperature': '温度换算', 'bill': '账单分摊', 'pomodoro': '番茄钟'}
 for name in MATCHED:
     for arm in ('local', 'cloud'):
         d = MATCHED[name][arm]
@@ -357,6 +384,20 @@ for name in MATCHED:
         for ci, v in enumerate(vals):
             set_cell(tbl.rows[ri].cells[ci], v, size=9.5, color=GREEN if arm == 'local' else INK)
         ri += 1
+for arm in ('local', 'cloud'):
+    d = BUDGET_SPLIT[arm]
+    struct = '模板' if d['n_sec'] < 0.5 else f'{d["n_sec"]:.0f} 段'
+    q = f'{d["a"]:.0f}/{d["q"]:.0f}' if arm == 'local' else '—'
+    fresh = d['in'] - d['cache']
+    route = '端侧' if arm == 'local' else '全云'
+    vals = (
+        f'预算记录 ⚠({struct},{d["n_runs"]} 轮)', route, q, fmt(d['sel_cloud_in']),
+        f'{fmt(d["in"])} / {fmt(d["out"])}({fmt(fresh)})', f'{d["elapsed"]:.0f}秒',
+        '已编译——⚠ 结构不匹配,不计入均值',
+    )
+    for ci, v in enumerate(vals):
+        set_cell(tbl.rows[ri].cells[ci], v, size=9.5, color=GREY)
+    ri += 1
 y_after = 0.95 + 0.25 * n_rows + 0.12
 textbox(s, 0.45, y_after, 12.1, 0.6, '稳定性:重复的配对在端侧彼此吻合到 1% 以内(成绩 4,829/4,826;房贷 '
         '6,638/6,614)——轮与轮的波动来自结构选择而非路线;云端侧波动更大(选择开销逐轮不同)。', 11, False, GREY)

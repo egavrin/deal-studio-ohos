@@ -961,3 +961,23 @@ is a small fraction); fresh −42%; wall 37 s vs 7 s.
 The decks: `local-jev-token-ab-2026-12-15-extended.pptx` (EN) and
 `local-jev-token-ab-2026-12-15-zh.pptx` (the native-Chinese rewrite, 4
 slides each); the generator `token-ab-deck-extended.py`.
+
+## The further campaign: 15 matched pairs (2026-12-15)
+
+Five more prompts (running pace, temperature converter, bill splitter,
+pomodoro timer, budget tracker), each 2× per arm — 20 more generations,
+66 total in the corpus. The stability the repeats show: the temperature
+converter (4,256/4,256) and the bill splitter (4,926/4,926) runs are
+IDENTICAL across repeats; the cloud side stays within ~1% on the
+consistent-structure bodies. The curation: 4 new matched pairs enter the
+means; the budget pair is structure-mismatched (local template vs cloud
+1-section — shown, excluded); the pomodoro's 1-section local run (49
+questions, the ambitious-plan variant) excluded as an unmatched structure.
+
+**The 15-pair stable statements** (all conclusions confirmed, the numbers
+tightened): selection 6,161 → 1,713 input tokens (−72% — unchanged from
+the 11-pair set); 250/256 questions (98%) on-device; planning 3,556 vs
+3,556 identical; composing 3,543 vs 3,569 (within 1%); E2E mean −34%,
+median −41%; fresh −46%; wall 37 s vs 7 s. The decks:
+`local-jev-token-ab-2026-12-15-extended.pptx` + the zh (4 slides each,
+the pair table now 33 rows incl. the flagged budget rows).
