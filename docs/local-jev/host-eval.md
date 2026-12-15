@@ -937,3 +937,27 @@ E2E percentage with the structure); fresh tokens −55% (1,970 vs 4,374);
 the wall time 29 s vs 6 s.
 The deck: `local-jev-token-ab-2026-12-15.pptx` (5 slides), the generator
 `tools/local-jev/eval/token-ab-deck-curated.py`.
+
+## The extended, stable report — 11 matched pairs (2026-12-15)
+
+Four more prompts (countdown, grade calculator, water tracker, unit
+converter) plus the mortgage, each run twice per arm (46 generations in
+the campaign window total). The stability the repeats buy: the local side
+agrees within ~1% (grade 4,829/4,826; mortgage 6,638/6,614); the cloud
+side varies more (its selection cost differs per run). The curation: 11
+structure-matched pairs, the stable value = the mean over the matched
+instances; the unmatched structure variants (the converter's 2-section
+cloud run, the countdown's 1-section local run) excluded; the mortgage
+now HAS a matched pair (both arms template in the new runs).
+
+**The stable statements**: selection 6,685 → 1,904 input tokens (−72% —
+the enlarged set carries a bigger expr tier, the formula questions the
+local model never serves by design), 179/183 questions (98%) on-device;
+planning 3,457 vs 3,457 identical; composing 4,831 vs 4,867 (within 1%);
+E2E mean −32%, median −45% (per pair −6% to −57% — the converter's 1-section
+pair: the ~28k section call dominates both totals, so the selection saving
+is a small fraction); fresh −42%; wall 37 s vs 7 s.
+
+The decks: `local-jev-token-ab-2026-12-15-extended.pptx` (EN) and
+`local-jev-token-ab-2026-12-15-zh.pptx` (the native-Chinese rewrite, 4
+slides each); the generator `token-ab-deck-extended.py`.
