@@ -476,8 +476,8 @@ measurement: `cpu-vs-cloud.md`; the host eval: `host-eval.md`. Still open: the a
 per-type calibration refit (§5.A — the enabled thresholds are in-sample fits at
 n=15–60 over 248 pairs), `selectEdit` was wired into the hybrid route on
 2026-11-30 (routing consistency restored), and local serving costs ~5 s/decision
-on real bodies (NPU: §7.11; measured and closed on this runtime — see the
-2026-11-30 tap-bisect in `host-eval.md`).
+on real bodies (NPU: §7.11; the 12-04 closure was a stale-cache artifact,
+re-opened 2026-12-17 with the fresh graph — see `host-eval.md`).
 
 ---
 

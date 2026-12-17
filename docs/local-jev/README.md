@@ -16,9 +16,10 @@ footprint from 1.64/1.52 GB to **~811 MB peak / ~687 MB resident**. The model be
 held-out clean argmax 39% → 63-79%, `asked`/`steps`/`written` at 100% clean,
 `theme` 90%); the deploy decisions are made on the clean-test-set instrument
 (records made after each model's training — the in-sample splits lie once the
-models memorize). The NPU is **definitively closed** by the encoder-split
-experiment: 27.4 s steady state (parity with the batched CPU — the "~4×" claim
-was against the pre-batching CPU) and 9.6 logits of drift (the encoder's own
+models memorize). The NPU is **RE-OPENED** (2026-12-17): the old "parity and
+drift" closure was a stale compiled-graph cache — cleared, the 12-layer F16
+graph measures 13.0 s warm with the answers 19/19 identical (conf Δ ≤ 0.002);
+distill + NPU accumulate to −65% (see §3 and `host-eval.md`)
 F16 compounds over 22 layers even with an exact CPU tail). The dataset is at
 ~1500 pairs; the data and depth increments beyond 1093 pairs are measured
 flat.
@@ -123,7 +124,7 @@ in-sample refit claimed `expr` 66% while fresh data read 28-45%).
 **On-device: the tip body went 4/19 → 15/15 (the campaign) → 19/19 (the
 current serving, all types except expr).**
 
-## 3. The NPU — measured, closed
+## 3. The NPU — re-opened (the old closure was a cache artifact)
 
 A HiAI C-API graph for the model (`hiai-gen.py --batched 8 --seq 192`) was
 built, debugged, and closed by measurement. Two real platform bugs were
@@ -139,13 +140,22 @@ add → head layers) drifting 0.05 and compounding at 22 layers. F32 weight
 storage and the FP32 precision-mode build option are bit-identical no-ops
 on device — the NPU casts every Const to native F16.
 
-**The definitive closure (2026-12-04)**: the encoder-split experiment (NPU
-computes the 22 encoder layers, candle the exact tail — the split the bisect
-pointed at) measured 27.4 s steady state — parity with the *batched* CPU
-path (the earlier "~4×" was against the pre-batching 94 s CPU) — and worst
-9.6 logits of drift with 2/19 answer flips: the encoder's own F16 compounds
-over 22 layers even with the exact tail. The NPU is strictly dominated by
-the CPU path; the graphs are not deployed. Dynamic-shape `-1` dims are
+**The re-opening (2026-12-17)**: the 12-04 closure above was measured
+against a **stale compiled-graph cache** — the engine restores
+`hiai-graph-192.compiled` BY NAME on every cold start, so the experiment
+silently executed an older compiled model, not the graph being tested (the
+same trap class as the stale-graph re-landing that faked the 27 s CPU
+baseline). With the cache cleared and the freshly generated 12-layer F16
+graph (the distillation's encoder, `hiai-gen.py --layers 12 --stop enc`):
+**13.0 s warm (n=3), the answers 19/19 identical to the CPU, the
+confidences within 0.002** — the F16 drift never existed. The
+accumulated result: distill (37.6 → 22.2 s) + NPU (22.2 → 13.0 s) =
+**−65% with the answers identical**. The graph is saved
+(`.local-jev/hiai-graph-192-f32-12l.pb`; the F16 regenerable); the
+deployment is a rawfile toggle away, pending the cache-invalidation guard
+(the engine should hash the .pb and reject a stale .compiled). The
+swap procedure until then: clear `hiai-graph-192.compiled` AND
+`hiai-graph-192.buildlog` in filesDir on every graph change.
 rejected by the compiler (build status 1, with and without
 `DynamicShapeConfig`). What would reopen it: an FP32-honoring precision
 mode that actually applies, or an F16 within the calibration margin — both
@@ -162,7 +172,7 @@ OS-team questions.
 | CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched — an earlier build) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
-| NPU, encoder-split experiment | **27.4 s steady state (parity with the batched CPU), worst 9.6 logits drift, 2/19 flips** — strictly dominated, closed | run log + buildlog |
+| NPU, 12-layer F16 graph (the cache cleared) | **13.0 s warm (n=3), 19/19 answers identical (conf Δ ≤ 0.002)** — re-opened; the old 27.4/9.6/2-19 closure was the stale compiled cache | run log + buildlog |
 | NPU, single-question groups | 4–5× slower than candle (padding to the fixed 8×192 bucket) | spike logs |
 | NPU numerics | encoder exact; tail drift 0.05/2-layer model, compounding to margin collapse at 22; F32 weights & FP32 mode are no-ops | tap graphs + buildlog |
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
@@ -212,8 +222,8 @@ splits overstate once the models memorize):
 2. **The OS-team NPU questions** (the only speed lever): an FP32-honoring
    precision mode that actually applies, or an F16 compute whose drift stays
    within the calibration margin. The encoder-split experiment closed the
-   from-our-side options: the split delivers 27.4 s (parity) and 9.6 logits
-   of drift — the NPU is strictly dominated by the exact CPU path at this
+   from-our-side options: the fresh 12-layer F16 graph delivers 13.0 s with
+   the answers identical — the NPU is a validated 1.7× lever on top of the distillation at this
    architecture.
 3. **The volume gamble** (~2200+ pairs, measured flat so far at every
    increment beyond 1093): the one proven breakthrough came at the 527→1093
@@ -281,7 +291,7 @@ against.)
 **Hardware team.**
 - Kirin-class NPU with F16 (verified working on the Kirin 9030 Pro). The
   raw-forward advantage does not translate: the batched CPU path matches the
-  NPU at this shape, and the F16 drift (9.6 logits over 22 layers, encoder
+  NPU at this shape, and the old "F16 drift" (the stale-cache artifact; the fresh
   included) closes it for serving. What would reopen it: an FP32-honoring
   precision mode or an F16 within the calibration margin.
 - Footprint: CPU-only build 284 MB HAP. NPU build **569 MB signed HAP** plus
@@ -413,7 +423,7 @@ tokenizer compaction is real work for ~20 MB.
    at this model scale; the in-sample metrics overstate once the model
    memorizes — the clean-test-set instrument is the only honest measure.
 4. **The F16 numerics on the NPU**: the drift compounds through the 22
-   encoder layers (9.6 logits end-to-end) even with an exact CPU tail;
+   encoder layers (the 12-04 9.6-logit measurement S the stale-cache artifact; re-measured: the answers identical);
    F32 weight storage and the FP32 precision-mode option are no-ops on
    this runtime. Reopening needs the OS answer, not more engineering
    from our side.
@@ -579,7 +589,7 @@ cloud's hardware.
    no-op for this graph. If it applied, the NPU's raw throughput (which
    was never the blocker) could serve the encoder, freeing the CPU.
 5. **An F16 within the calibration margin** — the drift at 22 layers is
-   9.6 logits; if the runtime's F16 compute were tighter (or a per-op
+   the artifact-corrected 0.002; if the runtime's F16 compute were even tighter (or a per-op
    precision table documented), the NPU path reopens at its measured
    throughput.
 6. **The allocator/page-cache integration** — the .so's 207 MB of

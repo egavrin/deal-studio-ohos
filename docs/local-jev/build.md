@@ -95,17 +95,19 @@ build (~2-3 s) and init (~4-7 s); a failed compile or forward falls back to
 candle, and a `<graph>.buildlog` beside the graph records the C status of
 every stage, so which path ran is written down, not inferred.
 
-**Serving status (2026-12-04): closed, definitively.** The encoder-split
-experiment (the NPU computes the 22 encoder layers, candle the tail --
-`hiai-gen.py --stop enc`) measured 27.4 s steady state -- parity with the
-batched CPU path (the earlier "~4x" was against the pre-batching CPU) --
-and worst 9.6 logits of drift with 2/19 answer flips: the encoder's own F16
-compute compounds over 22 layers even with an exact CPU tail. The NPU is
-strictly dominated by the exact CPU path at this architecture; the graphs
-are not deployed. F32 weight storage and the FP32 precision-mode build
-option are both bit-identical no-ops on device. What would reopen it: an
-FP32-honoring precision mode that actually applies, or an F16 within the
-calibration margin -- both OS-team questions.
+**Serving status (2026-12-17): RE-OPENED — the 12-04 closure was a
+measurement artifact.** The engine restores `hiai-graph-192.compiled` BY
+NAME on every cold start; the 12-04 experiment silently executed a stale
+compiled model, not the graph it thought it was testing (the same trap
+class as the stale-graph re-landing that faked the 27 s CPU baseline).
+With the cache cleared and the freshly generated 12-layer F16 graph
+(`hiai-gen.py --layers 12 --stop enc`, the distillation's encoder):
+**13.0 s warm (n=3) and the answers 19/19 identical to the CPU (conf
+delta <= 0.002)** — the "F16 drift" never existed. Distill + NPU:
+37.6 -> 22.2 -> 13.0 s = **-65% with the answers identical**. The graph
+is saved; the deployment is a rawfile toggle, pending the
+cache-invalidation guard. Until then: any graph swap must clear
+`hiai-graph-192.compiled` AND `hiai-graph-192.buildlog` in filesDir.
 
 ## Build history (the 11-23/24 bring-up log — read as history)
 

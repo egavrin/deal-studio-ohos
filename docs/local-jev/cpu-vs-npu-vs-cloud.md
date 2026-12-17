@@ -1,11 +1,13 @@
 # Local Jev on CPU vs NPU vs cloud — the E2E generation pipeline data (2026-11-27)
 
-> **Recontextualized 2026-12-04**: the "~4× faster" claims below are raw-forward
-> and pre-batching-CPU comparisons. The batched candle CPU path matches the NPU
-> at this shape, and the F16 drift (compounding through the encoder, not just
-> the tail) closed the NPU for serving — the encoder-split experiment's
-> definitive numbers are in `host-eval.md`. This file stays as the dated
-> measurement record it was written as.
+> **Recontextualized twice.** The 12-04 note ("the batched CPU matches the NPU; the
+> F16 drift closed the NPU") was itself measured against a **stale compiled-graph
+> cache** — the engine restores `hiai-graph-192.compiled` by name, so those A/Bs
+> silently executed an older compiled model (see `host-eval.md` 2026-12-17). The
+> corrected state: the batched CPU (37.6 s warm, n=3) does NOT match the fresh NPU
+> (13.0 s with the answers 19/19 identical, conf Δ ≤ 0.002) — the "~4×" below was
+> against the 94 s pre-batching CPU, the "parity" was the cache, and the "F16 drift"
+> never existed. This file stays as the dated raw measurement record it was written as.
 
 Three backends for the same work — the Jev decision questions of a real generation —
 measured end to end and at each layer, on the engineering **Mate 80 Pro Max

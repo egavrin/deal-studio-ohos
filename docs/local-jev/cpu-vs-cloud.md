@@ -1,6 +1,11 @@
 # Local Jev model on CPU vs cloud — fair, like-for-like report (2026-11-24)
 
-> **Current state (2026-12-11)**: this is the dated 2026-11-24 report. The batched path now runs ~1.4–2.0 s/question (~27–39 s per 19-question body); the prefix-state and fused-kernel levers have since been measured and closed, and the **distilled 12-layer build measures −43% (39.9 → 22.8 s on the tip body, the quality held)** — see `README.md` §10 and `host-eval.md`.
+> **Current state (2026-12-17)**: this is the dated 2026-11-24 report (the numbers below are
+> era-specific; the honest current baselines: the 22-layer CPU 37.6/39.2 s warm/cold n=3, the
+> distill-12 22.2/23.0 s, the distill+NPU 13.0 s — see `README.md` §10 and `host-eval.md`). The
+> prefix-state and fused-kernel levers are measured and closed; the distillation is deployed; and the
+> NPU is RE-OPENED (the old drift closure was a stale compiled-graph cache — the fresh 12-layer F16
+> graph: 13.0 s, 19/19 answers identical).
 
 Same bodies, same input, same machine, for both sides. This file **replaces** an earlier
 version whose table was not apples-to-apples; the corrections are listed at the end.
