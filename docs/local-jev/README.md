@@ -158,7 +158,7 @@ OS-team questions.
 | served fraction | **every type except `expr`** (the risk-tiered architecture); the tip body 19/19 questions, a show-heavy chart body 3/3 (previously ~0) | run log |
 | per type (clean test set, 454 pairs) | asked/steps/written 100%, theme 90%, within 88%, widget 83%, show 74%, whose 67%, expr 40% — the in-sample tables overstate (memorization); the clean set is the honest measure | clean-data refit |
 | CPU forward, tip body (19 q) | ~27–39 s per body (~1.4–2.0 s/question, batched) | run log |
-| CPU forward, distilled 12-layer (19 q) | **~23 s cold / ~18 s warm (−43%, measured 2026-12-11: 39.9 → 22.8 s), 19/19 served, compiled** — deployed, clean-set + threshold refit pending | run log |
+| CPU forward, distilled 12-layer (19 q) | **23.0 s cold / 22.2 s warm (n=3 re-measured 2026-12-17; the single-shot A/B −43%, the n=3 −41%), 19/19 served, compiled** — deployed, clean-set + threshold refit pending | run log |
 | CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched — an earlier build) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
