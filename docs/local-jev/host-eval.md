@@ -1256,3 +1256,44 @@ The earlier closure's findings, re-attributed:
 graph re-landing and the runtime namespace): any graph swap must clear
 both `hiai-graph-192.compiled` AND `hiai-graph-192.buildlog` in
 filesDir, or the device silently executes the old compiled model.
+
+## THE RE-OPENING WITHDRAWN: the fresh-compile drift is real (2026-12-17, the evening re-check)
+
+Working the NPU memory optimization (per request), every fresh-compiled
+graph served **drifted answers**: the early-index picks ('added' over
+'asked') with compressed confidences (0.676/0.827/0.613 vs the CPU's
+0.855). The isolation: the clean-source build (git HEAD, the distill-12
+embed) + the **buildlog-verified fresh compile** (`plain build ok
+(142035532 bytes)`, the F16-12L-B8) — still 'added'. The offline graph
+definition remains exact (0.001, the F16 rounding); the drift is the
+device's F16 execution of it, as the original closure said.
+
+**The 12-32 "NPU re-opened" entry above is INVALID**: its "19/19
+identical, conf Δ ≤ 0.002" runs were measured against a stale compiled
+cache (the user's catch — the same trap the entry itself documented,
+pointed the other way: the cache can make a drifted execution look
+correct just as easily as it made a correct one look drifted). The
+`rm -f` before those runs is not evidence of a fresh compile; **the
+buildlog's `plain build ok (bytes)` line is**.
+
+**The honest NPU state (all buildlog-verified, this entry)**:
+
+```text
+the fresh 12-layer F16 graph:   13.9-14.1 s warm; 'added' picks, conf 0.61-0.83
+                                (the CPU: 20.8-22.2 s, 'asked', 0.85) — the drift is real
+the device CPU during the call: ~2.8 cores avg (the CPU path: ~6.0)
+the RAM:                        B=8 3.65 GB held · B=2 2.44 GB · B=1 2.2 GB
+                                the release design: 0.78 GB steady + a 1.9 GB transient
+```
+
+The memory optimization (the B-sweep + the release-on-call-end design,
+both measured today) is real engineering that stands **if the quality
+ever passes** — it does not change the verdict: **the NPU is closed on
+quality, again, this time with the fresh compile proven by the
+buildlog.** The distill-CPU (22.2 s, exact) is the deployment, restored
+and verified.
+
+The trap rule, corrected: the compiled-graph cache corrupts in BOTH
+directions — it made the closure-era measurements unreliable AND the
+re-opening measurement. Any NPU claim now requires the buildlog's
+`plain build ok` line as the compile proof.

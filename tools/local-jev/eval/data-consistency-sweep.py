@@ -21,7 +21,7 @@ MARKERS = [
     (r'\b67 ?s\b', 'the old 67 s median'), (r'25\.8', 'the old 25.8 s'),
     (r'~?18 ?s\b', 'the old ~18 s'), (r'0\.7 ?s\b', 'the old 0.7 s'),
 ]
-ALLOWED = ('RE-MEASURED', 'earlier build', 'earlier-era', '重测', '早期构建', 'faked the 27', 'NEVER 27',
+ALLOWED = ('RE-MEASURED', 'earlier build', 'earlier-era', '重测', '早期构建', 'faked the 27', 'the 27 s fake', 'the 27 s baseline fake', 'NEVER 27',
            'does not reproduce', '不复现', 'the earlier era measured', '早期构建实测',
            'n=3', '39.2', '37.6', '23.0', '24.5', 'a different build')
 DECKS = ('local-jev-status-2026-12-10.pptx', 'local-jev-status-zh-2026-12-10-new-v2.pptx',

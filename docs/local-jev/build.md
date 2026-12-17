@@ -95,19 +95,20 @@ build (~2-3 s) and init (~4-7 s); a failed compile or forward falls back to
 candle, and a `<graph>.buildlog` beside the graph records the C status of
 every stage, so which path ran is written down, not inferred.
 
-**Serving status (2026-12-17): RE-OPENED — the 12-04 closure was a
-measurement artifact.** The engine restores `hiai-graph-192.compiled` BY
+**Serving status (2026-12-17 evening): CLOSED on quality — re-verified
+with a buildlog-proven fresh compile.** The engine restores `hiai-graph-192.compiled` BY
 NAME on every cold start; the 12-04 experiment silently executed a stale
 compiled model, not the graph it thought it was testing (the same trap
 class as the stale-graph re-landing that faked the 27 s CPU baseline).
-With the cache cleared and the freshly generated 12-layer F16 graph
-(`hiai-gen.py --layers 12 --stop enc`, the distillation's encoder):
-**13.0 s warm (n=3) and the answers 19/19 identical to the CPU (conf
-delta <= 0.002)** — the "F16 drift" never existed. Distill + NPU:
-37.6 -> 22.2 -> 13.0 s = **-65% with the answers identical**. The graph
-is saved; the deployment is a rawfile toggle, pending the
-cache-invalidation guard. Until then: any graph swap must clear
-`hiai-graph-192.compiled` AND `hiai-graph-192.buildlog` in filesDir.
+Re-measured with the compile proven fresh by the buildlog (`plain
+build ok (142035532 bytes)`): **13.9 s warm but the answers drift**
+(the early-index picks, the confidences 0.61-0.83 vs the CPU's 0.85) —
+the F16 drift is real; the morning's "re-opening" was itself a
+stale-cache artifact (the trap cuts both ways). The memory (measured):
+the runtime holds 3.65 GB at B=8 / 2.2 GB at B=1 (the same speed); a
+release-on-call-end design returns the steady state to 0.78 GB with a
+1.9 GB transient. A fresh compile is proven ONLY by the buildlog's
+`plain build ok` line — `rm -f` succeeding is not evidence.
 
 ## Build history (the 11-23/24 bring-up log — read as history)
 

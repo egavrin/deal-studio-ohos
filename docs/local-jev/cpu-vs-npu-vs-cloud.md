@@ -1,13 +1,13 @@
 # Local Jev on CPU vs NPU vs cloud — the E2E generation pipeline data (2026-11-27)
 
-> **Recontextualized twice.** The 12-04 note ("the batched CPU matches the NPU; the
-> F16 drift closed the NPU") was itself measured against a **stale compiled-graph
-> cache** — the engine restores `hiai-graph-192.compiled` by name, so those A/Bs
-> silently executed an older compiled model (see `host-eval.md` 2026-12-17). The
-> corrected state: the batched CPU (37.6 s warm, n=3) does NOT match the fresh NPU
-> (13.0 s with the answers 19/19 identical, conf Δ ≤ 0.002) — the "~4×" below was
-> against the 94 s pre-batching CPU, the "parity" was the cache, and the "F16 drift"
-> never existed. This file stays as the dated raw measurement record it was written as.
+> **Recontextualized three times.** The 12-04 note ("the F16 drift closed the
+> NPU") was correct — re-verified 2026-12-17 evening with a buildlog-proven fresh
+> compile: the 12-layer F16 graph runs 13.9 s (the batched distill-CPU 22.2 s) but
+> its answers drift (the confidences 0.61–0.83 vs the CPU's 0.85). The 12-17
+> MORNING's "re-opening" (claiming the drift never existed) was itself a stale-cache
+> artifact — the trap cuts both ways (see `host-eval.md`). The "~4×" below was
+> against the 94 s pre-batching CPU. This file stays as the dated raw measurement
+> record it was written as.
 
 Three backends for the same work — the Jev decision questions of a real generation —
 measured end to end and at each layer, on the engineering **Mate 80 Pro Max
