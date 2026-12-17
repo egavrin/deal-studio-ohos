@@ -1339,3 +1339,24 @@ the bucket's batch; the NpuForward Drop teardown — the NDTensorBuffer
 destroy crashes, the manager owns them) are committed beside this
 entry. The protocol unchanged: **a fresh compile is proven only by the
 buildlog's `plain build ok (bytes)` line.**
+
+## The CPU/RAM columns filled — and the 380% was a projection (2026-12-17, the evening's addendum)
+
+Filling the measured consumption into the lever tables surfaced a stale
+claim: **the distill row's "~380% CPU" was never measured** — it is the
+layer-ratio projection (12/22 × the 22-layer's 688%). The re-measured
+numbers (the same sampler, n=3, same-protocol):
+
+```text
+                                  CPU in the Jev call      RAM
+the distill-CPU (measured):       ~6.0 cores (peak 7.8)    ~800 MB peak RSS / ~725 MB resident
+the F32-NPU (measured):           ~2.9 cores (peak 3.7)    B=8: 3.26 GB held; B=1+release 0.78 GB steady
+the ft10-CPU (the historical):    6.9 cores (688%)         ~811 MB peak / ~687 MB resident
+```
+
+**The honest reading**: the distillation does NOT halve the CPU usage
+during the call — the rayon pool saturates at the same ~6-core class;
+the win is the TIME (22.2 vs 37.6 s → ~38% fewer core-seconds). The
+NPU does halve it (~2.9 cores — the encoder offloaded). The 688% (the
+22-layer) stands as measured; the 380% is replaced everywhere by the
+measured ~6.0.

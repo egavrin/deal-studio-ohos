@@ -235,7 +235,8 @@ splits overstate once the models memorize):
    precision mode that actually applies, or an F16 compute whose drift stays
    within the calibration margin. The encoder-split experiment closed the
    from-our-side options: the fresh 12-layer F32 graph delivers 13.0 s with
-   the answers exact — the NPU is a verified 1.7× lever on top of the distillation at this
+   the answers exact — the NPU is a verified 1.7× lever on top of the distillation (~2.9 cores
+   in the call vs the CPU paths' ~6.0) at this
    architecture.
 3. **The volume gamble** (~2200+ pairs, measured flat so far at every
    increment beyond 1093): the one proven breakthrough came at the 527→1093
