@@ -1070,3 +1070,17 @@ token means.
 
 The decks: both showcase slides now carry the 8-pair matched table; the
 campaign log: 380 records.
+
+## The model archive (2026-12-17)
+
+The pre-distillation teacher verified and archived: **the ft10 is fully
+available** — the fine-tuned checkpoint (`.local-jev/laya-ft10/`, F32
+safetensors, 321.9M params, loads OK) and the serving bundle
+(`.local-jev/bundle-ft10/`, the spliced Q4/Q8 gguf, every manifest hash
+verified). The archive: `/home/ls/backups/vera-model-archive-20261217.tar`
+(1.2 GB, 49 files) — the teacher (both forms), the distilled student
+(both forms), the KD teacher-logits cache, the ARCHIVE.md provenance with
+the restore instructions, and the per-file SHA256SUMS inside the tarball
+(the tarball's own sha256 beside it). Every file verified on extraction.
+The laya-base is NOT in the archive: it is the re-downloadable HF
+checkpoint at the pinned revision (named in the teacher's manifest).
