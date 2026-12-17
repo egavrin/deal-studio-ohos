@@ -1183,3 +1183,32 @@ dominates, the service did not slow.
    overshadows: an NPU-path ~1.4× over the pure CPU existed, but was
    closed on the drift (9.6 logits), and a pre-fix graph's drift is
    uncharacterized — not a shippable path.
+
+## The NPU re-run: the parity claim was wrong, the drift is worse (2026-12-17)
+
+The encoder-split graph regenerated (hiai-gen.py --stop enc, 242.6 MB),
+deployed with the ft10 bundle, measured n=3 cold + warm, the answers
+recorded for the drift check, the graph then REMOVED from rawfile
+before the restore rebuild (the re-landing trap).
+
+```text
+the NPU encoder-split:   cold 36.3 / 27.6 / 27.7 s → 30.5 mean
+                         warm 22.1 / 22.5 / 22.1 s → 22.2 mean
+the pure CPU (the ft10):  cold 39.2 / warm 37.6 s (n=3)
+→ the NPU is 1.7× FASTER (22.2 vs 37.6 warm) — the "parity" claim was
+  the stale-graph artifact (both sides of the old comparison ran the NPU)
+```
+
+**The drift — far worse than the old measurement**: 13 of 19 answers
+flip between the NPU and the CPU on the same body: every asked.*
+question flips to 'added' (wrong), show.* 'stat'→'hero', the theme
+'technical'→'playful', the written.* 'right'→'wrong', the widget
+'typed_number'→'slider'. The old "9.6 logits, 2/19 flips" undercounted
+(or the graph differs). **The closure stands — on the drift, not the
+speed**: the NPU is a real 1.7× speed lever closed by quality, the same
+class as the prefix-state closure (−23% speed, theme 38%).
+
+All four decks' NPU rows and texts corrected: "22.1 s (1.7× faster —
+NOT parity)" with the drift description and the closure reasoning. The
+sweep and the NPU-claim verification: CLEAN. The distill-12 restored
+and verified (q=19 a=19, 22.1 s).
