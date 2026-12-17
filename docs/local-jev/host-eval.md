@@ -322,7 +322,7 @@ author's raw-forward claim — while the 3-question spike (single-question
 groups padded to the fixed 8×192 bucket) runs 4–5× slower. **Correction
 (2026-12-04)**: the batched candle path also runs 26-27 s — the NPU holds
 *parity*, not a 4× lead, and the encoder-split experiment (the last entry
-in this log) closed it definitively. What blocks serving is the F16 drift
+in this log) closed it definitively (CORRECTED 2026-12-17: a stale-cache artifact — see the re-opening below). What blocks serving was the F16 drift (also the artifact)
 (and the speed premise dissolved with the correction).
 
 ## The moment/list watch closes; the decision cache measures empty (2026-12-01)

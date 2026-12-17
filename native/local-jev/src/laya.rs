@@ -865,12 +865,14 @@ groups += 1;
                     self.put_bucket(idx, npu);
                     if let Some(hidden) = hidden {
                         // The encoder-split graph (stop=enc) returns the
-                        // type-added pre-head stream: the NPU ran the 22
-                        // encoder layers (its measured strength, and the F16
-                        // drift that compounds in the tail stays out), the
-                        // two head layers run here on candle (~7% of the
-                        // forward). The full graph returned post-head hidden;
-                        // both end at [b, s, d] for the marker scorer.
+                        // type-added pre-head stream: the NPU ran the encoder
+                        // layers, the two head layers run here on candle (~7%
+                        // of the forward). The full graph returned post-head
+                        // hidden; both end at [b, s, d] for the marker scorer.
+                        // NOTE (2026-12-17): the engine restores the
+                        // compiled-graph cache by NAME — a changed .pb does
+                        // NOT invalidate .compiled. Clear it on every graph
+                        // swap, or the device silently executes the old model.
                         let b = group.len();
                         let mut h = Tensor::from_vec(hidden, (b, s, d), device)?;
                         let lengths: Vec<usize> =
