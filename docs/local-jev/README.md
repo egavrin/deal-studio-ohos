@@ -189,7 +189,7 @@ splits overstate once the models memorize):
    fresh-data accuracy hasn't crossed the bar, and the deterministic
    validation-gate idea was investigated and rejected (the options are
    measure-filtered formula texts — the pick is a semantic judgment).
-2. **Speed**: 27 s per 19-question generation at 22 layers — the measured
+2. **Speed**: 39.2 s cold / 37.6 s warm per 19-question generation at 22 layers (n=3 re-measured; the 27 s was the earlier build) — the measured
    CPU ceiling (the encoder is 92% of the forward, the NEON Q4 dot is
    ggml-parity, and the batch/pool/kernel experiments are all measured
    neutral). The NPU gives parity, not speed (see the closure below). **The
@@ -232,7 +232,7 @@ against.)
   `expr` serves locally (the risk tier); the cloud half *is* the exception
   now (the formula tier). The remaining question is `expr`'s model quality,
   not the routing.
-- **Latency**: 1.4 s/q, unchanged — the CPU ceiling is measured (the
+- **Latency**: 1.2 s/q (the distill-12, n=3) — the CPU ceiling is measured (the
   encoder is 92% of the forward, the kernel is ggml-parity, the NPU is
   parity-not-speed). The 1-2 s/q target landed as-is; beyond it needs the
   OS-team precision answer or a smaller-encoder decision model.
@@ -305,8 +305,8 @@ same prompt, same body, hybrid vs all-cloud.
 
 | metric | local Jev | cloud Jev |
 |---|---|---|
-| one request = one body (~19 q) | ~27 s (batched, 1.4 s/q); the distilled 12-layer **22.8 s cold (−43%, measured)** | ~3 s (0.14–0.25 s/q) |
-| mixed real workload (78 calls, refines incl., 1–47 q) | median 25.8 s, 3.67 s/q, max 179 s | median 0.7 s, 0.24 s/q, max 5.8 s |
+| the Jev call, one body (~19 q) | the distill-12: **23.0 s (n=3 re-measured, −41%)**; the 22-layer: 39.2/37.6 s (n=3) | ~3.6 s median (0.19 s/q, the campaign) |
+| E2E generation (the tool bodies) | median 35 s (8–139 s, the campaign) | median 7 s (3–12 s) |
 | the gap | ~6x batched / ~15x mixed | — |
 | where the time goes | 92% the 22-layer encoder (the measured CPU ceiling) | network + cloud inference |
 
@@ -323,7 +323,7 @@ argmax 39% -> 63-79% over four fine-tune rounds, the optimum at 1093 pairs.
 
 | measure | hybrid (local Jev) | all-cloud Jev |
 |---|---|---|
-| elapsed, same prompt (A/B) | 56 s | 5 s |
+| E2E (the showcase samples, median) | 321 s (59–459 s) | 28 s (5–75 s) |
 | median elapsed (40 real generations) | 67 s (1–270 s) | ~18 s (early-record average) |
 | apps compiled & rendered | 39/40 (98%) — the risk-tier differences are presentation, not failures | the reference |
 | input tokens / generation | 4 871 (incl. 1 280 cache-hit) | 8 174 |
@@ -332,7 +332,7 @@ argmax 39% -> 63-79% over four fine-tune rounds, the optimum at 1093 pairs.
 | decisions on-device | 80% (every type except expr) | 0% |
 | offline | yes, except the formula tier | no |
 
-The one-line reading: the local Jev answers a whole body per request at ~27 s (the distilled 12-layer: ~23 s, −43% measured)
+The one-line reading: the local Jev answers a whole body per request at 23.0 s (the distill-12, n=3 re-measured, −41%; the 22-layer baseline 39.2 s)
 vs the cloud's ~3 s (the measured CPU ceiling), agrees on 74% of served
 questions (100% on the mechanical types), and in the real pipeline trades
 ~50 s of generation latency for 40% of the input tokens, 80% decision
@@ -401,7 +401,7 @@ tokenizer compaction is real work for ~20 MB.
 ### The key challenges (each measured, each with its verdict)
 
 1. **The encoder's compute is the wall**: 92% of the local forward, ~840
-   GFLOP per 19-question body at ~31 GFLOPS effective = the 27 s. The NEON
+   GFLOP per 19-question body at ~24.5 GFLOPS effective (the re-measured) = the 37.6 s warm. The NEON
    Q4 dot is ggml-parity; the kernel/batch/pool levers measured neutral;
    the early-exit cascade cratered (10% at layer 11); the NPU is closed
    (parity, not speed, plus F16 drift compounding through the encoder).
@@ -496,11 +496,11 @@ projections (Wqkv 768×2304, Wo 768×768, Wi 768×2304, mlp.Wo 1152×768 —
 ```text
 19 questions × 220 tokens × 22 layers × 4.2 MFLOP/token/layer = 922 GFLOP
   split: 860 GFLOP projections (93%) + 62 GFLOP attention (7%)
-measured wall: ~27 s → 34 GFLOPS effective
+re-measured wall: 37.6 s warm → 24.5 GFLOPS effective (the earlier era measured 27 s / 34 GFLOPS — a different build)
 ```
 
 The Kirin 9030's 14 cores (4×1.72 GHz LITTLE + 8×2.27 GHz mid + 2×2.75
-GHz big) have a combined F32 peak of ~244 GFLOPS. The measured 34 GFLOPS
+GHz big) have a combined F32 peak of ~244 GFLOPS. The re-measured 24.5 GFLOPS (the earlier era: 34)
 is **14% of that peak** — the gap is the Q4 dot's per-block dequant
 (the integer unpack + the f16 scale multiply before every FMA), the
 per-32-value block scaling, and the rayon task scheduling. This is the
@@ -590,7 +590,7 @@ cloud's hardware.
 
 **Hardware side (the next generation):**
 7. **Wider SIMD** — the dot throughput scales with the vector width;
-   SME or 256-bit NEON would double the per-core rate, halving the 27 s.
+   SME or 256-bit NEON would double the per-core rate, halving the 37.6 s.
 8. **A low-drift NPU** — the current one's F16 compute compounds past
    the margin at 22 layers; a tighter F16 (or FP16 with stochastic
    rounding) would make the encoder offloadable.
