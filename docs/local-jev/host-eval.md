@@ -1084,3 +1084,33 @@ the restore instructions, and the per-file SHA256SUMS inside the tarball
 (the tarball's own sha256 beside it). Every file verified on extraction.
 The laya-base is NOT in the archive: it is the re-downloadable HF
 checkpoint at the pinned revision (named in the teacher's manifest).
+
+## The re-measurement: the baseline question settled empirically (2026-12-17)
+
+Prompted by the fair criticism that the 27 s / 39.9 s question was being
+reconciled in documents instead of measured: **both models re-measured on
+the current build, n=3 per condition, cold and warm** (the tip body, the
+run log's local-call ms — the same instrument as every A/B):
+
+```text
+the ft10 (22-layer):   cold 38.0/40.3/39.3 → 39.2 ± 0.9 s    warm 37.6/36.3/39.0 → 37.6 ± 1.1 s
+the distill-12:        cold 22.4/23.2/23.5 → 23.0 ± 0.5 s    warm 21.5/22.5/22.5 → 22.2 ± 0.5 s
+```
+
+**The findings:**
+1. **The 27 s does not reproduce on the current build** — the warm steady
+   state is 37.6 s. The 27 s is the earlier build's figure (real then,
+   not the current number under any condition).
+2. **Cold ≈ warm on both models** (~1.5 s apart) — the zero-copy load
+   made the startup overhead tiny.
+3. **The stable speedup: −41%** (39.2 → 23.0, the n=3 means); the
+   single-shot A/B measured −43% (within the noise).
+4. The arithmetic slide's 922 GFLOP ÷ 34 GFLOPS = 27 s doesn't match the
+   measured 37.6 s — the 34 GFLOPS was the earlier era's calibration; the
+   current build implies ~24.5 GFLOPS. The measured numbers stand.
+
+The decks now carry the n=3 numbers (the lever headers "39.2 s
+re-measured →", the distill "23.0 s (−41%, n=3-stable)", the
+accumulated lines "39.2 × 0.59 → 23.0", the era notes stating the
+re-measurement). The distill-12 deployment restored after the ft10
+measurement. The full audit: all four decks CLEAN.
