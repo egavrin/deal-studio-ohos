@@ -791,7 +791,11 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=No
     # Declared with the other two so every --tap truncation still carries all
     # three inputs (the engine feeds exactly three buffers); consumed by the
     # type Add below, or by the tap's zero-consumption when truncated above it.
-    tadd = g.data('tadd', [rows, DIM])
+    # part 'a' of a split declares ONLY emb+pmask: the tadd zero-consumption
+    # (mul-by-zero + add) measurably corrupts the device's execution -- the
+    # offline interpreter computes it exactly, the NPU does not. The engine
+    # adapts its feed to the declared input count.
+    tadd = None if part == 'a' else g.data('tadd', [rows, DIM])
     # part 'b' of a split chain: its input is the hidden stream from part
     # 'a' (already embedding-normalized) -- no embnorm.
     if part != 'b':
@@ -860,18 +864,16 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=No
 
     if part == 'a':
         # The split's first half: emit the hidden stream as the output; the
-        # second graph continues from it. tadd is declared for the three-input
-        # symmetry but unconsumed here -- the runtime misbinds declared-but-
-        # unused inputs (the --tap lesson), so consume it by adding exactly
-        # zero of it.
-        zero = g.const(np.zeros((rows if isinstance(rows, int) else B * seq, DIM), np.float32), 'az_tadd', f16=False)
-        tz = g.mul('azm_tadd', 'tadd', zero)
-        g.outputs = [g.add('chainout', 'l%d_rm' % (hi - 1), tz) + ':0']
+        # second graph continues from it. No tadd input declared (see above:
+        # the zero-consumption corrupts the device execution), so no
+        # zero-add either -- the output is the layer-(hi-1) residual stream.
+        g.outputs = ['l%d_rm:0' % (hi - 1)]
         return x
     x = g.layernorm('final', x, t['encoder.final_norm.weight'])
     # The type embedding differs per question kind, so it arrives as a third
     # input [B*seq, DIM] the host broadcasts from the kind's vector.
-    x = g.add('type', x, tadd)
+    if tadd is not None:
+        x = g.add('type', x, tadd)
 
     # --stop enc: the encoder+norm+type split. The NPU computes the 22-layer
     # encoder (its measured strength, and the F16 drift stays out of the tail

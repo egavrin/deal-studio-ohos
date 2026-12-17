@@ -882,6 +882,10 @@ groups += 1;
         // The bucket is compiled lazily on first use and kept for the process.
         if !self.npu_specs.is_empty() {
             let max_len = group.iter().map(|q| q.ids.len()).max().unwrap_or(0);
+            let diag = std::path::Path::new("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(diag)
+                .and_then(|mut f| std::io::Write::write(&mut f, format!("serving: specs={} glen={} maxlen={} pick={:?}\n",
+                    self.npu_specs.len(), group.len(), max_len, self.pick_bucket(group.len(), max_len)).as_bytes()));
             if let Some(idx) = self.pick_bucket(group.len(), max_len) {
                 // Lazily compiled: the first group that needs a bucket pays
                 // its build (persisted: a later cold start restores it).

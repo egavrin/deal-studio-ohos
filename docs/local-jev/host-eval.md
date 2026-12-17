@@ -1407,3 +1407,43 @@ The deployment: the distill-CPU (21.9 s, exact 0.855) — restored and
 verified. The chain machinery is committed (the generator's --split,
 the engine's chain serving, the per-invocation profiling) with the
 honest status: offline-exact, device-open.
+
+## THE CLIFF AND THE CORRUPTION ARE THE SAME THING: the runtime's optimization boundary (2026-12-17, the night's close)
+
+The per-invocation probes (each graph fed the SAME dumped device input,
+compared against the offline interpreter):
+
+```text
+layers   ops    run_ms   mode     correctness (device vs offline)
+   6    1105     58     fast     WRONG (head4 0.14 vs 0.39)
+   8    1465     69     fast     WRONG (0.46 vs 0.84)
+  10    1825    464-498  slow    EXACT (1.2042 vs 1.2043)
+  12    2197    620     slow     EXACT
+```
+
+**Below ~1500-1800 ops the runtime's compiler applies an aggressive
+optimization that is fast but numerically WRONG; above it, the
+execution is unoptimized: slow but exact. There is no fast-and-correct
+zone on this runtime.** The layer cliff (the evening's earlier
+discovery) and the small-graph corruption are the same mechanism.
+
+The consequences, measured:
+- **The split-chain is not viable**: any correct half (>=1825 ops)
+  runs at the slow, layer-linear rate -- two correct halves cost the
+  same as the monolith. Padding a small graph over the threshold just
+  lands it in the slow zone.
+- **The 12-layer monolith is the NPU's real floor**: 13.0 s warm,
+  exact (the F32 artifact), the RAM managed (B=1 + the release
+  design: 0.78 GB steady + a 1.86 GB call transient), ~290% CPU.
+  The deeper speedup is closed at the runtime level.
+
+The tooling committed beside this entry: the per-invocation profiling
+(the run/feed/read ms + the output fingerprint in the buildlog), the
+input dump (the first invocation's emb/pmask/tadd to a file -- the
+offline replay instrument that found all of this), the adaptive
+input-count handling (the graph's declared input count via
+GetInputTensorNum), and the generator's `--split` (kept for the day a
+runtime fixes its fast mode).
+
+The deployment: the distill-CPU (20.8 s, exact) -- restored and
+verified. The chain registration is inert without the rawfile graphs.

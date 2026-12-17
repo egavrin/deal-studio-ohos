@@ -62,6 +62,7 @@ pub struct NpuForward {
     run: unsafe extern "C" fn(*mut ModelManager, *mut *mut CTensorBuffer, i32, *mut *mut CTensorBuffer, i32) -> CStatus,
     save_to_file: Option<unsafe extern "C" fn(*const BuiltModel, *const i8) -> CStatus>,
     restore_from_file: Option<unsafe extern "C" fn(*const i8) -> *mut BuiltModel>,
+    get_in_num: unsafe extern "C" fn(*const BuiltModel) -> usize,
     mgr_deinit: unsafe extern "C" fn(*mut ModelManager) -> CStatus,
     mgr_destroy: unsafe extern "C" fn(*mut ModelManager),
     built_destroy: unsafe extern "C" fn(*mut BuiltModel),
@@ -108,6 +109,7 @@ impl NpuForward {
             let bopts_create = sym!(lib, "HIAI_MR_ModelBuildOptions_Create", unsafe extern "C" fn() -> *mut BuildOptions)?;
             let iopts_create = sym!(lib, "HIAI_MR_ModelInitOptions_Create", unsafe extern "C" fn() -> *mut InitOptions)?;
             let mgr_create = sym!(lib, "HIAI_MR_ModelManager_Create", unsafe extern "C" fn() -> *mut ModelManager)?;
+            let get_in_num = sym!(lib, "HIAI_MR_BuiltModel_GetInputTensorNum", unsafe extern "C" fn(*const BuiltModel) -> usize)?;
             let mgr_deinit = sym!(lib, "HIAI_MR_ModelManager_Deinit", unsafe extern "C" fn(*mut ModelManager) -> CStatus)?;
             let mgr_destroy = sym!(lib, "HIAI_MR_ModelManager_Destroy", unsafe extern "C" fn(*mut ModelManager))?;
             let built_destroy = sym!(lib, "HIAI_MR_BuiltModel_Destroy", unsafe extern "C" fn(*mut BuiltModel))?;
@@ -221,9 +223,15 @@ impl NpuForward {
                     _ => false,
                 }
             };
+            // The graphs declare two inputs (emb, pmask -- a split's part
+            // 'a') or three (+ tadd); the buffer creation follows the
+            // DECLARED count (a fixed 3-loop grabs a garbage desc for the
+            // absent third input and the run then fails silently).
+            let n_declared = (get_in_num)(built);
+            note(&format!("declared inputs: {}", n_declared));
             let expected = [batch * seq * dim * 4, batch * seq * seq * 4, batch * seq * dim * 4];
             let mut inputs = Vec::new();
-            for k in 0..3 {
+            for k in 0..n_declared.min(3) {
                 let desc = get_in_desc(built, k);
                 if desc.is_null() {
                     return None;
@@ -268,7 +276,7 @@ impl NpuForward {
             Some(NpuForward {
                 lib, bopts_create, iopts_create, mgr_create, build, init,
                 get_in_desc, get_out_desc, buf_create, buf_data, element_num, run,
-                save_to_file, restore_from_file,
+                save_to_file, restore_from_file, get_in_num,
                 mgr_deinit, mgr_destroy, built_destroy,
                 built, mgr, inputs, output, batch, seq, dim,
             })
@@ -280,24 +288,41 @@ impl NpuForward {
     /// [batch*seq, dim] or None on failure (the caller falls back).
     pub fn forward(&self, emb: &[f32], pmask: &[f32], tadd: &[f32]) -> Option<Vec<f32>> {
         let bs = self.batch * self.seq;
-        if emb.len() != bs * self.dim || tadd.len() != bs * self.dim {
+        if emb.len() != bs * self.dim || pmask.len() != self.batch * self.seq * self.seq {
             return None;
         }
-        if pmask.len() != self.batch * self.seq * self.seq {
+        // The graphs declare two inputs (emb, pmask -- a split's part 'a') or
+        // three (+ tadd); the feed adapts to the declared count.
+        let n_in = self.inputs.len();
+        if n_in == 3 && tadd.len() != bs * self.dim {
             return None;
         }
         // The per-invocation profile (noted to the buildlog): the run() wall
         // time and the readback, so the op-overhead-vs-compute split of the
-        // 13 s call is measurable on device.
+        // 13 s call is measurable on device. The FIRST invocation also dumps
+        // its inputs (emb, pmask, tadd) so the offline replay can compare the
+        // device's execution against the reference on the exact same input.
         let log = std::path::PathBuf::from("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
+        let dump = std::path::Path::new("/data/storage/el2/base/haps/entry/files/npu-input-dump.bin");
+        if !dump.exists() {
+            let mut all = Vec::with_capacity((emb.len() + pmask.len() + tadd.len()) * 4);
+            for src in [emb, pmask, tadd] {
+                for v in src {
+                    all.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            let _ = std::fs::write(dump, &all);
+        }
         let t0 = std::time::Instant::now();
         unsafe {
-            let dsts = [(self.buf_data)(self.inputs[0]), (self.buf_data)(self.inputs[1]), (self.buf_data)(self.inputs[2])];
+            let dsts: Vec<_> = self.inputs.iter().map(|b| (self.buf_data)(*b)).collect();
             core::ptr::copy_nonoverlapping(emb.as_ptr(), dsts[0] as *mut f32, emb.len());
             core::ptr::copy_nonoverlapping(pmask.as_ptr(), dsts[1] as *mut f32, pmask.len());
-            core::ptr::copy_nonoverlapping(tadd.as_ptr(), dsts[2] as *mut f32, tadd.len());
+            if n_in == 3 {
+                core::ptr::copy_nonoverlapping(tadd.as_ptr(), dsts[2] as *mut f32, tadd.len());
+            }
             let feed_ms = t0.elapsed().as_millis();
-            let mut tin = [self.inputs[0], self.inputs[1], self.inputs[2]];
+            let mut tin: Vec<_> = self.inputs.clone();
             let mut tout = [self.output];
             let t1 = std::time::Instant::now();
             if (self.run)(self.mgr, tin.as_mut_ptr(), tin.len() as i32, tout.as_mut_ptr(), 1) != HIAI_OK {
@@ -307,10 +332,33 @@ impl NpuForward {
             let out_ptr = (self.buf_data)(self.output) as *const f32;
             let n = bs * self.dim;
             let out = core::slice::from_raw_parts(out_ptr, n).to_vec();
+            // THE DOUBLE-RUN PROBE: run the same graph again on the same
+            // inputs and compare -- a deterministic engine must return the
+            // identical output; a divergence means the runs interfere (an
+            // async/race inside the runtime, not a two-manager issue).
+            let probe_again = std::path::Path::new("/data/storage/el2/base/haps/entry/files/npu-double-run").exists();
+            let second_asum = if probe_again {
+                let mut tin2: Vec<_> = self.inputs.clone();
+                let mut tout2 = [self.output];
+                if (self.run)(self.mgr, tin2.as_mut_ptr(), tin2.len() as i32, tout2.as_mut_ptr(), 1) != HIAI_OK {
+                    -1.0
+                } else {
+                    let p2 = (self.buf_data)(self.output) as *const f32;
+                    let o2 = core::slice::from_raw_parts(p2, n);
+                    o2.iter().map(|v| v.abs()).sum()
+                }
+            } else {
+                -1.0
+            };
             let t2 = std::time::Instant::now();
+            // the output fingerprint: the sum of |x| and the first rows' first
+            // values -- a per-invocation determinism probe (noted beside the
+            // timing; stable values across runs = a deterministic execution).
+            let asum: f32 = out.iter().map(|v| v.abs()).sum();
+            let head4 = format!("{:.4},{:.4},{:.4},{:.4}", out[0], out[self.dim], out[2 * self.dim], out[3 * self.dim]);
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
                 use std::io::Write;
-                let _ = writeln!(f, "run feed_ms={} run_ms={} read_ms={} rows={}", feed_ms, run_ms, t2.elapsed().as_millis(), bs);
+                let _ = writeln!(f, "run feed_ms={} run_ms={} read_ms={} rows={} asum={:.3} head4={} second={:.3}", feed_ms, run_ms, t2.elapsed().as_millis(), bs, asum, head4, second_asum);
             }
             Some(out)
         }
