@@ -28,7 +28,7 @@ let graphRegistered = false
 
 /** The serving buckets, smallest first; a group takes the first that fits. */
 const NPU_BUCKETS: [string, number, number][] = [
-  ['hiai-graph-192.pb', 8, 192]
+  ['hiai-graph-192.pb', 1, 192]
 ]
 
 async function registerNpuGraph(context: Context): Promise<void> {

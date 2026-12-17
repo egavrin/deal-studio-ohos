@@ -62,6 +62,9 @@ pub struct NpuForward {
     run: unsafe extern "C" fn(*mut ModelManager, *mut *mut CTensorBuffer, i32, *mut *mut CTensorBuffer, i32) -> CStatus,
     save_to_file: Option<unsafe extern "C" fn(*const BuiltModel, *const i8) -> CStatus>,
     restore_from_file: Option<unsafe extern "C" fn(*const i8) -> *mut BuiltModel>,
+    mgr_deinit: unsafe extern "C" fn(*mut ModelManager) -> CStatus,
+    mgr_destroy: unsafe extern "C" fn(*mut ModelManager),
+    built_destroy: unsafe extern "C" fn(*mut BuiltModel),
     built: *mut BuiltModel,
     mgr: *mut ModelManager,
     inputs: Vec<*mut CTensorBuffer>,
@@ -105,6 +108,9 @@ impl NpuForward {
             let bopts_create = sym!(lib, "HIAI_MR_ModelBuildOptions_Create", unsafe extern "C" fn() -> *mut BuildOptions)?;
             let iopts_create = sym!(lib, "HIAI_MR_ModelInitOptions_Create", unsafe extern "C" fn() -> *mut InitOptions)?;
             let mgr_create = sym!(lib, "HIAI_MR_ModelManager_Create", unsafe extern "C" fn() -> *mut ModelManager)?;
+            let mgr_deinit = sym!(lib, "HIAI_MR_ModelManager_Deinit", unsafe extern "C" fn(*mut ModelManager) -> CStatus)?;
+            let mgr_destroy = sym!(lib, "HIAI_MR_ModelManager_Destroy", unsafe extern "C" fn(*mut ModelManager))?;
+            let built_destroy = sym!(lib, "HIAI_MR_BuiltModel_Destroy", unsafe extern "C" fn(*mut BuiltModel))?;
             let build = sym!(lib, "HIAI_MR_ModelBuilder_Build", unsafe extern "C" fn(*const BuildOptions, *const i8, *const u8, usize, *mut *mut BuiltModel) -> CStatus)?;
             let init = sym!(lib, "HIAI_MR_ModelManager_Init", unsafe extern "C" fn(*mut ModelManager, *const InitOptions, *const BuiltModel, *const ()) -> CStatus)?;
             let get_in_desc = sym!(lib, "HIAI_MR_BuiltModel_GetInputTensorDesc", unsafe extern "C" fn(*const BuiltModel, usize) -> *mut CTensorDesc)?;
@@ -202,6 +208,7 @@ impl NpuForward {
                 note(&format!("init status {}", init_status));
                 return None;
             }
+
             // Three inputs in declaration order: emb, pmask, tadd. A desc with
             // a -1 dim (the dynamic-shape build) cannot size its own buffer:
             // CreateFromSize with the bytes the spec says this bucket runs at.
@@ -262,6 +269,7 @@ impl NpuForward {
                 lib, bopts_create, iopts_create, mgr_create, build, init,
                 get_in_desc, get_out_desc, buf_create, buf_data, element_num, run,
                 save_to_file, restore_from_file,
+                mgr_deinit, mgr_destroy, built_destroy,
                 built, mgr, inputs, output, batch, seq, dim,
             })
         }
@@ -297,9 +305,18 @@ impl NpuForward {
 
 impl Drop for NpuForward {
     fn drop(&mut self) {
-        // The buffers and models are owned by the process-wide runtime; the
-        // drop is best-effort (no destroy symbols were needed for probing).
+        // The full teardown: the runtime's model memory (the ~2 GB the NPU
+        // path holds) is only released when the manager is deinitialized and
+        // the built model destroyed. The input/output buffers are owned by
+        // the manager's lifetime and destroyed with it.
         unsafe {
+            // The input/output buffers are owned by the manager's lifetime --
+            // destroying them separately crashes inside the runtime
+            // (NDTensorDesc_Destroy on a dangling desc, measured). The manager
+            // teardown frees them.
+            (self.mgr_deinit)(self.mgr);
+            (self.mgr_destroy)(self.mgr);
+            (self.built_destroy)(self.built);
             libc::dlclose(self.lib);
         }
     }

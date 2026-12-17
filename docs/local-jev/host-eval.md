@@ -1297,3 +1297,45 @@ The trap rule, corrected: the compiled-graph cache corrupts in BOTH
 directions — it made the closure-era measurements unreliable AND the
 re-opening measurement. Any NPU claim now requires the buildlog's
 `plain build ok` line as the compile proof.
+
+## THE ARTIFACT FOUND: the F32 graph is exact — the NPU is open (2026-12-17, the evening's last act)
+
+The user's question closed it: *"if a stale cache produced 19/19, an
+artifact exists that produces 19/19."* Tested: **the F32-12L graph,
+freshly compiled with the buildlog proof** (`plain build ok (262399684
+bytes)`), answers **19/19 IDENTICAL to the CPU — the confidences
+matching exactly (0.855/0.857/0.854)** — at 13.0 s warm (n=3:
+12.98/13.16/12.99, B=8). The morning's "re-opening" runs had served
+this graph's compiled cache; the misattribution to the F16 was the
+error. The old "the runtime casts every Const to F16, so F32 = F16"
+was a stale-cache tautology — **false: the runtime honors F32, and the
+F16 rounding is what drifts** (the F16 graph, buildlog-proven fresh:
+the early-index picks, the confidences 0.61–0.83).
+
+**The memory-optimized configuration (the same evening's engineering,
+now load-bearing)**: the B=1 F32 + the release-on-call-end design —
+`plain build ok (245884592 bytes)`, the answers exact, ~16.9–17.8 s per
+call (every call pays the ~1–2 s restore; the B=8 hold is faster at
+13.0 s but keeps 3.26 GB), **the steady state 0.73–0.78 GB (the CPU
+path's level)** with a 1.86 GB transient during the call.
+
+```text
+                          time (warm)    answers          RAM
+the distill-CPU (deploy):  22.2 s        exact (19/19)    ~0.78 GB
+the F32-NPU, B=8 hold:     13.0 s        EXACT (19/19)    3.26 GB held
+the F32-NPU, B=1+release:  16.9-17.8 s    EXACT (19/19)    0.78 GB steady + 1.86 GB transient
+the F16-NPU (rejected):    13.9 s        DRIFTS           —
+```
+
+**THE ACCUMULATED RESULT STANDS — on the correct artifact**: the
+distillation (37.6 → 22.2 s) + the F32-NPU (22.2 → 13.0 s) = **−65%
+with the answers exact**. The deployment stays the distill-CPU (the
+simple default); the F32-NPU is the validated toggle, its costs stated:
+the 246–262 MB graph file, the .compiled ~290 MB on disk, and either
+3.26 GB held (B=8) or the 1.86 GB call transient (B=1+release).
+
+The engine changes that make B=1+release work (the group cap following
+the bucket's batch; the NpuForward Drop teardown — the NDTensorBuffer
+destroy crashes, the manager owns them) are committed beside this
+entry. The protocol unchanged: **a fresh compile is proven only by the
+buildlog's `plain build ok (bytes)` line.**

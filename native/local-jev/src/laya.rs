@@ -156,10 +156,10 @@ impl PreparedQuestion<'_> {
     }
 }
 
-fn batch_len(questions: &[PreparedQuestion<'_>]) -> usize {
+fn batch_len(questions: &[PreparedQuestion<'_>], cap: usize) -> usize {
     let mut real_cells = 0;
     let mut count = 0;
-    for question in questions.iter().take(MAX_BATCH_QUESTIONS) {
+    for question in questions.iter().take(cap) {
         let n = question.ids.len();
         real_cells += n * n;
         let rows = count + 1;
@@ -650,7 +650,7 @@ let seq_min = sequences.iter().map(|q| q.ids.len()).min().unwrap_or(0);
         let mut marker_ns = std::time::Duration::ZERO;
         let mut groups = 0usize;
         while !remaining.is_empty() {
-            let count = if batched { batch_len(remaining) } else { 1 };
+            let count = if batched { batch_len(remaining, self.group_cap()) } else { 1 };
             let (group, rest) = remaining.split_at(count);
             remaining = rest;
             if let Some(report) = &mut batch_lengths {
@@ -695,6 +695,7 @@ groups += 1;
                 started.elapsed().as_millis()
             );
         }
+        self.npu_release();
         Ok(
             json!({"answers":{},"scores":output,"local":{"status":"uncertain","reason":"laya_not_human_calibrated","model":"laya-multilingual-quantized","input_policy":if capped {"playground-upstream-token-caps"}else{"strict-no-truncation"},"truncation":truncations}}),
         )
@@ -754,7 +755,7 @@ groups += 1;
         let mut remaining = sequences.as_slice();
         let mut groups = 0usize;
         while !remaining.is_empty() {
-            let count = if batched { batch_len(remaining) } else { 1 };
+            let count = if batched { batch_len(remaining, self.group_cap()) } else { 1 };
             let (group, rest) = remaining.split_at(count);
             remaining = rest;
             groups += 1;
@@ -842,10 +843,36 @@ groups += 1;
                 tokenized.as_millis()
             );
         }
+        self.npu_release();
         Ok(
             json!({"answers":{},"scores":output,"local":{"status":"uncertain","reason":"laya_not_human_calibrated","model":"laya-multilingual-quantized","input_policy":if capped {"playground-upstream-token-caps"}else{"strict-no-truncation"},"truncation":truncations}}),
         )
     }
+    /// The batch cap for the length-sorted groups: the largest registered NPU
+    /// bucket's batch (so every group fits a bucket), else MAX_BATCH_QUESTIONS.
+    /// A smaller bucket means more, smaller groups -- the candle path serves
+    /// them identically.
+    /// Drop the NPU buckets at the end of a serving call: the runtime's model
+    /// memory returns to the system between generations (the steady-state
+    /// footprint equals the CPU path's), and the next body pays only the
+    /// restore-from-file init (~1 s, measured) -- no compile, the .compiled
+    /// persists on disk.
+    fn npu_release(&self) {
+        let mut guard = self.npu_buckets.borrow_mut();
+        for slot in guard.iter_mut() {
+            *slot = None; // the NpuForward Drop tears the runtime down
+        }
+    }
+
+    fn group_cap(&self) -> usize {
+        self.npu_specs
+            .iter()
+            .map(|(_, b, _)| *b)
+            .max()
+            .unwrap_or(MAX_BATCH_QUESTIONS)
+            .min(MAX_BATCH_QUESTIONS)
+    }
+
     fn infer_group(&self, group: &[PreparedQuestion<'_>]) -> candle_core::Result<Tensor> {
         let device = &Device::Cpu;
         // The NPU serving buckets: pick the smallest registered bucket whose
