@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/d/code/playground/ark/dsl/deal-studio-ohos/.claude/verify-data-integrity.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
