@@ -159,7 +159,7 @@ OS-team questions.
 | per type (clean test set, 454 pairs) | asked/steps/written 100%, theme 90%, within 88%, widget 83%, show 74%, whose 67%, expr 40% — the in-sample tables overstate (memorization); the clean set is the honest measure | clean-data refit |
 | CPU forward, tip body (19 q) | ~27–39 s per body (~1.4–2.0 s/question, batched) | run log |
 | CPU forward, distilled 12-layer (19 q) | **~23 s cold / ~18 s warm (−43%, measured 2026-12-11: 39.9 → 22.8 s), 19/19 served, compiled** — deployed, clean-set + threshold refit pending | run log |
-| CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched) | run log |
+| CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched — an earlier build) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
 | NPU, encoder-split experiment | **27.4 s steady state (parity with the batched CPU), worst 9.6 logits drift, 2/19 flips** — strictly dominated, closed | run log + buildlog |
@@ -324,7 +324,7 @@ argmax 39% -> 63-79% over four fine-tune rounds, the optimum at 1093 pairs.
 | measure | hybrid (local Jev) | all-cloud Jev |
 |---|---|---|
 | E2E (the showcase samples, median) | 321 s (59–459 s) | 28 s (5–75 s) |
-| median elapsed (40 real generations) | 67 s (1–270 s) | ~18 s (early-record average) |
+| median elapsed (the campaign bodies) | the tool bodies 35 s / the showcase 321 s | 7 s / 28 s |
 | apps compiled & rendered | 39/40 (98%) — the risk-tier differences are presentation, not failures | the reference |
 | input tokens / generation | 4 871 (incl. 1 280 cache-hit) | 8 174 |
 | output tokens / generation | 327 | 365 |
