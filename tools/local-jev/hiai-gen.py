@@ -443,9 +443,13 @@ def build(g, kind_idx, markers, theta=160000.0, window=64):
         return g.add(name, c, rs)
 
     x = g.data('emb', [seq, DIM])
+    # part 'b' of a split chain: its input is the hidden stream from part
+    # 'a' (already embedding-normalized) -- no embnorm. The raw-embedding
+    # input of the whole graph (or part 'a') does normalize.
     x = g.layernorm('embnorm', x, t['encoder.embeddings.norm.weight'])
 
-    for i in range(g.nlayers):
+    lo, hi = lrange if lrange else (0, g.nlayers)
+    for i in range(lo, hi):
         p = 'encoder.layers.%d.' % i
         local = (i % 3) != 0
         res = x
@@ -742,7 +746,7 @@ def build_transposed(g, kind_idx, markers, theta=160000.0, window=64, stop=None)
     return s
 
 
-def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=None):
+def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=None, lrange=None, part=None):
     """The fixed-shape batched graph for the E2E serving path.
 
     One graph, one compile: `batch` question slots, each padded to the fixed
@@ -788,7 +792,10 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=No
     # three inputs (the engine feeds exactly three buffers); consumed by the
     # type Add below, or by the tap's zero-consumption when truncated above it.
     tadd = g.data('tadd', [rows, DIM])
-    x = g.layernorm('embnorm', x, t['encoder.embeddings.norm.weight'])
+    # part 'b' of a split chain: its input is the hidden stream from part
+    # 'a' (already embedding-normalized) -- no embnorm.
+    if part != 'b':
+        x = g.layernorm('embnorm', x, t['encoder.embeddings.norm.weight'])
 
     def masked_attention(tag, h, Wqkv_name, Wo_name, local, q_scale):
         """Per-head attention over [B*seq, ...] rows; scores as [B, S, S]."""
@@ -827,7 +834,8 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=No
         cat = g.concatd(tag + '_cat', heads, 1)
         return g.wmm(tag + '_wo', cat, t[Wo_name], free_key=Wo_name)
 
-    for i in range(g.nlayers):
+    lo, hi = lrange if lrange else (0, g.nlayers)
+    for i in range(lo, hi):
         p = 'encoder.layers.%d.' % i
         local = (i % 3) != 0
         res = x
@@ -850,6 +858,16 @@ def build_batched(g, batch, theta=160000.0, window=64, dyn_inputs=False, stop=No
         x = g.add('l%d_rm' % i, res, m)
         print('layer %d ops=%d' % (i, len(g.ops)), file=sys.stderr, flush=True)
 
+    if part == 'a':
+        # The split's first half: emit the hidden stream as the output; the
+        # second graph continues from it. tadd is declared for the three-input
+        # symmetry but unconsumed here -- the runtime misbinds declared-but-
+        # unused inputs (the --tap lesson), so consume it by adding exactly
+        # zero of it.
+        zero = g.const(np.zeros((rows if isinstance(rows, int) else B * seq, DIM), np.float32), 'az_tadd', f16=False)
+        tz = g.mul('azm_tadd', 'tadd', zero)
+        g.outputs = [g.add('chainout', 'l%d_rm' % (hi - 1), tz) + ':0']
+        return x
     x = g.layernorm('final', x, t['encoder.final_norm.weight'])
     # The type embedding differs per question kind, so it arrives as a third
     # input [B*seq, DIM] the host broadcasts from the kind's vector.
@@ -1081,6 +1099,8 @@ def main():
     ap.add_argument('--no-exec', action='store_true')
     ap.add_argument('--f32', action='store_true', help='emit F32 weights (default F16)')
     ap.add_argument('--layers', type=int, default=22, help='encoder layers to emit')
+    ap.add_argument('--split', type=int, default=0, metavar='K',
+                    help='split the encoder into two chained graphs: layers [0,K) and [K,L); writes <out>-a.pb and <out>-b.pb')
     ap.add_argument('--batched', type=int, default=0, metavar='B',
                     help='emit the fixed-shape batched serving graph: B slots, seq from --seq')
     ap.add_argument('--layout', choices=['normal', 'transposed'], default='normal',
@@ -1130,6 +1150,30 @@ def main():
         # LayerNorm gamma/beta and the rope/mask tables; --f32 emits F32
         # weights everywhere (the on-device drift-isolation test).
         g.F16 = not a.f32
+        if a.split > 0:
+            # The two chained graphs: A = layers [0, K) over the raw
+            # embeddings (its output: the hidden stream); B = layers [K, L)
+            # + the final norm + the type add (its input: A's hidden). Each
+            # runs at the shallow-graph rate (the measured cliff: the
+            # 12-layer monolith runs 5-6x slower per layer than the <=6).
+            out_a = a.out.replace('.pb', '-a.pb')
+            out_b = a.out.replace('.pb', '-b.pb')
+            gA = Graph('laya', model.t, S)
+            gA.nlayers = a.layers
+            gA.F16 = not a.f32
+            build_batched(gA, a.batched, dyn_inputs=a.dyn_inputs, stop='enc',
+                          lrange=(0, a.split), part='a')
+            bufA = model_def('laya_npu_a', gA)
+            open(out_a, 'wb').write(bufA)
+            gB = Graph('laya', model.t, S)
+            gB.nlayers = a.layers
+            gB.F16 = not a.f32
+            build_batched(gB, a.batched, dyn_inputs=a.dyn_inputs, stop='enc',
+                          lrange=(a.split, a.layers), part='b')
+            bufB = model_def('laya_npu_b', gB)
+            open(out_b, 'wb').write(bufB)
+            print('split wrote %s and %s (layers [0,%d) + [%d,%d))' % (out_a, out_b, a.split, a.split, a.layers))
+            return
         x = build_batched(g, a.batched, dyn_inputs=a.dyn_inputs, stop=a.stop)
         if a.tap:
             # Truncate AT the tap (the runtime rejects graphs with declared

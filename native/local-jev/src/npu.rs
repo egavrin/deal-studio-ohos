@@ -286,19 +286,33 @@ impl NpuForward {
         if pmask.len() != self.batch * self.seq * self.seq {
             return None;
         }
+        // The per-invocation profile (noted to the buildlog): the run() wall
+        // time and the readback, so the op-overhead-vs-compute split of the
+        // 13 s call is measurable on device.
+        let log = std::path::PathBuf::from("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
+        let t0 = std::time::Instant::now();
         unsafe {
             let dsts = [(self.buf_data)(self.inputs[0]), (self.buf_data)(self.inputs[1]), (self.buf_data)(self.inputs[2])];
             core::ptr::copy_nonoverlapping(emb.as_ptr(), dsts[0] as *mut f32, emb.len());
             core::ptr::copy_nonoverlapping(pmask.as_ptr(), dsts[1] as *mut f32, pmask.len());
             core::ptr::copy_nonoverlapping(tadd.as_ptr(), dsts[2] as *mut f32, tadd.len());
+            let feed_ms = t0.elapsed().as_millis();
             let mut tin = [self.inputs[0], self.inputs[1], self.inputs[2]];
             let mut tout = [self.output];
+            let t1 = std::time::Instant::now();
             if (self.run)(self.mgr, tin.as_mut_ptr(), tin.len() as i32, tout.as_mut_ptr(), 1) != HIAI_OK {
                 return None;
             }
+            let run_ms = t1.elapsed().as_millis();
             let out_ptr = (self.buf_data)(self.output) as *const f32;
             let n = bs * self.dim;
-            Some(core::slice::from_raw_parts(out_ptr, n).to_vec())
+            let out = core::slice::from_raw_parts(out_ptr, n).to_vec();
+            let t2 = std::time::Instant::now();
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+                use std::io::Write;
+                let _ = writeln!(f, "run feed_ms={} run_ms={} read_ms={} rows={}", feed_ms, run_ms, t2.elapsed().as_millis(), bs);
+            }
+            Some(out)
         }
     }
 }

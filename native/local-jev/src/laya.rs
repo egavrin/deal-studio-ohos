@@ -887,7 +887,28 @@ groups += 1;
                 // its build (persisted: a later cold start restores it).
                 let npu = self.take_bucket(idx).or_else(|| self.compile_bucket(idx));
                 if let Some(npu) = npu {
-                    let hidden = self.npu_group_forward(&npu, group);
+                    // The split-chain mode: exactly two registered buckets of
+                    // the same shape are the A/B halves of a --split graph
+                    // (each runs at the shallow-graph rate; the 12-layer
+                    // monolith pays a measured 5-6x per-layer cliff). A
+                    // consumes the embeddings, B continues from A's hidden.
+                    let chain_b = if self.npu_specs.len() == 2
+                        && self.npu_specs[0].1 == self.npu_specs[1].1
+                        && self.npu_specs[0].2 == self.npu_specs[1].2
+                        && idx == 0
+                    {
+                        self.take_bucket(1).or_else(|| self.compile_bucket(1))
+                    } else {
+                        None
+                    };
+                    let hidden = match chain_b {
+                        Some(npu_b) => {
+                            let out = self.npu_group_forward_split(&npu, &npu_b, group);
+                            self.put_bucket(1, npu_b);
+                            out
+                        }
+                        None => self.npu_group_forward(&npu, group),
+                    };
                     let (s, d) = (self.npu_specs[idx].2, npu.dim);
                     self.put_bucket(idx, npu);
                     if let Some(hidden) = hidden {
@@ -1014,6 +1035,51 @@ groups += 1;
         if let Some(slot) = guard.get_mut(idx) {
             *slot = Some(npu);
         }
+    }
+
+    /// The two-graph chain: A (layers [0,K)) over the raw embeddings, B
+    /// (layers [K,L) + the final norm + the type add) over A's hidden stream.
+    /// The pmask applies to both; tadd is consumed by B only (A declares it
+    /// for the three-input symmetry, unused).
+    fn npu_group_forward_split(
+        &self,
+        npu_a: &crate::npu::NpuForward,
+        npu_b: &crate::npu::NpuForward,
+        group: &[PreparedQuestion<'_>],
+    ) -> Option<Vec<f32>> {
+        let (b, s, dim) = (npu_a.batch, npu_a.seq, npu_a.dim);
+        let bs = b * s;
+        let mut emb = vec![0f32; bs * dim];
+        let mut tadd = vec![0f32; bs * dim];
+        let mut pmask = vec![-1e4f32; b * s * s];
+        for (slot, question) in group.iter().enumerate() {
+            let len = question.ids.len().min(s);
+            if len == 0 {
+                continue;
+            }
+            let rows = self.encoder.embed_rows(&question.ids).ok()?;
+            let base = slot * s;
+            emb[base * dim..(base + len) * dim].copy_from_slice(&rows[..len * dim]);
+            let kind = self
+                .type_embedding
+                .i(question.kind_index() as usize)
+                .ok()?
+                .to_vec1::<f32>()
+                .ok()?;
+            for i in 0..len {
+                for (d, v) in kind.iter().enumerate() {
+                    tadd[(base + i) * dim + d] = *v;
+                }
+            }
+            for i in 0..len {
+                let row = slot * s * s + i * s;
+                for j in 0..len {
+                    pmask[row + j] = 0.0;
+                }
+            }
+        }
+        let h1 = npu_a.forward(&emb, &pmask, &tadd)?;
+        npu_b.forward(&h1, &pmask, &tadd)
     }
 
     fn npu_group_forward(&self, npu: &crate::npu::NpuForward, group: &[PreparedQuestion<'_>]) -> Option<Vec<f32>> {

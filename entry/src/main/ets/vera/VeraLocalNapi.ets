@@ -28,8 +28,9 @@ let graphRegistered = false
 
 /** The serving buckets, smallest first; a group takes the first that fits. */
 const NPU_BUCKETS: [string, number, number][] = [
-  ['hiai-graph-192.pb', 1, 192]
-]
+  ['hiai-graph-192-a.pb', 1, 192],
+  ['hiai-graph-192-b.pb', 1, 192],
+  ]  // the split-chain registration (kept; the rawfile graphs are absent in the default build)
 
 async function registerNpuGraph(context: Context): Promise<void> {
   if (graphRegistered) {

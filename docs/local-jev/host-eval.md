@@ -1349,8 +1349,8 @@ numbers (the same sampler, n=3, same-protocol):
 
 ```text
                                   CPU in the Jev call      RAM
-the distill-CPU (measured):       ~6.0 cores (peak 7.8)    ~800 MB peak RSS / ~725 MB resident
-the F32-NPU (measured):           ~2.9 cores (peak 3.7)    B=8: 3.26 GB held; B=1+release 0.78 GB steady
+the distill-CPU (measured):       ~600% (peak 780%)         ~800 MB peak RSS / ~725 MB resident
+the F32-NPU (measured):           ~290% (peak ~370%)        B=8: 3.26 GB held; B=1+release 0.78 GB steady
 the ft10-CPU (the historical):    6.9 cores (688%)         ~811 MB peak / ~687 MB resident
 ```
 
@@ -1360,3 +1360,50 @@ the win is the TIME (22.2 vs 37.6 s → ~38% fewer core-seconds). The
 NPU does halve it (~2.9 cores — the encoder offloaded). The 688% (the
 22-layer) stands as measured; the 380% is replaced everywhere by the
 measured ~6.0.
+
+## The layer cliff and the split-chain prototype (2026-12-17, the evening's exploration)
+
+Probing the NPU's per-invocation cost (the run-ms noted to the buildlog by
+a patched `forward`) found the hidden structure of the 13 s call:
+
+```text
+the per-192-row invocation (F32, B=1):
+ 2 layers:   17 ms   ( 8.5 ms/layer)    373 ops
+ 6 layers:   58 ms   ( 9.7 ms/layer)   1105 ops
+12 layers:  620 ms   (51.7 ms/layer)   2197 ops   <- a 5-6x cliff
+```
+
+The NPU runs shallow graphs at ~250 GFLOPS effective and deep graphs at
+~42 — the old "~4× the CPU" claim was measured on a 2-layer raw forward;
+the 12-layer monolith never got that rate. 19 invocations × 620 ms is the
+whole 11.8 s of NPU time in the 13.0 s call.
+
+**The split-chain prototype** (the generator's `--split K`: two chained
+graphs — A = layers [0,K) over the embeddings, B = [K,L) + the final norm
++ the type add; the engine serves A then B, the hidden stream handed
+between them):
+
+- **Offline: exact** (max|Δ| 0.000008 vs the reference — after fixing
+  B to skip the embedding norm on its input and A to zero-consume the
+  unused `tadd`; both lessons already in the generator's tap code).
+- **On device: the speed and RAM potential are real** — the profiled
+  halves run ~60 ms (the chain's NPU time ~2.3 s), one measured call
+  9.59 s (−27%), the RAM peak 0.7–1.09 GB (the monolith's 1.86) —
+  **but the answers' confidences are wrong and non-deterministic
+  (0.52–0.65 across runs, vs the CPU's 0.855), on the first call
+  already.** The leading suspect: two HiAI model managers in one process
+  interfering through the runtime's process-global state (the monolith
+  — one manager — is exact and deterministic). The per-call double
+  restore (the release design) also eats the NPU gain on most runs
+  (~13 s).
+
+**The open items** for the next session: the two-manager interference
+(test: one manager, two models via InitWeights/UpdateWeight? or the
+A-then-B in ONE graph via the sub-graph API if the runtime has one);
+the restore cost; the S-bucket/dynamic-shape row cut (~40% of the
+compute is 192-padding on ~60-186-token questions).
+
+The deployment: the distill-CPU (21.9 s, exact 0.855) — restored and
+verified. The chain machinery is committed (the generator's --split,
+the engine's chain serving, the per-invocation profiling) with the
+honest status: offline-exact, device-open.
