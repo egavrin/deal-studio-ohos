@@ -1133,3 +1133,53 @@ the gap:                  ~5.4× (the call) / ~4.9× E2E
 All four decks' comparison tables rebuilt with this; the distill (23.0 s,
 −41%) referenced only in the lever table via a pointer row. The README's
 comparison the same. The sweep: zero across everything.
+
+## The 27 s mystery solved: it was the stale NPU graph, not the CPU (2026-12-17)
+
+The full run-log timeline (every tip-body local-decision call, all eras)
+settles why the same 19-question body measured 27 s then and 37.6/39.2 s
+now — and the host-eval's own record held the answer:
+
+```text
+11-28:                    93–97 s   the pre-batching CPU
+11-30 17:03 → 12-04 00:30: 26–27.5 s  ← the STALE NPU PATH (see below)
+12-04 00:35 → 12-04 18:16:  31 → 35.8 s  the transition (the closure window)
+12-07 onward:             37.6–41.4 s  the PURE CPU (stable, n = dozens)
+12-11 onward:             22–23 s     the distill-12
+```
+
+**The 27 s era was the NPU path.** The host-eval (the pinning entry,
+2026-11-30) already documented it: "a stale pre-fix NPU graph had
+re-landed on the phone, so the evening's 26–27 s tip generations were
+the **NPU path**." The graph (a pre-fix hiai-graph-192 build) sat in
+the working tree's rawfile and re-landed on every deploy — the known
+A/B trap. The engine's NPU buckets served the tip body (it fits the
+8×192 bucket), the records show backend=local-decision (the NPU is
+inside the engine), and the time was the NPU's compiled-graph serving.
+**The pure batched CPU path was never 27 s.** The closure's own
+parenthetical "(the CPU path is 27 s)" misattributed the 00:25–00:30
+runs — which were still the NPU graph. When the closure removed the
+graph from the tree (12-04), the builds stopped re-landing it, and the
+pure CPU settled at 37.6–40.3 s — what every measurement since
+confirms.
+
+**The cloud's "~3 s → 7.2 s" is a question-count artifact, not a
+slowdown**: the ~3 s era's cloud calls answered 10–18 questions per
+call (the hybrid mode's cloud part: expr + the unanswered); the fresh
+7.2 s runs answer all 22 questions (the cloud-only mode). Per question:
+the old ~0.19 s/q, the fresh 0.15–0.33 s/q — the network variance
+dominates, the service did not slow.
+
+**The implications:**
+1. The honest CPU baseline: 37.6 s warm / 39.2 s cold (n=3, stable) —
+   the number every current deck carries.
+2. The distill's −41% is against the honest CPU baseline.
+3. The 12-03/04-era quality numbers (the 74% clean agreement) were
+   measured WITH the stale NPU graph's drift in the serving path — the
+   current pure-CPU quality may be better than recorded. Worth re-
+   measuring the clean set on the pure CPU before quoting 74% as the
+   current quality.
+4. The stale graph's 27 s is a datapoint the F16-drift closure
+   overshadows: an NPU-path ~1.4× over the pure CPU existed, but was
+   closed on the drift (9.6 logits), and a pre-fix graph's drift is
+   uncharacterized — not a shippable path.
