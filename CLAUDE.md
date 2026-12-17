@@ -245,4 +245,4 @@ This project produces measurement decks and docs whose numbers carry decisions. 
 
 4. **Comparison scope**: the analysis pages (before the lever table) compare the NON-DISTILLED baseline with the cloud; optimizations (the distill, the prefix) appear only in the lever table. The honest CPU baseline is 39.2/37.6 s (n=3, 2026-12-17); the 27 s historical figure was the stale-NPU-graph path, never the pure CPU.
 
-5. **The NPU graph trap**: never leave `hiai-graph-*.pb` in `entry/src/main/resources/rawfile/` — it re-lands on every deploy and silently changes what's measured. Remove before any rebuild.
+5. **The NPU graph traps (two, both measured to have silently corrupted results)**: never leave `hiai-graph-*.pb` in `entry/src/main/resources/rawfile/` (it re-lands on every deploy). AND any graph swap must clear `filesDir`'s `hiai-graph-*.compiled` + `*.buildlog` — the engine restores the compiled cache by NAME on every cold start and silently executes the OLD model (this faked the entire NPU "drift" closure and the 27 s baseline).

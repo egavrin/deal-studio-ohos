@@ -135,7 +135,9 @@ HEADS, DIM, HDIM = 12, 768, 64
 
 class Graph:
     nlayers = 22
-    def __init__(self, name, weights, seq):
+    def __init__(self, name, weights, seq, nlayers=None):
+        if nlayers is not None:
+            self.nlayers = nlayers
         self.name = name
         self.t = weights
         self.seq = seq
@@ -443,7 +445,7 @@ def build(g, kind_idx, markers, theta=160000.0, window=64):
     x = g.data('emb', [seq, DIM])
     x = g.layernorm('embnorm', x, t['encoder.embeddings.norm.weight'])
 
-    for i in range(22):
+    for i in range(g.nlayers):
         p = 'encoder.layers.%d.' % i
         local = (i % 3) != 0
         res = x

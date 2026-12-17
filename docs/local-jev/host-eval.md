@@ -1212,3 +1212,47 @@ All four decks' NPU rows and texts corrected: "22.1 s (1.7× faster —
 NOT parity)" with the drift description and the closure reasoning. The
 sweep and the NPU-claim verification: CLEAN. The distill-12 restored
 and verified (q=19 a=19, 22.1 s).
+
+## THE NPU RE-OPENED: the drift was the stale compiled-graph cache (2026-12-17 evening)
+
+Working the NPU quality+speed as requested, a measurement contradiction
+led to the root cause: **the ".compiled" cache beside the graph does not
+invalidate when the .pb changes** — the engine restores
+`hiai-graph-192.compiled` by name on every cold start. Every NPU
+measurement in this session before the cache was cleared (and plausibly
+the original "9.6 logits, 2/19 flips" closure) ran a STALE compiled
+graph, not the graph in the deploy. The trap: the same class as the
+stale-graph re-landing that faked the 27 s baseline.
+
+**The corrected measurements** (the cache cleared, the fresh compile,
+n=3 each, all same-protocol):
+
+```text
+the D12-CPU (the deployed):        warm 22.2 s (n=3)   19/19 correct
+the D12-NPU (F32 12-layer graph):  warm 13.1 s (n=3)   19/19 IDENTICAL, conf Δ ≤ 0.020
+the D12-NPU (F16 12-layer graph):  warm 13.0 s (n=3)   19/19 IDENTICAL, conf Δ ≤ 0.002
+the FT10-CPU (the 22-layer base):  warm 37.6 s (n=3)
+```
+
+**The accumulated result: the distillation + the NPU = 13.0 s vs the
+22-layer CPU baseline 37.6 s = −65%**, with the answers 19/19 identical
+and the confidences within 0.002 (F16). The F16 graph (142 MB) is the
+deployment choice (the F32 262 MB buys nothing — the answers match). The
+graph's offline definition: exact (0.0000 vs the reference pre-head; the
+earlier "100× divergence" was the check's stage mismatch — comparing the
+pre-head graph output against the post-head reference).
+
+The earlier closure's findings, re-attributed:
+- The "F16 encoder drift compounding over 22 layers" → **an artifact of
+  the stale cache**; the fresh F16 and F32 executions are both
+  answer-identical to the CPU.
+- The "9.6 logits, 2/19 flips" → measured against unknown cache state;
+  the current drift: ≤ 0.002 confidence.
+- The NPU speed floor ~22 s regardless of the layer count → also the
+  stale-cache artifact (the cached 22-layer graph ran for every variant);
+  the fresh 12-layer graph: 13.0 s.
+
+**The graph-loading trap is now a THIRD A/B trap** (after the stale
+graph re-landing and the runtime namespace): any graph swap must clear
+both `hiai-graph-192.compiled` AND `hiai-graph-192.buildlog` in
+filesDir, or the device silently executes the old compiled model.
