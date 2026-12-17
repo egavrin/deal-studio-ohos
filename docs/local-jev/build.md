@@ -95,20 +95,22 @@ build (~2-3 s) and init (~4-7 s); a failed compile or forward falls back to
 candle, and a `<graph>.buildlog` beside the graph records the C status of
 every stage, so which path ran is written down, not inferred.
 
-**Serving status (2026-12-17 evening): CLOSED on quality — re-verified
+**Serving status (2026-12-17 evening): OPEN — the F32 graph, verified
 with a buildlog-proven fresh compile.** The engine restores `hiai-graph-192.compiled` BY
 NAME on every cold start; the 12-04 experiment silently executed a stale
 compiled model, not the graph it thought it was testing (the same trap
 class as the stale-graph re-landing that faked the 27 s CPU baseline).
-Re-measured with the compile proven fresh by the buildlog (`plain
-build ok (142035532 bytes)`): **13.9 s warm but the answers drift**
-(the early-index picks, the confidences 0.61-0.83 vs the CPU's 0.85) —
-the F16 drift is real; the morning's "re-opening" was itself a
-stale-cache artifact (the trap cuts both ways). The memory (measured):
-the runtime holds 3.65 GB at B=8 / 2.2 GB at B=1 (the same speed); a
-release-on-call-end design returns the steady state to 0.78 GB with a
-1.9 GB transient. A fresh compile is proven ONLY by the buildlog's
-`plain build ok` line — `rm -f` succeeding is not evidence.
+The user's inference tested: the stale cache that produced the
+morning's 19/19 was the F32 graph's compiled form. Deployed with the
+buildlog proof (`plain build ok (262399684 bytes)`): **13.0 s warm,
+the answers 19/19 exact — the confidences matching the CPU's**. The
+F16 drifts (buildlog-proven fresh); the runtime honors F32 — the old
+"casts to F16" was a stale-cache tautology. The memory: the F32 at B=8
+holds 3.26 GB; the B=1 + release design (the engine's group cap + the
+NpuForward Drop teardown) gives 0.73-0.78 GB steady with a 1.86 GB
+call transient at 16.9-17.8 s per call. A fresh compile is proven ONLY
+by the buildlog's `plain build ok` line — `rm -f` succeeding is not
+evidence.
 
 ## Build history (the 11-23/24 bring-up log — read as history)
 

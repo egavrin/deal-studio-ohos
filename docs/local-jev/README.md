@@ -16,12 +16,12 @@ footprint from 1.64/1.52 GB to **~811 MB peak / ~687 MB resident**. The model be
 held-out clean argmax 39% → 63-79%, `asked`/`steps`/`written` at 100% clean,
 `theme` 90%); the deploy decisions are made on the clean-test-set instrument
 (records made after each model's training — the in-sample splits lie once the
-models memorize). The NPU is **CLOSED on quality (re-verified 2026-12-17
-evening)**: the fresh-compiled 12-layer F16 graph (the compile proven by the
-buildlog) runs 13.9 s — 1.6× the distill-CPU — but its answers drift (the
-early-index picks, the confidences 0.61–0.83 vs the CPU's 0.85). The morning's
-"re-opening" was itself a stale-cache artifact (the trap cuts both ways);
-see §3 and `host-eval.md`
+models memorize). The NPU is **OPEN — the F32 graph (2026-12-17, verified
+end-to-end)**: the freshly compiled 12-layer F32 graph (the buildlog's
+proof) runs 13.0 s with **the answers 19/19 exact** — the confidences
+matching the CPU's. The F16 drifts (the runtime honors F32; the old
+"casts to F16" was a stale-cache tautology); the RAM is managed by the
+B=1 + release design (0.78 GB steady). See §3 and `host-eval.md`
 F16 compounds over 22 layers even with an exact CPU tail). The dataset is at
 ~1500 pairs; the data and depth increments beyond 1093 pairs are measured
 flat.
@@ -126,7 +126,7 @@ in-sample refit claimed `expr` 66% while fresh data read 28-45%).
 **On-device: the tip body went 4/19 → 15/15 (the campaign) → 19/19 (the
 current serving, all types except expr).**
 
-## 3. The NPU — closed on quality (the re-verified state)
+## 3. The NPU — open: the F32 graph, verified (the F16 rejected)
 
 A HiAI C-API graph for the model (`hiai-gen.py --batched 8 --seq 192`) was
 built, debugged, and closed by measurement. Two real platform bugs were
@@ -142,29 +142,32 @@ add → head layers) drifting 0.05 and compounding at 22 layers. F32 weight
 storage and the FP32 precision-mode build option are bit-identical no-ops
 on device — the NPU casts every Const to native F16.
 
-**The re-verification (2026-12-17 evening)**: the morning's "re-opening"
-was itself a stale-cache artifact — its "19/19 identical" runs were
-measured against a stale compiled graph (the user's catch). Re-measured
-with the compile **proven fresh by the buildlog** (`plain build ok
-(142035532 bytes)`): the 12-layer F16 graph runs **13.9 s warm but the
-answers drift** — the early-index picks ('added' over 'asked'), the
-confidences 0.61–0.83 vs the CPU's 0.85. **The drift is real; the NPU
-is closed on quality** (as the original closure concluded — the offline
-graph definition is exact at 0.001, the F16 rounding; the drift is the
-device's F16 execution).
+**The artifact found (2026-12-17 evening — the user's inference
+tested)**: "if a stale cache produced 19/19, an artifact exists that
+produces 19/19." It does: **the F32-12L graph**, freshly compiled with
+the buildlog proof (`plain build ok (262399684 bytes)`) — **19/19
+answers exact, the confidences matching the CPU's, 13.0 s warm** (n=3).
+The morning's "re-opening" had served this graph's compiled cache and
+misattributed the result to the F16. The F16, buildlog-proven fresh,
+drifts (the early-index picks, the confidences 0.61–0.83); the runtime
+honors F32 — the old "casts every Const to F16" claim was a stale-cache
+tautology.
 
-The memory work (measured the same evening, per request): the runtime's
-footprint is batch-scaled — B=8 holds 3.65 GB, B=2 2.44 GB, B=1 2.2 GB
-(the same speed at every B); a release-on-call-end design (the manager
-teardown after each body) returns the steady state to **0.78 GB** (the
-CPU path's level) with a 1.9 GB transient during the call and a ~0.5 s
-restore cost — real engineering **if the quality ever passes**. The
-distill-CPU (22.2 s, exact) is the deployment, restored and verified.
+The memory (measured the same evening, now load-bearing): the runtime's
+footprint is batch-scaled — the F32 at B=8 holds 3.26 GB; **the B=1 +
+release-on-call-end design** (the manager teardown in the NpuForward
+Drop after each body) returns the steady state to **0.73–0.78 GB — the
+CPU path's level** — with a 1.86 GB transient during the call and a
+~1–2 s restore per body: **16.9–17.8 s per call, the answers exact**.
+The B=8 hold is faster (13.0 s) but keeps 3.26 GB. The distill-CPU
+(22.2 s, exact, 0.78 GB) stays the deployed default; the F32-NPU is
+the validated toggle.
 
 The trap rule, hardened: a fresh compile is proven ONLY by the
 buildlog's `plain build ok (bytes)` line — `rm -f` succeeding is not
 evidence. The compiled-cache trap corrupts in BOTH directions: it fed
-the 27 s baseline fake AND the invalid "re-opening".
+the 27 s baseline fake, the invalid "closed" attribution, AND the
+morning's misattributed "re-opening".
 rejected by the compiler (build status 1, with and without
 `DynamicShapeConfig`). What would reopen it: an FP32-honoring precision
 mode that actually applies, or an F16 within the calibration margin — both
@@ -181,7 +184,7 @@ OS-team questions.
 | CPU forward, heavy bodies | grows with the sequence length (a 26 q body ~80 s; the 11-28 era measured 5.8–6.0 s/q unbatched — an earlier build) | run log |
 | per-token cost | ~33 ms/token | estimated from the token-budget arithmetic, not a direct measurement |
 | model load | ~5 s once per process | doc + spike timings |
-| NPU, 12-layer F16 graph (the compile buildlog-verified) | **13.9 s warm, but the answers drift** (early-index picks, the confidences 0.61–0.83 vs the CPU's 0.85) — closed on quality; the RAM: B=8 3.65 GB held / B=1 2.2 GB / 0.78 GB steady with the release design | run log + buildlog |
+| NPU, 12-layer F32 graph (the compile buildlog-verified) | **13.0 s warm, the answers 19/19 exact** (the confidences matching the CPU) — OPEN; the RAM: B=8 3.26 GB held, or B=1+release 0.78 GB steady + a 1.86 GB call transient (16.9–17.8 s) | run log + buildlog |
 | NPU, single-question groups | 4–5× slower than candle (padding to the fixed 8×192 bucket) | spike logs |
 | NPU numerics | encoder exact; tail drift 0.05/2-layer model, compounding to margin collapse at 22; F32 weights & FP32 mode are no-ops | tap graphs + buildlog |
 | chunked serving | a 35-question body rejects with `call_token_budget` (0 served); the same body in chunks serves 13/35 (host, 576 s); on the phone a 56-question body served 18/56 in 859 s where the whole body would have rejected | run log + host |
@@ -231,8 +234,8 @@ splits overstate once the models memorize):
 2. **The OS-team NPU questions** (the only speed lever): an FP32-honoring
    precision mode that actually applies, or an F16 compute whose drift stays
    within the calibration margin. The encoder-split experiment closed the
-   from-our-side options: the fresh 12-layer F16 graph delivers 13.9 s but
-   the answers drift (re-verified) — the NPU is closed on quality at this
+   from-our-side options: the fresh 12-layer F32 graph delivers 13.0 s with
+   the answers exact — the NPU is a verified 1.7× lever on top of the distillation at this
    architecture.
 3. **The volume gamble** (~2200+ pairs, measured flat so far at every
    increment beyond 1093): the one proven breakthrough came at the 527→1093

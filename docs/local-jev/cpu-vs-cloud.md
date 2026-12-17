@@ -4,8 +4,8 @@
 > era-specific; the honest current baselines: the 22-layer CPU 37.6/39.2 s warm/cold n=3, the
 > distill-12 22.2/23.0 s — see `README.md` §10 and `host-eval.md`). The prefix-state
 > and fused-kernel levers are measured and closed; the distillation is deployed; and the
-> NPU is CLOSED on quality (re-verified with a buildlog-proven fresh compile: 13.9 s but
-> the answers drift — the morning's "re-opening" was itself a stale-cache artifact).
+> NPU is OPEN — the F32 graph verified with a buildlog-proven fresh compile: 13.0 s, the
+> answers 19/19 exact (the F16 drifts; the morning's "re-opening" served this graph's cache).
 
 Same bodies, same input, same machine, for both sides. This file **replaces** an earlier
 version whose table was not apples-to-apples; the corrections are listed at the end.
