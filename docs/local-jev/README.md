@@ -305,8 +305,8 @@ same prompt, same body, hybrid vs all-cloud.
 
 | metric | local Jev | cloud Jev |
 |---|---|---|
-| the Jev call, one body (~19 q) | the distill-12: **23.0 s (n=3 re-measured, −41%)**; the 22-layer: 39.2/37.6 s (n=3) | ~3.6 s median (0.19 s/q, the campaign) |
-| E2E generation (the tool bodies) | median 35 s (8–139 s, the campaign) | median 7 s (3–12 s) |
+| the Jev call, one body (~19 q) | **39.2 s cold / 37.6 s warm (n=3, the 22-layer ft10)** | 7.2 s median (n=3 fresh: 3.8–7.5) |
+| E2E generation (the same prompt) | 56.9 / 55.5 s (n=3, the ft10) | 11.5 s median (6.5–14.9, n=3 fresh) |
 | the gap | ~6x batched / ~15x mixed | — |
 | where the time goes | 92% the 22-layer encoder (the measured CPU ceiling) | network + cloud inference |
 

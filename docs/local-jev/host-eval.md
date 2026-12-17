@@ -1114,3 +1114,22 @@ re-measured →", the distill "23.0 s (−41%, n=3-stable)", the
 accumulated lines "39.2 × 0.59 → 23.0", the era notes stating the
 re-measurement). The distill-12 deployment restored after the ft10
 measurement. The full audit: all four decks CLEAN.
+
+## The comparison rebuilt correctly: the 22-layer local vs the fresh cloud (2026-12-17)
+
+The comparison pages (before the lever table) compare the **non-distilled
+22-layer local model with the cloud** — the distill belongs only in the
+lever table. The cloud mode re-run fresh (n=3, the same protocol, the
+same session) so both sides are same-conditions:
+
+```text
+                          local Jev (the 22-layer)         cloud Jev (fresh n=3)
+the Jev call, one body:   39.2 s cold / 37.6 s warm        7.2 s median (3.8–7.5)
+E2E, the same prompt:     56.9 / 55.5 s                     11.5 s median (6.5–14.9)
+tokens in/out:            4,871 / 327                       8,174 / 365
+the gap:                  ~5.4× (the call) / ~4.9× E2E
+```
+
+All four decks' comparison tables rebuilt with this; the distill (23.0 s,
+−41%) referenced only in the lever table via a pointer row. The README's
+comparison the same. The sweep: zero across everything.
