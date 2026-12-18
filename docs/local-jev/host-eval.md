@@ -1567,3 +1567,60 @@ speed 14.4 s (release) / 13.7 s (hold) -- the slow-correct mode is the
 only correct mode; RAM 0.77 GB steady / 1.86 GB transient (release) --
 the lifecycle; CPU ~2.2 cores/generation -- the runtime's polling.
 Every lever measured, every limit attributed.
+
+## THE MATE 90 PRO MAX (Kirin 9050 Pro): the local NPU beats the cloud (2026-12-18)
+
+The new device (CMM-AL10, 16 cores: 2×1.75 + 8×2.2 + 4×2.7 + 2×3.1
+GHz, 15.7 GB RAM) with the same app, bundle, graph and cloud
+configuration as the Mate 80 campaign. All same-protocol, n=3, the
+tip body:
+
+```text
+                     the Mate 80          the Mate 90         the ratio
+the CPU Jev call:    22.2 s               12.8-13.5 s         1.7x   (confs 0.855 EXACT -- identical to the 80's CPU)
+the NPU Jev call:    14.4 s (B=1)         2.5-2.7 s (B=1)     5.6x
+                     (34 ms/invocation -- 18x the 80's per-invocation rate)
+the NPU, B=8:        13.0 s (hold)        3.2-3.5 s           (slower than the 90's B=1; the confs closer: 0.845)
+the cloud Jev call:  7.2 s                3.3 s               2.2x
+the E2E:  NPU        25-38 s              9.7-11.4 s
+          CPU        31-33 s              19.7-23.7 s
+          cloud      11.5 s               5.3-6.2 s
+the RAM:   NPU       0.78/1.86 GB         ~0.82/0.86 GB (the release design)
+           CPU       ~0.78 GB             ~0.74 GB
+           cloud     ~0.36 GB             ~0.36 GB
+```
+
+**THE MILESTONE: the local NPU (2.5 s) beats the cloud Jev (3.3 s) on
+the call -- the first device where local > cloud on speed.** The E2E
+still favours the cloud (5.3 vs 9.7 s) for the structural reason: the
+local Jev is an inserted serial stage while the cloud's Jev rides the
+calls that happen anyway; the local mode's value remains the token
+savings, offline capability and privacy, now without the speed
+penalty on the call.
+
+**The 90's NPU numerics -- a new regime.** The 12-layer F32 graph
+runs in the FAST mode (34 ms/invocation; the 80's fast-broken
+boundary does not cap it), deterministically (the double-run probe:
+identical outputs), but NOT exactly: the output differs from the
+offline truth by ~0.2% (the head4 deltas 0.03-0.13), the confidences
+0.83 vs the CPU's 0.855. **The picks hold** (19/19 on the tip body);
+the drift is small and uniform-ish rather than flipping. The broader
+corpus check was blocked by the cloud plan model's routing (every
+non-tip prompt routed to the single-gate simple path this session --
+the plan-sampling variance, not a device issue); the corpus verdict
+is provisional on the tip body. The B=8 halves the conf drift
+(0.845) at a 0.7-1 s call cost -- the accuracy-leaning option.
+
+The B=8 vs B=1 on the 90: 3 invocations at 188 ms/1536 rows vs 19 at
+34 ms/192 rows -- the NPU time similar (0.56 vs 0.65 s), the B=8's
+bigger buffers and head cost the difference.
+
+**The optimization implications of the new chip:**
+- The CPU path: 1.7x for free (the same binary); the candle rate now
+  ~13 s -- the closed levers (the fused kernel's neutrality, the
+  prefix's quality) were measured on the 80's rate and stand.
+- The NPU path: the speed question is ANSWERED (2.5 s; the boundary
+  no longer binds); the open question moved to QUALITY: the small
+  drift vs the 80's slow-mode exactness. A quality-critical
+  deployment should verify the corpus (the deterministic instrument
+  or repeated runs), and the B=8 offers the halved-drift option.
