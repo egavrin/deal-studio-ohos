@@ -1503,3 +1503,38 @@ while the archive actually carried the Rust-mangled name. The
 
 The deployment: the distill-CPU (22.5 s, conf 0.855) -- restored and
 verified. The NPU toggle now carries the lifecycle-release design.
+
+## The lean two-arm A/B: the restore costs 0.7 s, not 4-5 (2026-12-18, the instrumentation correction)
+
+The clean comparison the record demanded: one lean build (the probes
+marker-gated and inert by default), the same app process, the same
+F32-12L-B1 graph, the hold-vs-release toggled by a filesDir marker
+(`npu-release-per-call`), n=4 per arm:
+
+```text
+the hold:     13.9 / 13.7 / 13.6 / 13.8  -> 13.7 s mean  (1.77 GB held)
+the release:  14.0 / 14.5 / 14.8 / 14.4  -> 14.4 s mean  (0.77 GB steady)
+the first call (the compile):             +~5 s
+```
+
+**The restore costs ~0.7 s.** The earlier "4-5 s" attribution -- and the
+16.9-17.8 s release-design measurements -- were contaminated by the
+debug instrumentation itself: the per-invocation buildlog writes and
+checksums cost ~3 s per call on device (they are now marker-gated:
+`npu-profile` enables them, the default path does no I/O).
+
+The corrected NPU configuration table:
+
+```text
+                                time     RAM
+the B=1 + release (lean):       14.4 s   0.77 GB steady + ~1.9 GB transient
+the B=1 + hold (lean):          13.7 s   1.77 GB held (released on background)
+the B=8 + hold:                 13.0 s   3.26 GB held
+the distill-CPU (deployed):     22.2 s   ~0.78 GB
+```
+
+The trade is 0.7 s per call vs ~1 GB of held RAM: **the release design
+is the sensible default** (the lifecycle release covers the hold's use
+case at a cost the measurements now show to be small either way). The
+NPU's honest speedup over the deployed CPU path: 1.54x (release) to
+1.62x (hold).

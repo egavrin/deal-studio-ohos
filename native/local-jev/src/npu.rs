@@ -297,14 +297,15 @@ impl NpuForward {
         if n_in == 3 && tadd.len() != bs * self.dim {
             return None;
         }
-        // The per-invocation profile (noted to the buildlog): the run() wall
-        // time and the readback, so the op-overhead-vs-compute split of the
-        // 13 s call is measurable on device. The FIRST invocation also dumps
-        // its inputs (emb, pmask, tadd) so the offline replay can compare the
-        // device's execution against the reference on the exact same input.
+        // The probes are marker-gated (filesDir: npu-profile): inert by
+        // default -- the lean serving path does no per-invocation I/O. With
+        // the marker: the run/readback ms, the output fingerprint, and (once)
+        // the input dump -- the offline-replay instrument that found the
+        // optimization boundary.
+        let probe = std::path::Path::new("/data/storage/el2/base/haps/entry/files/npu-profile").exists();
         let log = std::path::PathBuf::from("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
         let dump = std::path::Path::new("/data/storage/el2/base/haps/entry/files/npu-input-dump.bin");
-        if !dump.exists() {
+        if probe && !dump.exists() {
             let mut all = Vec::with_capacity((emb.len() + pmask.len() + tadd.len()) * 4);
             for src in [emb, pmask, tadd] {
                 for v in src {
@@ -336,7 +337,7 @@ impl NpuForward {
             // inputs and compare -- a deterministic engine must return the
             // identical output; a divergence means the runs interfere (an
             // async/race inside the runtime, not a two-manager issue).
-            let probe_again = std::path::Path::new("/data/storage/el2/base/haps/entry/files/npu-double-run").exists();
+            let probe_again = probe;
             let second_asum = if probe_again {
                 let mut tin2: Vec<_> = self.inputs.clone();
                 let mut tout2 = [self.output];
@@ -351,14 +352,15 @@ impl NpuForward {
                 -1.0
             };
             let t2 = std::time::Instant::now();
-            // the output fingerprint: the sum of |x| and the first rows' first
-            // values -- a per-invocation determinism probe (noted beside the
-            // timing; stable values across runs = a deterministic execution).
-            let asum: f32 = out.iter().map(|v| v.abs()).sum();
-            let head4 = format!("{:.4},{:.4},{:.4},{:.4}", out[0], out[self.dim], out[2 * self.dim], out[3 * self.dim]);
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
-                use std::io::Write;
-                let _ = writeln!(f, "run feed_ms={} run_ms={} read_ms={} rows={} asum={:.3} head4={} second={:.3}", feed_ms, run_ms, t2.elapsed().as_millis(), bs, asum, head4, second_asum);
+            if probe {
+                // the output fingerprint: the sum of |x| and the first rows'
+                // first values -- a per-invocation determinism probe.
+                let asum: f32 = out.iter().map(|v| v.abs()).sum();
+                let head4 = format!("{:.4},{:.4},{:.4},{:.4}", out[0], out[self.dim], out[2 * self.dim], out[3 * self.dim]);
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+                    use std::io::Write;
+                    let _ = writeln!(f, "run feed_ms={} run_ms={} read_ms={} rows={} asum={:.3} head4={} second={:.3}", feed_ms, run_ms, t2.elapsed().as_millis(), bs, asum, head4, second_asum);
+                }
             }
             Some(out)
         }

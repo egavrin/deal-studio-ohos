@@ -695,6 +695,12 @@ groups += 1;
                 started.elapsed().as_millis()
             );
         }
+        // The A/B arm toggle: with filesDir's npu-release-per-call present,
+        // the buckets drop after every call (the release design); absent,
+        // they hold until the app backgrounds (the lifecycle design).
+        if std::path::Path::new("/data/storage/el2/base/haps/entry/files/npu-release-per-call").exists() {
+            self.npu_release();
+        }
         Ok(
             json!({"answers":{},"scores":output,"local":{"status":"uncertain","reason":"laya_not_human_calibrated","model":"laya-multilingual-quantized","input_policy":if capped {"playground-upstream-token-caps"}else{"strict-no-truncation"},"truncation":truncations}}),
         )
