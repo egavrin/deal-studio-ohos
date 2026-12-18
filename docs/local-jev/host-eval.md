@@ -1668,3 +1668,36 @@ dequantification, the buffer feed and the readback, ~90 ms per
 question, invariant to the batching (the volume scales with the rows).
 **The 90's honest floor: ~2.3 s, marshaling-dominated -- an engine-side
 data-path optimization is the next lever, not an NPU one.**
+
+## THE DOUBLE-HEAD BUG: the fix is a 3.4x win — the local Jev at 0.69 s (2026-12-18, the night)
+
+Working the marshaling optimization exposed a bug, not a bottleneck:
+**the engine ran the candle head loop unconditionally after the NPU
+forward** -- for the FULL graph (whose output is already post-head)
+that meant the NPU's head output fed through the candle head AGAIN.
+The "marshaling floor" attribution was wrong: the ~1.7 s I attributed
+to the data path was the redundant double head.
+
+The fix: the graph kind is plumbed through the registration
+(`local_jev_npu_graph` gains a `full` flag; the engine skips the
+candle head for full graphs). Measured (the full+B=8, n=3):
+
+```text
+before (the double head):   2254-2361 ms
+after (the head skipped):    685-688 ms     <-- 3.4x
+the stage breakdown now:     infer 673 ms = 3 x 188 ms NPU + ~7 ms marshaling
+                             tokenize 1 ms, marker 7 ms
+the marshaling itself:       1-3 ms per group, emb_rows 0 ms
+                             (never was the problem)
+the CPU:                     18.2 core-s/gen (was 23.4 -- the head's CPU gone too)
+the E2E:                     7.4-8.4 s (was 9.1)
+the answers:                 the picks 19/19; the confs 0.843-0.845
+```
+
+**THE MILESTONE, RE-STATED: the local Jev at 0.69 s beats the cloud
+Jev (3.3 s) by 4.8x** -- and the call is now 87% pure NPU compute.
+The marshaling instrumentation stays (the per-group notes beside the
+stage timings); the earlier "the floor is the data marshaling"
+attribution in this log is superseded by this entry: the floor was
+the bug, and the honest remaining floor is the NPU compute itself
+(564 ms for 3 invocations) plus ~120 ms of engine overhead.

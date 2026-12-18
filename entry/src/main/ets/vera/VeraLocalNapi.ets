@@ -27,9 +27,9 @@ const DOMAIN = 0x0000
 let graphRegistered = false
 
 /** The serving buckets, smallest first; a group takes the first that fits. */
-const NPU_BUCKETS: [string, number, number][] = [
-  ['hiai-graph-192.pb', 8, 192],
-]  // the 12L F32 monolith (the lifecycle release design; inert without the rawfile graph)
+const NPU_BUCKETS: [string, number, number, number][] = [
+  ['hiai-graph-192.pb', 8, 192, 1],
+]  // the 12L F32 full graph (enc+head) at B=8; the 4th field: 1 = the graph carries the head
 
 async function registerNpuGraph(context: Context): Promise<void> {
   if (graphRegistered) {
@@ -57,7 +57,7 @@ async function registerNpuGraph(context: Context): Promise<void> {
         fs.writeSync(f.fd, data.buffer)
         fs.closeSync(f)
       }
-      nativeLocalJev.npuGraph(modelPath, batch, seq)
+      nativeLocalJev.npuGraph(modelPath, batch, seq, bucket[3])
       hilog.info(DOMAIN, 'VERA-JEVLOCAL', 'npu bucket registered: ' + name + ' B=' + batch + ' S=' + seq)
     }
   } catch (e) {

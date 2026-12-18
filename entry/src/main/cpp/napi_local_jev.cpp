@@ -132,8 +132,8 @@ napi_value Abi(napi_env env, napi_callback_info info)
 
 napi_value NpuGraph(napi_env env, napi_callback_info info)
 {
-    size_t argc = 3;
-    napi_value args[3];
+    size_t argc = 4;
+    napi_value args[4];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 1) {
         napi_throw_error(env, nullptr, "npuGraph requires a path");
@@ -145,14 +145,19 @@ napi_value NpuGraph(napi_env env, napi_callback_info info)
     path[len] = '\0';
     int32_t batch = 8;
     int32_t seq = 256;
+    int32_t full = 0;
     if (argc >= 3) {
         napi_get_value_int32(env, args[1], &batch);
         napi_get_value_int32(env, args[2], &seq);
     }
+    if (argc >= 4) {
+        napi_get_value_int32(env, args[3], &full);
+    }
     bool ok = true;
 #ifdef VERA_LOCAL_JEV
     ok = local_jev_npu_graph(reinterpret_cast<const uint8_t *>(path), len,
-                             static_cast<size_t>(batch), static_cast<size_t>(seq)) != 0;
+                             static_cast<size_t>(batch), static_cast<size_t>(seq),
+                             static_cast<size_t>(full)) != 0;
 #endif
     napi_value out;
     napi_get_boolean(env, ok, &out);

@@ -242,9 +242,13 @@ pub struct Engine {
     tokenizer: Tokenizer,
     config: Config,
     calibration: Option<Calibration>,
-    /// Registered NPU serving buckets (path, batch, seq), in registration
-    /// order; the group picks the smallest bucket that fits.
-    npu_specs: Vec<(String, usize, usize)>,
+    /// Registered NPU serving buckets (path, batch, seq, full), in
+    /// registration order; the group picks the smallest bucket that fits.
+    /// full: the graph carries the head layers too -- the engine skips the
+    /// candle head (the old code ran it unconditionally, double-heading the
+    /// full-graph stream: the NPU's head output fed through the candle head
+    /// again).
+    npu_specs: Vec<(String, usize, usize, bool)>,
     /// Lazily-compiled bucket instances, aligned with npu_specs. Engine is
     /// only used under its global Mutex, so RefCell is safe here.
     npu_buckets: std::cell::RefCell<Vec<Option<crate::npu::NpuForward>>>,
@@ -899,7 +903,7 @@ groups += 1;
     fn group_cap(&self) -> usize {
         self.npu_specs
             .iter()
-            .map(|(_, b, _)| *b)
+            .map(|(_, b, _, _)| *b)
             .max()
             .unwrap_or(MAX_BATCH_QUESTIONS)
             .min(MAX_BATCH_QUESTIONS)
@@ -955,6 +959,12 @@ groups += 1;
                         // swap, or the device silently executes the old model.
                         let b = group.len();
                         let mut h = Tensor::from_vec(hidden, (b, s, d), device)?;
+                        if self.npu_specs[idx].3 {
+                            // The full graph: the NPU already ran the head
+                            // layers -- feeding this through the candle head
+                            // again would double-head the stream.
+                            return Ok(h);
+                        }
                         let lengths: Vec<usize> =
                             group.iter().map(|q| q.ids.len().min(s)).collect();
                         let padded = lengths[0] < s;
@@ -1031,7 +1041,7 @@ groups += 1;
     /// bucket does (the candle path serves).
     fn pick_bucket(&self, batch: usize, max_len: usize) -> Option<usize> {
         let mut best: Option<usize> = None;
-        for (idx, (_, b, s)) in self.npu_specs.iter().enumerate() {
+        for (idx, (_, b, s, _)) in self.npu_specs.iter().enumerate() {
             if batch <= *b && max_len <= *s {
                 let better = match best {
                     None => true,
@@ -1056,7 +1066,7 @@ groups += 1;
     /// Compile (or restore) the bucket from its spec. None on any failure:
     /// the group falls back to candle.
     fn compile_bucket(&self, idx: usize) -> Option<crate::npu::NpuForward> {
-        let (path, batch, seq) = &self.npu_specs[idx];
+        let (path, batch, seq, _) = &self.npu_specs[idx];
         let dim = self.config.encoder_config.hidden_size;
         crate::npu::NpuForward::try_new(Path::new(path), *batch, *seq, dim)
     }
@@ -1120,12 +1130,20 @@ groups += 1;
         let mut emb = vec![0f32; bs * dim];
         let mut tadd = vec![0f32; bs * dim];
         let mut pmask = vec![-1e4f32; b * s * s];
+        // The marshaling profile (noted to the buildlog beside the stage
+        // timings): the embedding dequant, the type broadcast, the padding
+        // mask -- the per-question data-path costs the call's floor is made
+        // of on the fast NPUs.
+        let t_emb = std::time::Instant::now();
+        let mut emb_rows_ms: u128 = 0;
         for (slot, question) in group.iter().enumerate() {
             let len = question.ids.len().min(s);
             if len == 0 {
                 continue;
             }
+            let t0 = std::time::Instant::now();
             let rows = self.encoder.embed_rows(&question.ids).ok()?;
+            emb_rows_ms += t0.elapsed().as_millis();
             let base = slot * s;
             emb[base * dim..(base + len) * dim].copy_from_slice(&rows[..len * dim]);
             // The type vector goes into the real rows; padding rows stay 0.
@@ -1143,12 +1161,19 @@ groups += 1;
             // Real rows of this slot attend the real columns only.
             for i in 0..len {
                 let row = slot * s * s + i * s;
-                for j in 0..len {
-                    pmask[row + j] = 0.0;
-                }
+                pmask[row..row + len].fill(0.0);
             }
         }
-        npu.forward(&emb, &pmask, &tadd)
+        let marshal_ms = t_emb.elapsed().as_millis();
+        let out = npu.forward(&emb, &pmask, &tadd);
+        {
+            let diag = std::path::Path::new("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(diag)
+                .and_then(|mut f| std::io::Write::write(&mut f, format!(
+                    "marshal group_len={} emb_rows_ms={} marshal_ms={}\n",
+                    group.len(), emb_rows_ms, marshal_ms).as_bytes()));
+        }
+        out
     }
 
     fn marker_scores(

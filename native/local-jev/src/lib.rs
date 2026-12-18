@@ -444,7 +444,7 @@ pub fn experimental_decisions(mut raw: Value, body: &str) -> Value {
 }
 
 static ENGINE: OnceLock<Mutex<Result<Engine>>> = OnceLock::new();
-static NPU_GRAPHS: OnceLock<Mutex<Vec<(String, usize, usize)>>> = OnceLock::new();
+static NPU_GRAPHS: OnceLock<Mutex<Vec<(String, usize, usize, bool)>>> = OnceLock::new();
 
 /// Tell the Laya engine where a compiled NPU serving graph lives, with its
 /// fixed shape (the ArkTS layer copies each rawfile to filesDir and calls
@@ -467,7 +467,13 @@ pub unsafe extern "C" fn local_jev_npu_release() -> i32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn local_jev_npu_graph(path: *const u8, len: usize, batch: usize, seq: usize) -> i32 {
+pub unsafe extern "C" fn local_jev_npu_graph(
+    path: *const u8,
+    len: usize,
+    batch: usize,
+    seq: usize,
+    full: usize,
+) -> i32 {
     let slot = NPU_GRAPHS.get_or_init(|| Mutex::new(Vec::new()));
     let mut guard = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if path.is_null() {
@@ -475,11 +481,14 @@ pub unsafe extern "C" fn local_jev_npu_graph(path: *const u8, len: usize, batch:
     }
     let slice = std::slice::from_raw_parts(path, len);
     let text = String::from_utf8_lossy(slice).into_owned();
-    guard.push((text, batch, seq));
+    // full=1: the graph carries the encoder AND the two head layers (the
+    // pre-split form); the engine then skips the candle head -- running it
+    // anyway would double-head the stream (a real bug this flag fixes).
+    guard.push((text, batch, seq, full != 0));
     1
 }
 
-pub(crate) fn npu_graph_specs() -> Vec<(String, usize, usize)> {
+pub(crate) fn npu_graph_specs() -> Vec<(String, usize, usize, bool)> {
     let slot = NPU_GRAPHS.get_or_init(|| Mutex::new(Vec::new()));
     let guard = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.clone()
