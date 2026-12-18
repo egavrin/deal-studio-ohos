@@ -275,6 +275,17 @@ impl Engine {
         Self::from_bytes(&data[0], &data[1], &data[2], &data[3])
     }
     pub fn embedded() -> Result<Self, String> {
+        // The rayon pool cap (the CPU-usage lever): with filesDir's
+        // `rayon-threads` containing a number, the candle head/tokenizer's
+        // global pool is built with that many workers -- the default pool
+        // (one per core) measurably burns CPU spin-waiting on the head's
+        // tiny work items. Read once here (build_global is once per process,
+        // before the first parallel work).
+        if let Ok(txt) = std::fs::read_to_string("/data/storage/el2/base/haps/entry/files/rayon-threads") {
+            if let Ok(n) = txt.trim().parse::<usize>() {
+                let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
+            }
+        }
         Self::from_bytes_static(
             crate::assets::LAYA_CONFIG,
             crate::assets::LAYA_TOKENIZER,

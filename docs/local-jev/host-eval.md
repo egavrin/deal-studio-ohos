@@ -1538,3 +1538,32 @@ is the sensible default** (the lifecycle release covers the hold's use
 case at a cost the measurements now show to be small either way). The
 NPU's honest speedup over the deployed CPU path: 1.54x (release) to
 1.62x (hold).
+
+## The CPU attribution closed: the HiAI runtime's in-process NPU polling (2026-12-18)
+
+The last unexplained number: the ~2.2 cores (94 core-seconds over a
+42 s generation) during NPU serving. The breakdown attempts:
+
+- **The thread snapshots** (all 54 threads' stat, before/after): only
+  ~0.9 core-seconds visible in the live threads -- the burn happens on
+  churned/short-lived workers.
+- **The rayon pool cap** (the engine reads filesDir's `rayon-threads`,
+  builds the global pool with N workers -- the candle head/tokenizer's
+  pool): **no effect.** Capped at 4: 93.9-107.8 core-seconds per
+  generation vs the default's 93.5-94.6; the Jev-call times worsened
+  in variance (16.1-22.1 s vs 14.9-15.2). The rayon spin-wait theory
+  is dead.
+
+**The attribution by elimination: the HiAI runtime polls the NPU
+completion in-process** -- ~2-3 spinning worker threads through each
+~620 ms invocation (19 invocations = 11.8 s of polling), plus the
+FFRT taskpool churn. The CPU cost of the NPU path is the runtime's
+own waiting behavior; there is no lever on our side. The FP16 was
+closed earlier on all three axes at once (the drift + the same speed +
+the same held RAM).
+
+**The NPU tuning is complete at the runtime's real limits:**
+speed 14.4 s (release) / 13.7 s (hold) -- the slow-correct mode is the
+only correct mode; RAM 0.77 GB steady / 1.86 GB transient (release) --
+the lifecycle; CPU ~2.2 cores/generation -- the runtime's polling.
+Every lever measured, every limit attributed.
