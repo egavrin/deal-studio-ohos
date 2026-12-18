@@ -28,9 +28,8 @@ let graphRegistered = false
 
 /** The serving buckets, smallest first; a group takes the first that fits. */
 const NPU_BUCKETS: [string, number, number][] = [
-  ['hiai-graph-192-a.pb', 1, 192],
-  ['hiai-graph-192-b.pb', 1, 192],
-]  // inert without the rawfile graphs (see host-eval: the boundary + the 10-layer E2E entries)
+  ['hiai-graph-192.pb', 1, 192],
+]  // the 12L F32 monolith (the lifecycle release design; inert without the rawfile graph)
 
 async function registerNpuGraph(context: Context): Promise<void> {
   if (graphRegistered) {

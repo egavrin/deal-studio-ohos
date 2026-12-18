@@ -1475,3 +1475,31 @@ quality-safe version but buys only ~1 s as-is. **The better lever
 first: the restore cost (the hold-with-idle-drop design would save the
 ~4-5 s on consecutive calls, landing the 12-layer at its 13.9 s hold
 rate and the 10-layer at ~11.7 s).**
+
+## The lifecycle release: works; the hold's speed gain inconclusive (2026-12-18)
+
+The restore-cost fix, implemented as the lifecycle release: the engine
+keeps the NPU model across calls (no per-call restore); the app's
+`onBackground` calls `local_jev_npu_release()` (the new NAPI, wired in
+EntryAbility) and the ~2.2 GB returns to the system. Measured:
+
+- **The background release works**: the Home key dropped the RSS from
+  1.77 GB (held, mid-session) to **0.67 GB** -- the steady state while
+  backgrounded equals the CPU path's.
+- **The hold's per-call speed: inconclusive.** Three consecutive
+  generations (the model held, one compile total in the buildlog,
+  19 NPU invocations each): 15.3 / 19.7 / 21.3 s -- overlapping the
+  release design's 16.9-17.8 s rather than the expected ~14. The
+  variance tracks the 1.77 GB held (the memory pressure) and the
+  debug instrumentation this build carried. The clean comparison
+  (a lean build, the hold vs the release, n>=3 each) remains to be
+  run before preferring the hold.
+
+One build bug fixed on the way (the link failure): inserting the
+release function between `#[no_mangle]` and its function silently
+un-mangled `local_jev_npu_graph` -- the linker reported it undefined
+while the archive actually carried the Rust-mangled name. The
+`readelf -s` on the archive is the instrument that caught it.
+
+The deployment: the distill-CPU (22.5 s, conf 0.855) -- restored and
+verified. The NPU toggle now carries the lifecycle-release design.

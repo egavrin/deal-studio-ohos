@@ -1,4 +1,5 @@
 import { UIAbility, Want, AbilityConstant, contextConstant } from '@kit.AbilityKit'
+import nativeLocalJev from 'liblocaljev.so'
 import { window } from '@kit.ArkUI'
 import { AppNavigationSession, AppRouteParams } from '../vera/AppNavigation'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -1030,5 +1031,14 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onBackground')
     AppStorage.setOrCreate('veraForeground', false)
+    // The NPU model's ~2.2 GB returns to the system while backgrounded;
+    // the next foreground generation pays the restore (~1-2 s) -- the
+    // consecutive-generation rate is what this trade buys (no per-call
+    // restore).
+    try {
+      nativeLocalJev.npuRelease()
+    } catch (_e) {
+      // the lib may not carry the NPU path; the release is best-effort
+    }
   }
 }

@@ -695,7 +695,6 @@ groups += 1;
                 started.elapsed().as_millis()
             );
         }
-        self.npu_release();
         Ok(
             json!({"answers":{},"scores":output,"local":{"status":"uncertain","reason":"laya_not_human_calibrated","model":"laya-multilingual-quantized","input_policy":if capped {"playground-upstream-token-caps"}else{"strict-no-truncation"},"truncation":truncations}}),
         )
@@ -843,7 +842,6 @@ groups += 1;
                 tokenized.as_millis()
             );
         }
-        self.npu_release();
         Ok(
             json!({"answers":{},"scores":output,"local":{"status":"uncertain","reason":"laya_not_human_calibrated","model":"laya-multilingual-quantized","input_policy":if capped {"playground-upstream-token-caps"}else{"strict-no-truncation"},"truncation":truncations}}),
         )
@@ -857,7 +855,12 @@ groups += 1;
     /// footprint equals the CPU path's), and the next body pays only the
     /// restore-from-file init (~1 s, measured) -- no compile, the .compiled
     /// persists on disk.
-    fn npu_release(&self) {
+    /// Release the NPU buckets: the runtime's model memory (~2.2 GB at
+    /// B=1) returns to the system. Called by the app's lifecycle (the
+    /// background transition) -- NOT per call: consecutive generations
+    /// reuse the loaded model (saving the ~4 s per-call restore), and the
+    /// backgrounded app releases it.
+    pub fn npu_release(&self) {
         let mut guard = self.npu_buckets.borrow_mut();
         for slot in guard.iter_mut() {
             *slot = None; // the NpuForward Drop tears the runtime down
@@ -882,10 +885,6 @@ groups += 1;
         // The bucket is compiled lazily on first use and kept for the process.
         if !self.npu_specs.is_empty() {
             let max_len = group.iter().map(|q| q.ids.len()).max().unwrap_or(0);
-            let diag = std::path::Path::new("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
-            let _ = std::fs::OpenOptions::new().create(true).append(true).open(diag)
-                .and_then(|mut f| std::io::Write::write(&mut f, format!("serving: specs={} glen={} maxlen={} pick={:?}\n",
-                    self.npu_specs.len(), group.len(), max_len, self.pick_bucket(group.len(), max_len)).as_bytes()));
             if let Some(idx) = self.pick_bucket(group.len(), max_len) {
                 // Lazily compiled: the first group that needs a bucket pays
                 // its build (persisted: a later cold start restores it).

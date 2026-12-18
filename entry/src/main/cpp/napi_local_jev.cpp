@@ -159,6 +159,19 @@ napi_value NpuGraph(napi_env env, napi_callback_info info)
     return out;
 }
 
+napi_value NpuRelease(napi_env env, napi_callback_info info)
+{
+    (void)env;
+    (void)info;
+    bool ok = false;
+#ifdef VERA_LOCAL_JEV
+    ok = local_jev_npu_release() != 0;
+#endif
+    napi_value out;
+    napi_get_boolean(env, ok, &out);
+    return out;
+}
+
 napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor properties[] = {
@@ -168,6 +181,7 @@ napi_value Init(napi_env env, napi_value exports)
         {"diagnosticScores", nullptr, Diagnostic, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"abi", nullptr, Abi, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"npuGraph", nullptr, NpuGraph, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"npuRelease", nullptr, NpuRelease, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
     return exports;

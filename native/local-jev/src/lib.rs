@@ -452,6 +452,21 @@ static NPU_GRAPHS: OnceLock<Mutex<Vec<(String, usize, usize)>>> = OnceLock::new(
 /// group that fits it and keeps it for the process; the CPU candle path
 /// serves when no bucket is registered, fits or builds.
 #[no_mangle]
+/// Release the NPU model memory: the app calls this on its background
+/// transition. Consecutive generations reuse the loaded model (no
+/// per-call restore); backgrounding releases the ~2.2 GB.
+#[no_mangle]
+pub unsafe extern "C" fn local_jev_npu_release() -> i32 {
+    let slot = LAYA.get_or_init(|| Mutex::new(laya::Engine::embedded()));
+    let guard = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Ok(engine) = guard.as_ref() {
+        engine.npu_release();
+        return 1;
+    }
+    0
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn local_jev_npu_graph(path: *const u8, len: usize, batch: usize, seq: usize) -> i32 {
     let slot = NPU_GRAPHS.get_or_init(|| Mutex::new(Vec::new()));
     let mut guard = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

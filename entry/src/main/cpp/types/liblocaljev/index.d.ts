@@ -6,3 +6,5 @@ export const predict: (request: string) => Promise<string>
 export const diagnosticScores: (request: string) => Promise<string>
 export const abi: () => number
 export const npuGraph: (path: string, batch: number, seq: number) => boolean
+/** Release the NPU model memory (the app's background transition). */
+export const npuRelease: () => boolean
