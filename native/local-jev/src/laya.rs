@@ -706,6 +706,18 @@ groups += 1;
                 started.elapsed().as_millis()
             );
         }
+        // The stage timings, noted to the buildlog (the stderr trace is
+        // invisible through NAPI): the tokenize/infer/marker split of the
+        // call, so the CPU-side share is attributable on device.
+        {
+            let diag = std::path::Path::new("/data/storage/el2/base/haps/entry/files/hiai-graph-192.buildlog");
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(diag)
+                .and_then(|mut f| std::io::Write::write(&mut f, format!(
+                    "stages q={} groups={} tokenize_ms={} infer_ms={} marker_ms={} total_ms={}\n",
+                    request.questions.len(), groups,
+                    tokenized.as_millis(), infer_ns.as_millis(), marker_ns.as_millis(),
+                    started.elapsed().as_millis()).as_bytes()));
+        }
         // The A/B arm toggle: with filesDir's npu-release-per-call present,
         // the buckets drop after every call (the release design); absent,
         // they hold until the app backgrounds (the lifecycle design).

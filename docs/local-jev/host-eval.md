@@ -1645,3 +1645,26 @@ the NPU.** The next lever, if wanted: the CPU-side stage timings
 instrumented per stage (the engine already measures tokenize/infer/
 marker internally) to attribute the 1.85 s and optimize the heaviest
 stage -- a CPU-pipeline optimization, not an NPU one.
+
+## The 90's best configuration and the true floor: the data marshaling (2026-12-18, the night's close)
+
+The stage instrumentation (the tokenize/infer/marker timings noted to
+the buildlog) attributed the call: **tokenize 2 ms, marker 8 ms, infer
+2497 ms -- everything is the infer stage.** With the head moved onto
+the NPU (the full encoder+head graph, 2570 ops) the call stayed 2.5 s
+-- the head was not the bottleneck. The B=8 + full-graph combination:
+
+```text
+the full graph (enc+head) + B=8:   2254-2361 ms   confs 0.845-0.851
+the full graph + B=1:             2505-2510 ms   confs 0.837
+the encoder-only + B=1:           2434-2564 ms   confs 0.830
+```
+
+**The full+B=8 wins on BOTH axes: the fastest AND the most accurate**
+(the head on the NPU removes the candle head; the bigger batch halves
+the conf drift). The infer's NPU share: 0.56 s (3 x 188 ms); the rest
+~1.8 s is the per-QUESTION data marshaling -- the embedding
+dequantification, the buffer feed and the readback, ~90 ms per
+question, invariant to the batching (the volume scales with the rows).
+**The 90's honest floor: ~2.3 s, marshaling-dominated -- an engine-side
+data-path optimization is the next lever, not an NPU one.**
