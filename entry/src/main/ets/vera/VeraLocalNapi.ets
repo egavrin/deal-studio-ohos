@@ -30,7 +30,7 @@ let graphRegistered = false
 const NPU_BUCKETS: [string, number, number][] = [
   ['hiai-graph-192-a.pb', 1, 192],
   ['hiai-graph-192-b.pb', 1, 192],
-]  // the split-chain registration (inert without the rawfile graphs; see host-eval for the boundary finding)
+]  // inert without the rawfile graphs (see host-eval: the boundary + the 10-layer E2E entries)
 
 async function registerNpuGraph(context: Context): Promise<void> {
   if (graphRegistered) {

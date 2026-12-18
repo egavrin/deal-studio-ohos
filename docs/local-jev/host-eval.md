@@ -1447,3 +1447,31 @@ runtime fixes its fast mode).
 
 The deployment: the distill-CPU (20.8 s, exact) -- restored and
 verified. The chain registration is inert without the rawfile graphs.
+
+## The 10-layer E2E probe: measured, and the answer is no (2026-12-18)
+
+The user's question: apply the 10-layer (which executes faithfully at
+464 ms/invocation) for the E2E? Measured (n=3, deterministic):
+
+```text
+the 10-layer truncated graph (B=1 + release):
+  the Jev call: 16.45 s   (the NPU compute 9.7 s = 19 x 512 ms)
+  the answers: the picks correct; the confidences 0.866/0.867/0.863
+  the RAM: 1.70 GB transient / 0.70-0.80 GB steady
+  the E2E (Ready): 37.6 s -- network-dominated, the Jev delta invisible
+the 12-layer (the same release design): 16.9-17.8 s
+```
+
+**The gain is only ~0.5-1.3 s on the call**: the 2.1 s of compute saved
+(11.8 -> 9.7) is mostly eaten by the fixed overheads. The honest
+structure of the NPU call now: ~4-5 s of per-call model restore, ~9.7 s
+compute, ~1.1 s head, ~1 s tokenize+marker. **The restore is the
+biggest single overhead -- bigger than the 10-vs-12-layer difference.**
+
+The verdict on the 10-layer: the truncation is not deployable (the
+untrained model's quality on the broader corpus is unmeasured; the tip
+body showed 18/19 picks); a TRAINED distill-10 would be the
+quality-safe version but buys only ~1 s as-is. **The better lever
+first: the restore cost (the hold-with-idle-drop design would save the
+~4-5 s on consecutive calls, landing the 12-layer at its 13.9 s hold
+rate and the 10-layer at ~11.7 s).**
