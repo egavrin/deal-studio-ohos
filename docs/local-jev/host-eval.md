@@ -1624,3 +1624,24 @@ bigger buffers and head cost the difference.
   drift vs the 80's slow-mode exactness. A quality-critical
   deployment should verify the corpus (the deterministic instrument
   or repeated runs), and the B=8 offers the halved-drift option.
+
+## The 90's remaining levers closed: the restore ~0.13 s, the head not the bottleneck (2026-12-18 evening)
+
+- **The hold-vs-release A/B on the 90** (same build, marker-toggled, n=3):
+  the hold 2434/2479/2448 ms vs the release's 2506/2659/2564 -- **the
+  restore costs ~0.13 s** (the 80's 0.7 s; the faster storage) and the
+  held RAM (~0.83 GB) equals the release's steady -- the trade is moot
+  on this device; the lifecycle release suffices.
+- **The full encoder+head graph** (2570 ops, the head on the NPU):
+  2505/2510/2507 ms -- **identical to the encoder-only graph**. The head
+  (~6-8 ms/invocation on the NPU vs ~80 ms on candle) was NOT the
+  bottleneck: the call is 0.65 s of NPU + ~1.85 s of CPU-side stages
+  (the tokenization, the assembly, the marker scoring, the NAPI/JSON
+  overhead). The confs shifted slightly (0.837 vs 0.830 -- marginally
+  closer to the CPU's 0.855).
+
+**The 90's Jev-call floor: ~2.5 s, set by the CPU-side pipeline, not
+the NPU.** The next lever, if wanted: the CPU-side stage timings
+instrumented per stage (the engine already measures tokenize/infer/
+marker internally) to attribute the 1.85 s and optimize the heaviest
+stage -- a CPU-pipeline optimization, not an NPU one.
