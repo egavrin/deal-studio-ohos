@@ -662,3 +662,16 @@ python tools/local-jev/eval/state-condense.py --body <body.json>  # format lever
 Everything above runs on this machine and the connected Mate 80 Pro Max; the
 branch is PR #64 (based on current `main`), whose Metrics tab shows the served
 fraction and the cost of every run.
+
+
+## The Mate 90 Pro Max: the local NPU beats the cloud (2026-12-18)
+
+The new device (Kirin 9050 Pro, 16 cores, 15.7 GB) with the same app,
+bundle, graph and cloud configuration: the CPU 13.1 s (1.7x, the
+confidences exactly the 80's), **the NPU 2.5 s (5.6x -- the fast mode
+at 34 ms/invocation, deterministic, a small ~0.2% drift with the picks
+holding)**, the cloud 3.3 s -- **the first device where the local Jev
+beats the cloud on the call**. The B=8: 3.2-3.5 s with the halved
+drift (0.845). The E2E still favours the cloud (the serial-stage
+structure). The full data and analysis: `host-eval.md`, the final
+section.
