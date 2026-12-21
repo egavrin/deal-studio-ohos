@@ -659,6 +659,7 @@ dependencies = [
  "candle-nn",
  "candle-transformers",
  "libc",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",
