@@ -44,12 +44,24 @@ async function registerNpuGraph(context: Context): Promise<void> {
       let batch: number = bucket[1]
       let seq: number = bucket[2]
       let modelPath: string = filesDir + '/' + name
+      // The .compiled cache supersedes the .pb copy (the engine restores
+      // from it and deletes the .pb after building it): skip the rawfile
+      // extraction when the .compiled exists. If the .compiled is ever
+      // lost, this falls through to the copy and the engine rebuilds.
+      let compiledPath: string = modelPath.replace(/\.pb$/, '.compiled')
       let copy = false
       try {
-        let stat = fs.statSync(modelPath)
-        copy = stat.size < 1000
+        let compiledStat = fs.statSync(compiledPath)
+        // The .compiled cache exists: the engine restores from it without
+        // the .pb (which the engine deletes after building the .compiled).
+        copy = false
       } catch (_e) {
-        copy = true
+        try {
+          let stat = fs.statSync(modelPath)
+          copy = stat.size < 1000
+        } catch (_e2) {
+          copy = true
+        }
       }
       if (copy) {
         let data = await rm.getRawFileContent(name)

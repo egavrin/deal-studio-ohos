@@ -92,10 +92,9 @@ impl NpuForward {
         };
         note(&format!("try_new batch={} seq={} dim={} path={}",
             batch, seq, dim, model_path.display()));
-        let bytes = match std::fs::read(model_path) {
-            Ok(b) => b,
-            Err(e) => { note(&format!("read failed: {}", e)); return None; }
-        };
+        // The .pb is read lazily: the .compiled restore is tried first (the
+        // .pb is deleted after a successful compile -- the restore path must
+        // not require it).
         let name = CString::new("laya_npu").ok()?;
         unsafe {
             let lib = libc::dlopen(
@@ -152,13 +151,22 @@ impl NpuForward {
             let mut built: *mut BuiltModel = core::ptr::null_mut();
             if let Some(restore) = restore_from_file {
                 if let Ok(cname) = CString::new(cache.to_string_lossy().as_bytes().to_vec()) {
+                    note(&format!("restore attempt: {}", cache.display()));
                     let restored = restore(cname.as_ptr() as *const i8);
                     if !restored.is_null() {
                         built = restored;
+                        note("compiled restored (no .pb read)");
+                    } else {
+                        note("restore returned null");
                     }
                 }
             }
             if built.is_null() {
+                // The .pb is needed only now (the build path): read it lazily.
+                let bytes = match std::fs::read(model_path) {
+                    Ok(b) => b,
+                    Err(e) => { note(&format!("read failed: {}", e)); return None; }
+                };
                 // The plain build first: a static graph must keep today's
                 // behaviour byte for byte. Only a graph the plain compiler
                 // rejects (the -1-dim dynamic form) retries with the
@@ -196,10 +204,18 @@ impl NpuForward {
                 } else {
                     note(&format!("plain build ok ({} bytes)", bytes.len()));
                 }
-                // Save the compiled form so the next cold start skips the build.
+                // Save the compiled form so the next cold start skips the
+                // build, then delete the .pb copy: the restore path needs
+                // only the .compiled, and the registration re-lands the .pb
+                // from the rawfile if the .compiled is ever lost. The
+                // on-disk cost stays at HAP + .compiled, not
+                // HAP + .pb + .compiled (-320 MB for the full B=8 graph).
                 if let Some(save) = save_to_file {
                     if let Ok(cname) = CString::new(cache.to_string_lossy().as_bytes().to_vec()) {
-                        let _ = save(built, cname.as_ptr() as *const i8);
+                        if save(built, cname.as_ptr() as *const i8) == HIAI_OK {
+                            let _ = std::fs::remove_file(model_path);
+                            note("pb removed (the .compiled supersedes it)");
+                        }
                     }
                 }
             }

@@ -1701,3 +1701,45 @@ stage timings); the earlier "the floor is the data marshaling"
 attribution in this log is superseded by this entry: the floor was
 the bug, and the honest remaining floor is the NPU compute itself
 (564 ms for 3 invocations) plus ~120 ms of engine overhead.
+
+## The memory optimizations on the 90: −451 MB total, zero performance cost (2026-12-21)
+
+**1. The .pb deletion after the compile: −302 MB on device.** The .pb
+copy in filesDir (319.5 MB) is dead weight once the .compiled exists --
+the restore path needs only the .compiled. Three coordinated changes:
+the engine deletes the .pb after a successful compile+save; the .pb
+read is lazy (the restore is attempted first -- the old code read the
+.pb eagerly and failed without it); the registration skips the rawfile
+extraction when the .compiled exists (fs.statSync for the check --
+fs.accessSync does NOT throw for a missing file on this API, the first
+attempt silently skipped the copy and fell to candle).
+
+Measured: the fresh compile (the .pb read → build → save → "pb
+removed") → the filesDir holds ONLY the .compiled (308 MB); the cold
+restart restores from the .compiled without the .pb ("compiled
+restored (no .pb read)") and the .pb never re-lands; the warm calls
+unchanged (683-707 ms). The disk: 347 MB (was 649 MB).
+
+**2. The F16 graph: −149 MB in the package, identical on device.**
+The F16 full+B=8 (170.8 MB vs the F32's 319.5) runs at the same speed
+(687-688 ms), the same RAM (~0.83 GB), and produces IDENTICAL answers
+(confs 0.845/0.843/0.843 -- the same as the F32's to three decimals).
+The mechanism: **the .compiled is dtype-independent** (the fresh F16
+compile produced a byte-identical-size 308012260-byte .compiled -- the
+runtime upcasts the F16 weights) -- so the F16 is a pure
+distribution-size optimization: a smaller HAP, no on-device
+difference, no accuracy risk. (On the 80 the F16 was dead because the
+fast mode then corrupted small graphs; the 90's fast mode computes the
+upcast form correctly.)
+
+**3. The RAM, honestly attributed.** Held ~0.68-0.83 GB (6075 anon
+maps = the runtime's model memory ~605 MB + the app baseline ~70 MB);
+the peak during the call ~0.87 GB; flat across repeated call-release
+cycles (no leak); the release frees only ~50 MB on the 90 (the
+runtime's allocator retains the freed blocks as a cache -- unlike the
+80, where the teardown returned 1.1-1.4 GB). The per-call release
+costs ~0.14 s here, but its RAM benefit is minimal -- the hold design
+(the lifecycle release) remains the sensible default.
+
+**Total: −302 MB on device + −149 MB in the package = −451 MB, with
+the call at 0.69 s unchanged and the answers identical.**
