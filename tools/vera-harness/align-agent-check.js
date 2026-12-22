@@ -66,7 +66,7 @@ const ask = prompt => Object.assign(new AgentRequest(), {prompt})
     const q = body.questions['need.1']
     assert.equal(q.type, 'choice'); assert.ok(q.instructions.includes(candidates[1]))
     assert.deepEqual(Object.keys(q.criteria).sort(), align.ALIGN_KINDS.concat(['none']).sort())
-    for (const f of ['record_log', 'timer', 'number_strip', 'intent_panel', 'filter_box']) assert.ok(!(f in q.criteria), f + ' is not offered to a leftover need')
+    for (const f of ['record_log', 'timer', 'number_strip', 'filter_box']) assert.ok(!(f in q.criteria), f + ' is not offered to a leftover need')
     assert.ok('reminders' in q.criteria && 'calendar_event' in q.criteria && 'itinerary' in q.criteria)
     assert.ok('real_data' in body.questions)
   }
@@ -282,7 +282,7 @@ const ask = prompt => Object.assign(new AgentRequest(), {prompt})
         const wide = align.alignKinds()
         for (const k of plain) assert.ok(wide.includes(k), k + ' stays offered')
         for (const k of ['timer', 'note', 'rating', 'record_log', 'progress_goal']) assert.ok(wide.includes(k), k + ' is offered')
-        for (const k of ['actions', 'metrics', 'intent_panel', 'filter_box', 'number_strip', 'breakdown_table', 'series_chart', 'settle_up',
+        for (const k of ['actions', 'metrics', 'filter_box', 'number_strip', 'breakdown_table', 'series_chart', 'settle_up',
           'master_list', 'detail_view', 'list_summary', 'progress_line']) assert.ok(!wide.includes(k), k + ' is not offered')
         const body = JSON.parse(align.buildAlignRequest('x', ['a second countdown']))
         assert.deepEqual(Object.keys(body.questions['need.0'].criteria).sort(), wide.concat(['none']).sort())

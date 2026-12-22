@@ -23,8 +23,8 @@ const worldMock={WorldBox:class { constructor(){throw Error('Unexpected World3D 
 new Function('require','module','exports',fs.readFileSync(require.resolve('./preview-fixture'),'utf8'))(name=>name==='./source-loader'?{
  sourceRoot,loadSource(file){return path.resolve(file)===worldFile?worldMock:loadSource(file)}
 }:require(name),fixture,fixture.exports)
-const {createPreview,effectRequest,seedEffects:injectEffects}=fixture.exports
-const {StageTrace} = loadSource(path.join(sourceRoot,'runtime/trace/StageTrace.ets'))
+const {createPreview,effectRequest}=fixture.exports
+const trace = loadSource(path.join(sourceRoot,'runtime/trace/StageTrace.ets')), {StageTrace} = trace
 const C = loadVera('VeraCompiler'), V = loadVera('VeraInterpreter'), U = loadVera('VeraUi')
 const output = path.resolve(runtimeMode?path.join(os.tmpdir(),'vera-visual-verification.json'):process.argv[2] || path.join(os.tmpdir(),'vera-visual-verification.json'))
 const baseline = !runtimeMode&&process.argv.includes('--capture-baseline')
@@ -53,39 +53,87 @@ function declaration(source, prefix) {
  }
  throw Error(prefix)
 }
+const worker=require('./state-io-check').createWorkerFixture('/visual-fixture/vera'), hostCode=new Map()
+let hostSerial=0
 function hostModule(mocks={}, observe=()=>{}) {
- const cache=new Map()
+ const cache=new Map(), filesDir='/visual-fixture/host-'+(++hostSerial), stateRoot=filesDir+'/vera'
+ const clock=mocks.Date?class extends Date { static now(){return mocks.Date.now()} }:Date
+ worker.memory.put(filesDir,'','dir');worker.memory.put(stateRoot,'','dir')
+ const filesystem=new Proxy(worker.filesystem,{get(target,key){
+  if(key==='readTextSync')return file=>{
+   assert(!worker.workerActive(),'worker must use bounded byte reads')
+   if(!worker.disk.has(file))throw Object.assign(Error('absent'),{code:13900002})
+   return worker.disk.get(file)
+  }
+  if(key==='mkdirSync')return file=>{
+   if(worker.workerActive())return target.mkdirSync(file)
+   if(!worker.memory.nodes.has(file))worker.memory.put(file,'','dir')
+  }
+  if(key==='statSync')return file=>worker.workerActive()?target.statSync(file):worker.memory.statSync(file)
+  return target[key]
+ }})
+ const taskpool={Task:worker.taskpool.Task,Priority:worker.taskpool.Priority,execute(task,priority){
+  return worker.taskpool.execute(task,priority).then(reply=>{
+   if(mocks.onSave&&task.args[2].kind==='commit'&&reply.result?.status==='COMMITTED') {
+    const appId=task.args[2].commit.pre.appId
+    mocks.onSave(appId,JSON.parse(worker.disk.get(stateRoot+'/'+appId+'.state.json')))
+   }
+   return reply
+  })
+ }}
  class Machine extends V.VirtualMachine {
   execute(action,args=[]) { const value=super.execute(action,args);observe(action,args,value);return value }
  }
+ const forbidden=name=>new Proxy({}, {get(_target,key){throw Error('Unexpected platform access: '+name+'.'+String(key))}})
  const dependencies={
-  '../vera/ProjectStore':{store:mocks.store||{loadState:()=>'',saveState(){}}},
+  '@kit.CoreFileKit':{fileIo:filesystem},'@ohos.fileio':{default:worker.legacyFilesystem},
+  '@kit.ArkTS':{taskpool,util:worker.util},'@kit.CryptoArchitectureKit':{cryptoFramework:worker.cryptoFramework},
+  '@kit.BasicServicesKit':{systemDateTime:{TimeType:{STARTUP:0},getUptime:()=>require('node:perf_hooks').performance.now()}},
+  '@kit.NetworkKit':{http:forbidden('http'),connection:forbidden('connection')},
+  '@kit.PerformanceAnalysisKit':{hilog:forbidden('hilog')},
+  '@kit.BackgroundTasksKit':{backgroundTaskManager:forbidden('backgroundTaskManager')},
+  '../vera/FormUpdater':{scheduleCardRefresh:mocks.scheduleCardRefresh||(()=>{})},
   '../vera/VeraInterpreter':{...V,VirtualMachine:Machine},'../vera/VeraUi':U,
   '../vera/VeraGfx':loadVera('VeraGfx'),'../vera/VeraStateCarry':loadVera('VeraStateCarry'),
   '../vera/VeraConsentStore':{consent:mocks.consent||{has:()=>false,remember(){}}},
   '../vera/VeraIntents':{runRawIntent:mocks.runRawIntent||(()=>{throw Error('Unexpected intent')})},
   '../vera/VeraSdkBackend':{runSdkAdapter:mocks.runSdkAdapter||(()=>{throw Error('Unexpected SDK call')})},
-  './trace/StageTrace':{StageTrace}
+  './trace/StageTrace':trace
  }
  function load(file) {
   file=path.resolve(file)
   if(cache.has(file))return cache.get(file).exports
-  const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file.replace(/\.ets$/,'.ts'),compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true})
-  assert.deepEqual((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error),[],file)
+  if(!hostCode.has(file)) {
+   const compiled=ts.transpileModule(fs.readFileSync(file,'utf8').replace(/^@Concurrent\s*$/gm,''),{fileName:file.replace(/\.ets$/,'.ts'),compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,experimentalDecorators:true},reportDiagnostics:true})
+   assert.deepEqual((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error),[],file)
+   hostCode.set(file,compiled.outputText)
+  }
   const mod={exports:{}};cache.set(file,mod)
-  new Function('require','module','exports','Date','console',compiled.outputText)(name=>{
+  new Function('require','module','exports','Date','console',hostCode.get(file))(name=>{
    if(Object.hasOwn(dependencies,name))return dependencies[name]
    assert(name.startsWith('.'),'Unexpected host dependency: '+name)
    return load(path.resolve(path.dirname(file),name+'.ets'))
-  },mod,mod.exports,mocks.Date||Date,mocks.console||{info(){},warn(){},error(){}})
+  },mod,mod.exports,clock,mocks.console||{info(){},warn(){},error(){}})
   return mod.exports
  }
+ const {store}=load(path.join(sourceRoot,'vera/ProjectStore.ets'));store.init(filesDir)
  const {InProcessHost,HostOperationFailure}=load(path.join(sourceRoot,'runtime/InProcessHost.ets'))
  const {HostEffectsBridge}=load(path.join(sourceRoot,'runtime/HostEffectsBridge.ets'))
   const runtime=new InProcessHost()
   runtimes.add(runtime)
 
- return {runtime,InProcessHost:{get:()=>runtime},HostOperationFailure,HostEffectsBridge}
+ return {runtime,store,InProcessHost:{get:()=>runtime},HostOperationFailure,HostEffectsBridge}
+}
+function injectEffects(probe,effects) {
+ if(probe.disposed||probe.previewOnly||probe.handle===null)return
+ const record=probe.runtime.registry.get(probe.handle.appId)
+ for(const effect of effects) {
+  const current=record.current, sequence=record.effectSeq
+  record.current={lease:record.leases.get(probe.handle.leaseId)}
+  record.effectSeq=effect.id-1
+  try { probe.runtime.deliverEffects(record,[effect],probe.runtime.publication.hostVersion(record)) }
+  finally { record.current=current;record.effectSeq=Math.max(sequence,effect.id) }
+ }
 }
 function scalarPayload(value) {
  return {kind:typeof value==='number'?'NUMBER':typeof value==='boolean'?'BOOLEAN':'STRING',num:typeof value==='number'?value:0,str:typeof value==='string'?value:'',bool:typeof value==='boolean'?value:false,phase:'',id:0,x:0,y:0}
@@ -385,7 +433,7 @@ function view(state: AppState): ui.View { return ui.Text("body", ui.numberToStri
     const f=effectProbe(true), {probe}=f
      await f.load()
 
-      const handle=probe.handle, state=await f.snapshot(), root=probe.liveRoot, generation=probe.effectGeneration, programId=probe.programId
+      const handle=probe.handle, state=await f.snapshot(), stamp=probe.stamp(), root=probe.liveRoot, generation=probe.effectGeneration, programId=probe.programId
       seedEffects(probe)
       const controller=effectController(probe)
       probe.previewOnly=mode==='preview'
@@ -397,12 +445,16 @@ function view(state: AppState): ui.View { return ui.Text("body", ui.numberToStri
       probe.load();await settlePreview(probe)
       assert.equal(probe.effectGeneration,generation+1);assert.deepEqual(heldRequests(probe),[]);assert.equal(probe.pending,null)
       assert.equal(probe.programId,programId);assert.equal(probe.hasRoot,true);assert.equal(probe.liveRoot,root)
-      assert(probe.handle)
-       if(mode==='preview') {
-        assert.equal(probe.liveRoot.text,'0');assert.equal(probe.activeOptions.persistKey,'');assert.equal(probe.activeOptions.seedState,'')
-       } else assert.equal(await f.snapshot(),state)
-      if(mode==='empty'||mode==='malformed') { assert.equal(probe.handle,handle);assert.match(probe.error,/ACTOR_NOT_READY/) }
-      else { assert.notEqual(probe.handle,handle);assert.equal(probe.error,'');assert.equal(probe.activeOptions.mode,mode==='preview'?'PREVIEW':'LIVE_PERSISTENT') }
+      if(mode==='empty'||mode==='malformed') {
+       assert.equal(probe.handle,null);assert.match(probe.error,mode==='empty'?/STATE_VALIDATION_FAILED/:/not valid bytecode/)
+       await assert.rejects(f.runtime.requestSnapshot(handle),/INVALID_HANDLE/)
+       assert.equal(await f.store.loadState('fixture','version',stamp),state)
+      } else {
+       assert(probe.handle)
+       if(mode==='preview') { assert.equal(probe.liveRoot.text,'0');assert.equal(probe.activeOptions.persistKey,'');assert.equal(probe.activeOptions.seedState,'') }
+       else assert.equal(await f.snapshot(),state)
+       assert.notEqual(probe.handle,handle);assert.equal(probe.error,'');assert.equal(probe.activeOptions.mode,mode==='preview'?'PREVIEW':'LIVE_PERSISTENT')
+      }
    })
    for(const mode of ['empty','malformed','preview']) for(const rejected of [false,true]) await testAsync(`renderer effects: ${mode} load rejects late ${rejected?'errors':'answers'}`, async () => {
     const f=effectProbe();await f.load();f.observeDispatch()
@@ -426,7 +478,7 @@ function view(state: AppState): ui.View { return ui.Text("body", ui.numberToStri
     await test('renderer effects: disappear drains before invalidation and release after timer and listener cleanup', async () => {
      const f=effectProbe(true), {probe,events,runtime}=f
      await f.load();events.length=0
-     const handle=probe.handle, generation=probe.effectGeneration, programId=probe.programId
+     const handle=probe.handle, generation=probe.effectGeneration, programId=probe.programId, state=await f.snapshot()
      seedEffects(probe)
      const controller=effectController(probe)
      probe.darkListener={off:event=>events.push(['darkOff',event])};probe.liveSurfaces=[probe.liveRoot]
@@ -438,7 +490,8 @@ function view(state: AppState): ui.View { return ui.Text("body", ui.numberToStri
      assert.equal(probe.handle,null);assert.equal(probe.draining,false);assert.equal(probe.effectGeneration,generation+1)
      assert.deepEqual(controller.heldEffects,[]);assert.equal(controller.pending,null);assert.equal(probe.effectsBinding,null)
      await assert.rejects(runtime.requestSnapshot(handle),/INVALID_HANDLE/)
-     assert.deepEqual(events,[['stop'],['darkOff','change'],['persist','fixture']])
+     assert.deepEqual(events,[['stop'],['darkOff','change']])
+      assert.equal(await f.store.loadState('fixture','version',probe.stamp()),state)
     })
    for(const method of ['dispatch','acceptEffects','runQueued','allowPending','refusePending']) await test('renderer effects: disposed '+method+' does no work', async () => {
     const f=effectProbe(true), {probe,events,executions,platform}=f
@@ -613,9 +666,17 @@ probe.destinationHidden=hidden;probe.onDestinationHidden();assert.equal(probe.pa
     })
     for(const page of ['Chat','Generate','Runner']) await test(`destination visibility: ${page} host onShown/onHidden and preview wiring`, async () => {
      const source=fs.readFileSync(path.join(sourceRoot,'pages/'+page+'Page.ets'),'utf8')
-     assert.match(source,/@State\s+destinationHidden:\s*boolean\s*=\s*false/)
-     assert.match(declaration(source,'.onHidden('),/\.onHidden\(\(\)\s*=>\s*\{\s*this\.destinationHidden\s*=\s*true\s*\}$/)
-     assert.match(declaration(source,'.onShown('),page==='Runner'?/\.onShown\(\(\)\s*=>\s*\{\s*this\.destinationHidden\s*=\s*false\s*\}$/:/\.onShown\(\(\)\s*=>\s*\{\s*this\.destinationShown\(\)\s*\}$/)
+     if(page==='Runner') {
+      assert.match(source,/@State\s+destinationHidden:\s*boolean\s*=\s*true/)
+      assert.match(declaration(source,'.onHidden('),/\.onHidden\(\(\)\s*=>\s*\{\s*this\.hideDestination\(\)\s*\}$/)
+      assert.match(declaration(source,'.onShown('),/\.onShown\(\(\)\s*=>\s*\{\s*this\.showDestination\(\)\s*\}$/)
+      assert.match(declaration(source,'private hideDestination('),/\{\s*this\.destinationHidden\s*=\s*true\b/)
+      assert.match(declaration(source,'private showDestination('),/\{\s*this\.destinationHidden\s*=\s*false\b/)
+     } else {
+      assert.match(source,/@State\s+destinationHidden:\s*boolean\s*=\s*false/)
+      assert.match(declaration(source,'.onHidden('),/\.onHidden\(\(\)\s*=>\s*\{\s*this\.destinationHidden\s*=\s*true\s*\}$/)
+      assert.match(declaration(source,'.onShown('),/\.onShown\(\(\)\s*=>\s*\{\s*this\.destinationShown\(\)\s*\}$/)
+     }
      if(page!=='Chat') {
       const calls=[...source.matchAll(/\bVeraPreview\(\{/g)].map(call=>declaration(source.slice(call.index),'VeraPreview(')).filter(call=>! /previewOnly:\s*true\b/.test(call))
       assert(calls.length>0,'runnable previews')
@@ -627,9 +688,9 @@ probe.destinationHidden=hidden;probe.onDestinationHidden();assert.equal(probe.pa
      const method=declaration(source,'  private destinationShown(').replace('  private ','')
      const compiled=ts.transpileModule('class Probe { '+method+' }',{compilerOptions:{target:ts.ScriptTarget.ES2020},reportDiagnostics:true})
      assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,page+' destinationShown syntax')
-     const events=[], settings={getMode(){return 'cloud'},getModel(){events.push('model');return 'fixture'},hasApiKey(){events.push('configured');return true}}
-     const Probe=new Function('settings','MODE_DEEPSEEK',compiled.outputText+';return Probe')(settings,'cloud'), probe=new Probe()
-     Object.assign(probe,{disposed:true,destinationHidden:true,mode:'cloud',generating:false,status:'',selectedModel:'',checkDeepSeek(){events.push('check')}})
+     const events=[], settings={getModel(){events.push('model');return 'fixture'},hasApiKey(){events.push('configured');return true}}
+     const Probe=new Function('settings',compiled.outputText+';return Probe')(settings), probe=new Probe()
+     Object.assign(probe,{disposed:true,destinationHidden:true,generating:false,status:'',selectedModel:'',checkDeepSeek(){events.push('check')}})
      probe.destinationShown();assert.equal(probe.destinationHidden,true);assert.deepEqual(events,[])
      probe.disposed=false;probe.destinationShown();assert.equal(probe.destinationHidden,false);assert(events.length>0)
      if(page==='Chat')assert.equal(probe.selectedModel,'fixture');else assert.deepEqual(events,['check'])
@@ -651,16 +712,16 @@ probe.destinationHidden=hidden;probe.onDestinationHidden();assert.equal(probe.pa
         constructor() { this.text='';this.reads=0 }
         getText() { this.reads++;return this.text }
        }
-        let persisted='', observed=''
-        const store={loadState:()=>persisted,saveState(project,version,stamp,encoded){
-         assert.equal(project,'fixture');assert.equal(version,'version');assert.equal(stamp,probe.stamp())
-         const state=V.decodeRuntimeValue(JSON.parse(encoded))
-
-         persisted=encoded
-         saves.push(Object.fromEntries([...state.fields].map(([key,value])=>[key,value.value])))
-        }}
-         const host=hostModule({store,Date:{now:()=>now},consent:options.consent,runRawIntent:(...args)=>platform('intent',...args),runSdkAdapter:(...args)=>platform('sdk',...args)},(action,args=[])=>{
-          if(options.observe)options.observe(action,args)
+         let observed=''
+         const onSave=(appId,file)=>{
+          assert.equal(appId,'fixture/version');assert.equal(file.appId,appId);assert.equal(file.format,2);assert.equal(file.schemaVersion,1);assert.equal(file.stamp,probe.stamp())
+          assert(Number.isSafeInteger(file.vmGeneration)&&file.vmGeneration>=0);assert(Number.isSafeInteger(file.revision)&&file.revision>0);assert.match(file.payloadHash,/^sha256:[0-9a-f]{64}$/)
+          assert.equal(file.payloadLength,Buffer.byteLength(JSON.stringify(file.value),'utf8'))
+          const state=V.decodeRuntimeValue(file.value)
+          saves.push(Object.fromEntries([...state.fields].map(([key,value])=>[key,value.value])))
+         }
+          const host=hostModule({onSave,Date:{now:()=>now},consent:options.consent,runRawIntent:(...args)=>platform('intent',...args),runSdkAdapter:(...args)=>platform('sdk',...args)},(action,args=[])=>{
+           if(options.observe)options.observe(action,args)
          if(action!=='view'&&action!=='init'&&!action.startsWith('fixture'))calls.push({action,value:args[1] instanceof V.VeraObjectValue?args[1].fields:args[1].value,at:now})
         })
         const mocks={StageTrace,...host,...V,...loadVera('VeraGfx'),...loadVera('VeraStateStamp'),TextInputController,TouchType,SliderChangeMode,scheduleCardRefresh(){},runRawIntent:platform,runSdkAdapter:platform,toLive:L.toLive,reconcile:L.reconcile,markIconRoom:L.markIconRoom,armReveal:L.armReveal,catalogKinds:()=>[],Date:{now:()=>now},console:{info(){},warn(){},error(){}},setInterval(callback,interval){
@@ -753,7 +814,7 @@ function view(state: AppState): ui.View { return ui.Column("default", [ui.TextFi
 
        probe.createSubscriber=generation=>{
         const subscriber=createSubscriber(generation), snapshot=subscriber.onStateSnapshot.bind(subscriber)
-        subscriber.onStateSnapshot=encoded=>{observed=encoded;snapshot(encoded)}
+        subscriber.onStateSnapshot=(encoded,envelope)=>{observed=encoded;snapshot(encoded,envelope)}
         return subscriber
        }
 probe.vbc2=options.bytecode||(sync?syncBytecode:fieldBytecode)
@@ -765,7 +826,7 @@ probe.vbc2=options.bytecode||(sync?syncBytecode:fieldBytecode)
           assert.equal(probe.error,'');assert(probe.handle)
           observed=await host.runtime.requestSnapshot(probe.handle)
          }
-         snapshots.length=0
+         snapshots.length=0;saves.length=0
         const first=probe.liveRoot?.children[0], second=probe.liveRoot?.children[1]
        for(const node of [first,second].filter(node=>node?.kind==='field')) {
        let value=node.fieldValue
@@ -804,12 +865,12 @@ now=end
           }
         const slider=probe.liveRoot?.children[3], otherSlider=probe.liveRoot?.children[4], surface=probe.liveRoot?.children[5]
        if(sync)probe.surfaces.set(surface,{width:400,height:200})
-       return {probe,runtime:host.runtime,first,second,slider,otherSlider,surface,scheduled,history,intervals,replies,calls,writes,saves,snapshots,advance,reload,frame,native,external,onInputApplied(callback){inputApplied=callback},elapse(ms){now+=ms},async setPersistence(key){probe.persistKey=key;probe.load();await settlePreview(probe);snapshots.length=0},async snapshot(){observed=await host.runtime.requestSnapshot(probe.handle);return observed},settle:()=>settlePreview(probe),dispose:()=>host.runtime.dispose(),
+               return {probe,runtime:host.runtime,first,second,slider,otherSlider,surface,scheduled,history,intervals,replies,calls,writes,saves,snapshots,advance,reload,frame,native,external,publishedState(name){assert(snapshots.length>0);return V.decodeRuntimeValue(JSON.parse(snapshots.at(-1))).fields.get(name).value},onInputApplied(callback){inputApplied=callback},elapse(ms){now+=ms},async setPersistence(key){probe.persistKey=key;probe.load();await settlePreview(probe);snapshots.length=0},async snapshot(){observed=await host.runtime.requestSnapshot(probe.handle);return observed},settle:()=>settlePreview(probe),dispose:()=>host.runtime.dispose(),
          remove(node){probe.liveGeneration++;probe.liveRoot.children=probe.liveRoot.children.filter(child=>child!==node);probe.markLiveNodeGeneration(probe.liveRoot)},
         slide(value,mode='Moving',node=slider){probe.sliderChange(node)(value,SliderChangeMode[mode])},
         touch(phase,touches=[{id:1,x:150,y:50}],node=surface){probe.surfaceTouch(node,{type:TouchType[phase],changedTouches:touches})},
         reconcile(node,overrides){const next=Object.assign(new U.VeraUiNode(),node,overrides);probe.liveGeneration++;L.reconcile(node,next);probe.markLiveNodeGeneration(probe.liveRoot);probe.reconcileFields()},
-        change(node,value,composing=false,generation=node.fieldGeneration){if(runtimeMode)probe.nativeChange(node,generation)(value,composing?{value}:undefined);else probe.changeField(node,generation,value,composing)},finish(node,generation=node.fieldGeneration){probe.finishField(node,generation)},fire(handle){assert(history.has(handle));history.get(handle).callback()},state(name){return V.decodeRuntimeValue(JSON.parse(observed)).fields.get(name).value}}
+        change(node,value,composing=false,generation=node.fieldGeneration){if(runtimeMode)probe.nativeChange(node,generation)(value,composing?{value}:undefined);else probe.changeField(node,generation,value,composing)},finish(node,generation=node.fieldGeneration){probe.finishField(node,generation)},fire(handle){assert(history.has(handle));history.get(handle).callback()},state(name){const actor=probe.handle===null?null:host.runtime.registry.get(probe.handle.appId)?.actor;return V.decodeRuntimeValue(JSON.parse(actor?.manager?.captureWorkingSnapshot()||observed)).fields.get(name).value}}
      }
       if(runtimeMode) {
        await test('runtime traces: fast ticker preserves pending debounce', async () => {
@@ -864,7 +925,7 @@ now=end
         assert.equal((code.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,'Generate field host syntax')
         const events=[], mocks={WIDGET_ASK:'widget: ',MODE_DEEPSEEK:'cloud',TAB_PREVIEW:'preview',templateSelectEnabled:()=>true,settings:{hasSelector:()=>true,useLocalSelector:()=>false},VeraPreviewController:controller.constructor,VersionMetrics:loadVera('ProjectStore').VersionMetrics}
         const Probe=new Function(...Object.keys(mocks),code.outputText+';return Probe')(...Object.values(mocks)), host=new Probe()
-        Object.assign(host,{previewController:controller,disposed:false,refinePrompt:'  keep the draft  ',compiledSource:'fixture',generating:false,baseError:'',makeWidget:false,compositionJson:structural?'record':'',mode:'cloud',liveState:'stale snapshot',carriedState:'previous carry',cornerHidden:true,tab:'source',composerHidden:true,fullscreen:false,snapshotting:false,snapshotRequestId:0,runId:1,projectId:'fixture',baseVersionId:'version',compiledVbc2:'fixture',
+        Object.assign(host,{previewController:controller,disposed:false,refinePrompt:'  keep the draft  ',compiledSource:'fixture',generating:false,baseError:'',makeWidget:false,compositionJson:structural?'record':'',liveState:'stale snapshot',carriedState:'previous carry',cornerHidden:true,tab:'source',composerHidden:true,fullscreen:false,snapshotting:false,snapshotRequestId:0,runId:1,projectId:'fixture',baseVersionId:'version',compiledVbc2:'fixture',
          refineWithModel(ask){events.push(['model',ask,this.carriedState])},tryStructuralEdit(ask){events.push(['structural',ask,this.carriedState])}})
          host.versionCount=()=>3
          return {host,events,onStateSnapshot:host.previewSnapshot(controller)}
@@ -1247,7 +1308,7 @@ now=end
          assert.equal(probe.fieldInputs.size,0);assert.equal(probe.fieldEdits.size,0)
          const expected=draining?[{action:'setFirst',value:'old final',at:0}]:[]
          assert.equal(native.controller.reads,draining?1:0);assert.deepEqual(f.calls,expected)
-         assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),draining?[['old final','other','']]:[])
+         assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),draining?[['old final','other','']]:transition==='load'?[['base','other','']]:[])
          const reads=native.controller.reads, calls=[...f.calls], saves=[...f.saves]
          native.submit('stale');native.blur('stale');await f.settle()
          assert.equal(native.controller.reads,reads);assert.deepEqual(f.calls,calls);assert.deepEqual(f.saves,saves)
@@ -1342,7 +1403,8 @@ now=end
         if(draining) { assert.deepEqual(f.calls,calls);assert.deepEqual(f.saves,saves) }
         assert(!f.calls.some(call=>call.action==='slide'));assert(!f.saves.some(state=>state.position!==0))
         assert.deepEqual(probe.fieldActions,[]);assert.equal(probe.resumingFieldActions,false);assert.equal(probe.error,'')
-        assert.equal(f.saves.length,['load','preview-load'].includes(transition)?0:1)
+        assert.equal(f.saves.length,transition==='preview-load'?0:1)
+         if(transition==='load')assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.position,state.saved,state.log]),[['base','other',0,'','']])
       })
       for(const transition of ['kind','action','enabled','generation','remove']) await test('native slider: revalidates '+transition+' after flushing draft', async () => {
 const f=await fieldProbe(true), {probe,slider}=f
@@ -1365,8 +1427,8 @@ const f=await fieldProbe(true), {probe}=f
        if(input==='slider')f.slide(7,'End');else if(input==='back')probe.onBackPressSignal();else f.touch('Down');await f.settle()
         await f.settle();assert(loading instanceof Promise);await loading;await f.settle()
        assert.equal(probe.effectGeneration,generation+1);assert.deepEqual(f.calls.map(call=>call.action),['setFirst'])
-       assert.equal(f.saves.length,1);assert.equal(f.saves[0].first,'latest');assert.equal(f.saves[0].log,'');assert.equal(f.state('first'),'latest')
-       f.fire(timer);f.touch('Move');f.touch('Up');assert.equal(f.calls.length,1);assert.equal(f.saves.length,1);assert.equal(probe.surfaceInputs.size,0);assert.equal(probe.error,'')
+       assert.deepEqual(f.saves.map(state=>[state.first,state.position,state.saved,state.log]),[['latest',0,'',''],['base',0,'','']]);assert.equal(f.state('first'),'base')
+       f.fire(timer);f.touch('Move');f.touch('Up');assert.equal(f.calls.length,1);assert.equal(f.saves.length,2);assert.equal(probe.surfaceInputs.size,0);assert.equal(probe.error,'')
       })
       await test('native back: real signal flushes pending drafts before handler and persists updated state', async () => {
        const f=await fieldProbe(true), {probe}=f
@@ -1400,7 +1462,7 @@ const f=await fieldProbe(true), {probe}=f
         await f.settle()
         const expected=transition==='disappear'?[{action:'setFirst',value:'composition',at:0}]:[]
         assert.deepEqual(f.calls,expected)
-        assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved,state.log]),transition==='disappear'?[['composition','other','','']]:[])
+        assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved,state.log]),transition==='disappear'?[['composition','other','','']]:transition==='load'?[['base','other','','']]:[])
         const calls=[...f.calls], saves=[...f.saves]
         f.change(f.first,'late',false,generation);probe.resumeFieldActions();await f.advance(1000)
         assert.deepEqual(f.calls,calls);assert.deepEqual(f.saves,saves);assert.deepEqual(probe.fieldActions,[]);assert.equal(probe.error,'')
@@ -1515,7 +1577,10 @@ let terminalApplied=false
          native.submit('final');probe.resumeFieldActions();probe.resumeFieldActions()
          f.touch('Move');f.touch('Up');f.touch('Cancel');await f.advance(1000)
          if(draining) { assert.equal(native.controller.reads,reads);assert.deepEqual(f.calls,calls);assert.deepEqual(f.saves,saves) }
-         assert.deepEqual(f.calls.map(call=>call.action),draining||commits?['pointer','setFirst']:['pointer']);assert.equal(f.saves.length,1+(draining?1:commits));assert(f.saves.every(state=>state.log==='down1;'));assert.deepEqual(probe.fieldActions,[]);assert.equal(probe.surfaceInputs.size,0);assert.equal(probe.error,'')
+         assert.deepEqual(f.calls.map(call=>call.action),draining||commits?['pointer','setFirst']:['pointer']);assert.equal(f.saves.length,1+(draining||['load','preview-load'].includes(transition)?1:commits))
+          if(['load','preview-load'].includes(transition))assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved,state.log,state.phase]),[['base','other','base/other','down1;','down'],['base','other','','','']])
+          else assert(f.saves.every(state=>state.log==='down1;'))
+          assert.deepEqual(probe.fieldActions,[]);assert.equal(probe.surfaceInputs.size,0);assert.equal(probe.error,'')
       })
       for(const gate of ['disposed','previewOnly','noaction','removed','unmeasured']) await test('native surface: '+gate+' down cannot begin a gesture or persist', async () => {
        const f=await fieldProbe(true), {probe,surface}=f
@@ -1545,11 +1610,11 @@ else f.reconcile(surface,{[transition]:transition==='kind'?'text':'answer1'})
          probe.startTimer('fixture',{interval:1000,action:'tick'});const callback=f.intervals.get(probe.timers.get('fixture')).callback
          await f.advance(17);callback();await f.settle()
          assert.deepEqual(f.calls.map(call=>call.action),composing?[]:['setFirst','tick']);assert.equal(probe.fieldEdits.get(f.first),composing?edit:undefined);assert.equal(f.scheduled.size,0)
-         assert.equal(probe.timerLastFire.get('fixture'),composing?0:17);assert.deepEqual(probe.fieldActions,[]);assert.equal(f.saves.length,composing?0:2)
-         if(!composing) { assert.equal(f.saves.at(-1).first,'draft');assert.equal(f.saves.at(-1).saved,'draft/other');f.fire(timer) }
+         assert.equal(probe.timerLastFire.get('fixture'),composing?0:17);assert.deepEqual(probe.fieldActions,[]);assert.equal(f.saves.length,composing?0:1)
+         if(!composing) { assert.equal(f.saves.at(-1).first,'draft');assert.equal(f.saves.at(-1).saved,'');assert.equal(f.publishedState('first'),'draft');assert.equal(f.publishedState('saved'),'');assert.equal(f.state('saved'),'draft/other');f.fire(timer) }
          await f.advance(400);if(!composing)f.change(f.first,'final');f.native().submit('final');callback();await f.settle()
          assert.deepEqual(f.calls.map(call=>call.action),composing?['setFirst','tick']:['setFirst','tick','setFirst','tick']);assert.equal(f.calls.at(-1).value,composing?417:400)
-         probe.stopTimer('fixture');await f.advance(400);assert.equal(f.saves.length,composing?2:4);assert.equal(f.saves.at(-1).saved,'final/other');assert.equal(probe.fieldEdits.size,0);assert.equal(probe.error,'')
+         probe.stopTimer('fixture');await f.advance(400);assert.equal(f.saves.length,composing?1:2);assert.equal(f.saves.at(-1).first,'final');assert.equal(f.saves.at(-1).saved,composing?'':'draft/other');assert.equal(f.publishedState('first'),'final');assert.equal(f.publishedState('saved'),composing?'':'draft/other');assert.equal(f.state('saved'),'final/other');assert.equal(probe.fieldEdits.size,0);assert.equal(probe.error,'')
         })
         await testAsync('native async: real effect reply '+(composing?'defers through composition':'flushes pending user fields'), async () => {
          const f=await fieldProbe(true), {probe}=f
@@ -1687,7 +1752,7 @@ else f.reconcile(surface,{[transition]:transition==='kind'?'text':'answer1'})
        assert.equal(probe.fieldEdits.size,0);assert.equal(f.scheduled.size,0);assert.deepEqual(probe.fieldActions,[])
         const expected=transition==='reappear'?[{action:'setFirst',value:'old composition',at:13}]:[]
         assert.deepEqual(f.calls,expected)
-        assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),transition==='reappear'?[['old composition','other','']]:[])
+        assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),transition==='reappear'?[['old composition','other','']]:transition==='load'?[['base','other','']]:[])
         const saves=[...f.saves]
         f.fire(timer);await f.settle();assert.deepEqual(f.calls,expected);assert.deepEqual(f.saves,saves)
         const fresh=probe.liveRoot.children[0]
@@ -1988,8 +2053,9 @@ else f.reconcile(surface,{[transition]:transition==='kind'?'text':'answer1'})
        assert(probe.effectGeneration>generation);assert.equal(probe.fieldEdits.size,0);assert.equal(f.scheduled.size,0)
        for(const timer of timers)f.fire(timer)
         f.finish(first,fieldGeneration);f.change(first,'late',false,fieldGeneration);await f.advance(1000);assert.deepEqual(f.calls,expected)
-       assert.equal(f.saves.length,expected.length)
-       if(transition!=='disappear') {
+        assert.equal(f.saves.length,transition==='load'?1:expected.length)
+        if(transition==='load')assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),[['base','other','']])
+        if(transition!=='disappear') {
         const fresh=probe.liveRoot.children[0]
         f.change(fresh,'new');const edit=probe.fieldEdits.get(fresh)
         for(const timer of timers)f.fire(timer)
@@ -2018,7 +2084,7 @@ else f.reconcile(surface,{[transition]:transition==='kind'?'text':'answer1'})
         const draining=transition==='disappear'||transition==='reappear'
         const expected=draining?[{action:'setFirst',value:'composing',at:0},{action:'setSecond',value:'also composing',at:0}]:[]
         assert.deepEqual(f.calls,expected)
-        assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),draining?[['composing','other',''],['composing','also composing','']]:[])
+        assert.deepEqual(f.saves.map(state=>[state.first,state.second,state.saved]),draining?[['composing','other',''],['composing','also composing','']]:transition==='load'?[['base','other','']]:[])
         const saves=[...f.saves]
         if(transition!=='cancelField') {
          f.change(first,'stale',false,generation);f.finish(first,generation)
@@ -2260,7 +2326,7 @@ const f=await fieldProbe(), {probe,first}=f
           await advance(3000);assert.equal(calls.length,0)
      probe.stopAllTimers();assertNoTickers(probe);assert.equal(stops.length,5);assert.equal(f.surfaceStops(),2)
    })
-  await test('native declarations match all nine C++ exports and local package wiring', async () => {
+  await test('native declarations match all thirteen C++ exports and local package wiring', async () => {
    const root=path.resolve(sourceRoot,'../../../..'), nativeDir=path.join(root,'entry/src/main/cpp/types/libllama')
    const cpp=fs.readFileSync(path.join(root,'entry/src/main/cpp/napi_llama.cpp'),'utf8')
    const typings=fs.readFileSync(path.join(nativeDir,'index.d.ts'),'utf8')

@@ -16,7 +16,7 @@ import { insightIntentDriver, insightIntent, Want } from '@kit.AbilityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { BusinessError } from '@kit.BasicServicesKit'
 import { AbilityContext } from './VeraPermissions'
-import { unreachableTarget } from './VeraIntentCatalog'
+import { INTENT_CATALOG, unreachableTarget } from './VeraIntentCatalog'
 
 const DOMAIN = 0x0000
 
@@ -41,6 +41,23 @@ function writeParam(params: Record<string, Object>, platformName: string, value:
 }
 
 /**
+ * Platform keys a hand-checked catalogue row at this exact target declares 'int' (VeraIntentCatalog, file rows included).
+ * sdk.call carries every value as text; a target that reads one of these keys as a number gets a number, as the row says.
+ * Any other target's values go out as the program wrote them.
+ */
+function intKeysOf(target: string): Set<string> {
+  let keys: Set<string> = new Set<string>()
+  for (let spec of INTENT_CATALOG) {
+    if (spec.via === 'launch' ||
+        spec.bundle + '/' + spec.moduleName + '/' + spec.ability + '/' + spec.intentName !== target) { continue }
+    for (let p of spec.params) {
+      if (p.kind === 'int') { keys.add(p.platformName) }
+    }
+  }
+  return keys
+}
+
+/**
  * A caught value need to be a BusinessError: formatting must survive a
  * missing code or message, so the program still gets an "error..." line.
  */
@@ -55,7 +72,8 @@ function errDetail(e: Object): string {
  * An intent target named by the program, as sdk.call passes it on.
  *
  * Nothing is translated: the parameter names and values go to the platform as
- * the program wrote them. What this function does is the part that is always
+ * the program wrote them, except that a key a catalogue row declares 'int' is
+ * sent as a number (intKeysOf). What this function does is the part that is always
  * true: it refuses a malformed target, it reports what the platform said rather
  * than interpreting it, and it writes the whole call into the log so there is a
  * record of what a generated program asked the phone to do.
@@ -77,7 +95,12 @@ export async function runRawIntent(target: string, values: Map<string, string>, 
   // The program wrote names and values; the object is built here, so a line
   // break or a quote in someone's shopping list cannot break the payload.
   let params: Record<string, Object> = {}
-  values.forEach((value: string, key: string) => { writeParam(params, key, value as Object) })
+  let intKeys = intKeysOf(parts.map((part: string): string => part.trim()).join('/'))
+  values.forEach((value: string, key: string) => {
+    // Only a whole number becomes a number: anything else is sent as written, for the target to refuse in its own words.
+    let asInt = intKeys.has(key) && /^-?\d+$/.test(value.trim())
+    writeParam(params, key, asInt ? Number.parseInt(value.trim(), 10) as Object : value as Object)
+  })
   let param: insightIntentDriver.ExecuteParam = {
     bundleName: parts[0].trim(),
     moduleName: parts[1].trim(),

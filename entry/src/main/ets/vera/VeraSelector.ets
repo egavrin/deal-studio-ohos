@@ -19,7 +19,7 @@ export async function askSelector(body: string, apiKey: string, cancellation?: O
   // model must not silently stand in for the other.
   let backend = !cloudOnly && settings.useLocalSelector() ? 'local-experimental' :
     (settings.useJevProxy() ? 'llm' : 'typesafe')
-  let call = beginSelectorCall(backend, backend === 'llm' ? settings.getModel() :
+  let call = beginSelectorCall(backend, backend === 'llm' ? settings.getCloudModel() :
     (backend === 'typesafe' ? 'jev-latest' : localJev.identity()), body, cancellation)
   if (stageMs >= 0) { call.stageMs = stageMs }
   if (callOut !== undefined) { callOut.push(call) }

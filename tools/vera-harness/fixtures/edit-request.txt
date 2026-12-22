@@ -1,0 +1,40 @@
+The program:
+@jsonable
+class AppState {
+  count: number;
+  label: string;
+  items: string[];
+}
+
+function init(): AppState { return {count: 0, label: "a", items: []}; }
+
+function add(state: AppState, ignored: number): AppState {
+  return {count: state.count + 1, label: state.label, items: state.items};
+}
+
+function rename(state: AppState, value: string): AppState {
+  return {label: value, items: state.items, count: state.count};
+}
+
+function same(state: AppState, ignored: number): AppState {
+  return {count: state.count, label: state.label, items: state.items};
+}
+
+function view(state: AppState): ui.View {
+  return ui.AppTheme("clean", "", [ui.Text("body", state.label), ui.NumberText("metric", state.count, "", "", 1),
+    ui.Button("primary", "{add}", "add", 0, true), ui.TextField("default", "Label", state.label, "rename"),
+    ui.Button("secondary", "Same", "same", 0, true)]);
+}
+
+
+It was made for: a counter
+
+The change asked for now: Count twice
+
+Make the change asked for, and nothing else: keep every other behaviour, the look, and the names and types of the state fields that stay. Answer with edits, not the whole program. Write one block per change:
+<<<<<<< SEARCH
+lines copied exactly from the program
+=======
+the lines that replace them
+>>>>>>> REPLACE
+Each SEARCH part must match exactly one place in the program: copy whole lines, with enough of them to be unique. A new field of AppState is added to the class, to init() and to every object literal that builds an AppState. Write nothing outside the blocks. Only when most of the program has to change, answer with the whole program instead. If the change cannot be made on this phone at all -- it needs a live camera picture, the person's location, a sound or notification while the app is closed, data the phone does not give the app -- answer only <cannot>one short sentence for the person, in plain words about their phone and its apps: what this app cannot do, and why, and what it does instead if anything; never mention the language, the program or code</cannot>, and change nothing. Never fake it.

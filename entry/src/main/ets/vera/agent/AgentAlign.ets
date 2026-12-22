@@ -27,7 +27,7 @@ const OWN_CONTENT_KINDS: string[] = PHONE_KINDS.concat(['timer', 'note', 'rating
  * Sections that stand alone and still are not offered, in the wide pool as in the plain one. The live section only ever comes from
  * the plan's live figures (VeraCompose.ets's readLive): offered for a leftover need, it would have no figures to find a source for.
  */
-const NOT_OFFERED: string[] = ['actions', 'metrics', 'intent_panel', 'filter_box', LIVE_KIND]
+const NOT_OFFERED: string[] = ['actions', 'metrics', 'filter_box', LIVE_KIND]
 /** How sure Jev must be of a section for a need, as for a section's pick (VeraSectionCompose.ets). */
 export const ALIGN_ABOVE: number = 0.5
 /** The bar the catalogue gives its own needs_real_data question. */

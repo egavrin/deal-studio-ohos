@@ -33,6 +33,19 @@ export function smokeRefinement(candidate: CompileResult, previous: string, allo
   return smokeRun(candidate, true, required)
 }
 
+/**
+ * '' when `candidate` may take the place of `previous` as a change: no screen of an app of several is lost unless the person
+ * allowed it (`confirm`, asked only when one would be lost, gives back the ids allowed), and every screen left still runs.
+ * Else why not. Whatever wrote the candidate -- the section changed, edits, the whole program written again -- it is held to
+ * this before it is kept, as the whole rewrite always was.
+ */
+export async function refinementKept(previous: string, candidate: CompileResult,
+    confirm: (removed: string[]) => Promise<string[]>): Promise<string> {
+  if (sourceScreenIds(previous).length < 2) { return '' }
+  let allowed = await confirm(removedAppScreens(previous, candidate))
+  return smokeRefinement(candidate, previous, allowed)
+}
+
 export function appRefinementNote(previous: string): string {
   let ids = sourceScreenIds(previous)
   if (ids.length < 2) { return '' }

@@ -27,6 +27,7 @@
 
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { localJev } from './LocalJev'
+import { LOCAL_MODEL } from './LocalModelConfig'
 
 export const DEFAULT_DEEPSEEK_BASE_URL: string = 'https://api.deepseek.com'
 export const DEFAULT_DEEPSEEK_MODEL: string = 'deepseek-flash'
@@ -39,8 +40,8 @@ export const DEFAULT_DEEPSEEK_MODEL: string = 'deepseek-flash'
 export const DEFAULT_REASONING_EFFORT: string = 'low'
 
 /**
- * The dashscope OpenAI-compatible endpoint and the three models it fronts that
- * this app is used with, as model/label pairs across two arrays (ArkTS does not
+ * The three models the dashscope OpenAI-compatible endpoint fronts that this
+ * app is used with, as model/label pairs across two arrays (ArkTS does not
  * take to object-literal records, and the rest of the file builds Records by
  * assignment for the same reason). glm-5.2 is GLM's own model; the two
  * deepseek-v4 models are DeepSeek models served through dashscope, so
@@ -50,7 +51,6 @@ export const DEFAULT_REASONING_EFFORT: string = 'low'
  * -- the base URL is already dashscope when the picker is shown, and the stored
  * key is shared, so nothing else has to change with the selection.
  */
-export const DASHSCOPE_BASE_URL: string = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 const MODEL_CANDIDATE_MODELS: string[] = ['glm-5.2', 'deepseek-v4-flash-0731', 'deepseek-v4.1-flash-1017']
 const MODEL_CANDIDATE_LABELS: string[] = ['glm-5.2', 'ds-v4-flash', 'ds-v4.1-flash']
 
@@ -84,11 +84,6 @@ export function writeText(path: string, content: string): void {
   }
 }
 
-/** How a new app is generated: a cloud model, vera-server, or the model on the phone. */
-export const MODE_DEEPSEEK: string = 'deepseek'
-export const MODE_SERVER: string = 'server'
-export const MODE_LOCAL: string = 'local'
-
 export const SELECTOR_TYPESAFE: string = 'typesafe'
 export const SELECTOR_LLM: string = 'llm'
 export const SELECTOR_LOCAL: string = 'local'
@@ -98,16 +93,6 @@ export class SettingsStore {
   private apiKey: string = ''
   private model: string = DEFAULT_DEEPSEEK_MODEL
   private baseUrl: string = DEFAULT_DEEPSEEK_BASE_URL
-  /**
-   * Where vera-server lives, for the Server generation mode.
-   *
-   * There is no default. It used to be one person's machine written into the
-   * source -- a bare address that meant nothing to anyone else and had no
-   * business in a shared repository. Supply it the way the key is supplied and
-   * it is remembered; leave it out and Server mode simply says it is not
-   * configured.
-   */
-  private serverUrl: string = ''
   /**
    * The TypeSafe key, for the step that picks which intents a request needs.
    *
@@ -149,8 +134,12 @@ export class SettingsStore {
   private jevLocal: string = ''
   // Explicit demo choice; legacy jevProxy is retained for launch-parameter compatibility.
   private selectorMode: string = SELECTOR_TYPESAFE
-  /** MODE_DEEPSEEK, MODE_SERVER or MODE_LOCAL; chosen on the Settings page and kept. */
-  private mode: string = MODE_DEEPSEEK
+  /**
+   * Whether every chat-completions request (Generate with its agent and side calls, Chat, Vera.Ask, Vera.Live) is
+   * answered by the fine-tuned model on the phone (LocalModel.ets) instead of the cloud. '1' on, '' off; supplied as
+   * `--ps localModel 1` / `--ps localModel 0`, or the switch in Settings. The cloud key is not needed while it is on.
+   */
+  private localModel: string = ''
   private loaded: boolean = false
 
   init(filesDir: string): void {
@@ -174,7 +163,6 @@ export class SettingsStore {
         this.apiKey = (obj['apiKey'] as string) || ''
         this.model = (obj['model'] as string) || DEFAULT_DEEPSEEK_MODEL
         this.baseUrl = (obj['baseUrl'] as string) || DEFAULT_DEEPSEEK_BASE_URL
-        this.serverUrl = (obj['serverUrl'] as string) || ''
         this.selectorKey = (obj['selectorKey'] as string) || ''
         this.exaKey = (obj['exaKey'] as string) || ''
         this.reasoningEffort = (obj['reasoningEffort'] as string) || ''
@@ -183,8 +171,7 @@ export class SettingsStore {
         let selector = (obj['selectorMode'] as string) || ''
         this.selectorMode = selector === SELECTOR_LOCAL || selector === SELECTOR_LLM || selector === SELECTOR_TYPESAFE ?
           selector : (this.jevProxy.length > 0 ? SELECTOR_LLM : SELECTOR_TYPESAFE)
-        let mode = (obj['mode'] as string) || ''
-        this.mode = mode === MODE_SERVER || mode === MODE_LOCAL ? mode : MODE_DEEPSEEK
+        this.localModel = (obj['localModel'] as string) || ''
       } catch (_e) {}
     }
     this.loaded = true
@@ -196,14 +183,13 @@ export class SettingsStore {
     obj['apiKey'] = this.apiKey
     obj['model'] = this.model
     obj['baseUrl'] = this.baseUrl
-    obj['serverUrl'] = this.serverUrl
     obj['selectorKey'] = this.selectorKey
     obj['exaKey'] = this.exaKey
     obj['reasoningEffort'] = this.reasoningEffort
     obj['jevProxy'] = this.jevProxy
     obj['jevLocal'] = this.jevLocal
     obj['selectorMode'] = this.selectorMode
-    obj['mode'] = this.mode
+    obj['localModel'] = this.localModel
     try { writeText(this.path(), JSON.stringify(obj)) } catch (_e) {}
   }
 
@@ -212,32 +198,24 @@ export class SettingsStore {
     return this.apiKey
   }
 
-  hasApiKey(): boolean { return this.getApiKey().length > 0 }
+  /** Whether a model can be asked: the cloud's key, or the model on the phone, which needs none. */
+  hasApiKey(): boolean { return this.useLocalModel() || this.hasCloudKey() }
 
-  getMode(): string {
+  /** Whether the cloud can be asked: a new screen's plan always is, whatever answers the rest. */
+  hasCloudKey(): boolean { return this.getApiKey().length > 0 }
+
+  /** Every model request but a new screen's plan (DeepSeekEngine's CLOUD_ONLY) goes to the model on the phone (LocalModel.ets). */
+  useLocalModel(): boolean {
     if (!this.loaded) { this.load() }
-    return this.mode
+    return this.localModel === '1'
   }
 
-  setMode(mode: string): void {
+  setLocalModel(on: boolean): void {
     if (!this.loaded) { this.load() }
-    if (mode !== MODE_DEEPSEEK && mode !== MODE_SERVER && mode !== MODE_LOCAL) { return }
-    this.mode = mode
+    this.localModel = on ? '1' : ''
     this.save()
   }
 
-  getServerUrl(): string {
-    if (!this.loaded) { this.load() }
-    return this.serverUrl
-  }
-
-  hasServerUrl(): boolean { return this.getServerUrl().length > 0 }
-
-  setServerUrl(url: string): void {
-    if (!this.loaded) { this.load() }
-    this.serverUrl = url
-    this.save()
-  }
 
   getSelectorKey(): string {
     if (!this.loaded) { this.load() }
@@ -249,7 +227,8 @@ export class SettingsStore {
   /** Availability of the explicitly chosen provider, never another provider's key. */
   hasSelector(): boolean {
     if (this.useLocalSelector()) { return localJev.isReady() }
-    if (this.useJevProxy()) { return this.hasApiKey() }
+    // The cloud's own key: the model on the phone needs none, but it does not stand in for this selector (JevProxy).
+    if (this.useJevProxy()) { return this.getApiKey().length > 0 }
     return this.hasSelectorKey()
   }
 
@@ -306,8 +285,6 @@ export class SettingsStore {
     return this.jevProxy
   }
 
-  hasJevProxy(): boolean { return this.getJevProxy().length > 0 }
-
   setJevProxy(url: string): void {
     if (!this.loaded) { this.load() }
     this.jevProxy = url.trim()
@@ -360,6 +337,14 @@ export class SettingsStore {
 
   getModel(): string {
     if (!this.loaded) { this.load() }
+    // The model on the phone (rawfile/local-model.json): its name stands in for the cloud model's wherever one is shown or recorded.
+    if (this.localModel === '1') { return LOCAL_MODEL.name }
+    return this.model.length > 0 ? this.model : DEFAULT_DEEPSEEK_MODEL
+  }
+
+  /** The cloud model as configured, whether or not the model on the phone stands in for it (JevProxy asks the cloud). */
+  getCloudModel(): string {
+    if (!this.loaded) { this.load() }
     return this.model.length > 0 ? this.model : DEFAULT_DEEPSEEK_MODEL
   }
 
@@ -380,9 +365,10 @@ export class SettingsStore {
   }
 
   /**
-   * Whether the configured endpoint is dashscope, where the candidate models
-   * live. The picker is shown only when this is true, so the candidates are
-   * always offered against the endpoint that actually fronts them.
+   * Whether the configured cloud endpoint is dashscope, where the candidate
+   * models live. The picker is shown only when this is true, so the candidates
+   * are always offered against the endpoint that actually fronts them. The
+   * model on the phone does not change it: the plan is still the cloud's.
    */
   isDashscopeProvider(): boolean {
     return this.getBaseUrl().indexOf('aliyuncs.com') >= 0
@@ -393,15 +379,6 @@ export class SettingsStore {
   modelCandidateModel(index: number): string { return MODEL_CANDIDATE_MODELS[index] }
 
   modelCandidateLabel(index: number): string { return MODEL_CANDIDATE_LABELS[index] }
-
-  /** Index of the active model among the candidates, or -1 if it is not one of them. */
-  currentModelIndex(): number {
-    let m = this.getModel()
-    for (let i = 0; i < MODEL_CANDIDATE_MODELS.length; i++) {
-      if (MODEL_CANDIDATE_MODELS[i] === m) { return i }
-    }
-    return -1
-  }
 
   /**
    * Pick a candidate by index. Persisted, so it survives restarts and applies to
@@ -430,19 +407,31 @@ export class SettingsStore {
    * itself, with no extra launch parameter to forget.
    */
   isDeepSeek(): boolean {
+    if (this.useLocalModel()) { return false }
+    return this.cloudIsDeepSeek()
+  }
+
+  /** isDeepSeek() for the configured cloud model, whether or not the model on the phone stands in for it. */
+  cloudIsDeepSeek(): boolean {
     if (this.getBaseUrl().indexOf('deepseek.com') >= 0) { return true }
-    return this.getModel().toLowerCase().indexOf('deepseek') >= 0
+    return this.getCloudModel().toLowerCase().indexOf('deepseek') >= 0
   }
 
   /**
    * A short, human-friendly name for the configured cloud provider, derived from
-   * the base URL host so the Generate UI's mode chip shows what is actually
+   * the base URL host so the Generate UI's provider chip shows what is actually
    * configured (e.g. "DashScope", "OpenAI") rather than the hardcoded
    * "DeepSeek" the cloud path used to say. Falls back to the bare host when no
    * known host matches, so a self-hosted or uncommon endpoint still reads as
    * itself rather than as someone else.
    */
   providerLabel(): string {
+    if (this.useLocalModel()) { return 'On-device' }
+    return this.cloudProviderLabel()
+  }
+
+  /** providerLabel() for the cloud model, whether or not the model on the phone stands in for it (a new screen's plan is the cloud's). */
+  cloudProviderLabel(): string {
     let url = this.getBaseUrl()
     if (url.indexOf('deepseek.com') >= 0) { return 'DeepSeek' }
     if (url.indexOf('dashscope.aliyuncs.com') >= 0 || url.indexOf('aliyuncs.com') >= 0) { return 'DashScope' }
@@ -461,12 +450,20 @@ export class SettingsStore {
   }
 
   /** 'sk-...abcd' — enough to tell whether the key arrived, useless if leaked. */
-  maskedKey(): string {
-    let key = this.getApiKey()
-    if (key.length === 0) { return '(no key)' }
-    if (key.length <= 7) { return 'sk-...' }
-    return key.substring(0, 3) + '...' + key.substring(key.length - 4)
-  }
+  maskedKey(): string { return maskKey(this.getApiKey()) }
+
+  /** maskedKey() for the TypeSafe key. */
+  maskedSelectorKey(): string { return maskKey(this.getSelectorKey()) }
+
+  /** maskedKey() for the Exa key. */
+  maskedExaKey(): string { return maskKey(this.getExaKey()) }
+}
+
+/** The first three and last four characters of a key: the only form of one ever shown or logged. */
+function maskKey(key: string): string {
+  if (key.length === 0) { return '(no key)' }
+  if (key.length <= 7) { return 'sk-...' }
+  return key.substring(0, 3) + '...' + key.substring(key.length - 4)
 }
 
 export const settings: SettingsStore = new SettingsStore()

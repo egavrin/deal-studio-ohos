@@ -13,19 +13,23 @@
  */
 
 import { http } from '@kit.NetworkKit'
+import { isModelUnreachable } from './ModelUnreachable'
 import { util } from '@kit.ArkTS'
 import { GenerateRequest } from './LlamaEngine'
+import { CodeRequestHandler } from './codewriter/routing/CodeRequestRouter'
 import { compileVeraSource, CompileError } from './VeraCompiler'
 import { applyRepair, repairPrompt, RepairOutcome } from './VeraRepair'
-import { smokeRun } from './VeraSmoke'
 import { smokeRefinement, appRefinementNote } from './VeraAppRefine'
 import { composeEnabled, ComposeResult } from './VeraCompose'
 import { AgentRequest, AgentResult, runAgent } from './agent/VeraAgent'
 import { appAgentHost } from './agent/AgentAppHost'
-import { deepseek, extractVeraSource, DEEPSEEK_GENERATION_MAX_TOKENS, toolSchemas, discoveryToolResult, traceTool, GenerateProgress } from './DeepSeekEngine'
+import { deepseek, DEEPSEEK_GENERATION_MAX_TOKENS, discoveryToolResult, traceTool, GenerateProgress } from './DeepSeekEngine'
+import { extractVeraSource } from './codewriter/pipelines/SourceText'
+import { toolSchemas } from './codewriter/tools/AppToolDeclarations'
 import { WidgetPreviewTracker } from './VeraWidgetPreview'
 import { TurnTiming, logTurn, logStep, trace, traceTurn, traceCompile } from './VeraTiming'
 import { settings } from './SettingsStore'
+import { localChatStream } from './LocalModel'
 import { searchToolSchema, webSearch, SEARCH_TOOL_NAME, SEARCH_CHARS } from './VeraWebSearch'
 import { WidgetBuildContext, widgetContextPrompt } from './VeraWidgetContext'
 import { AttemptStat, ReplyStats, failureVerdict } from './VeraChatStats'
@@ -421,8 +425,7 @@ export async function chatReply(history: ChatTurn[], onText: (soFar: string) => 
     onVerifiedSearch: (text: string) => void = (_text: string): void => {},
     cancellation?: OperationCancellation): Promise<string> {
   throwIfCancelled(cancellation)
-  let key = settings.getApiKey()
-  if (key.length === 0) {
+  if (!settings.hasApiKey()) {
     throw new Error('No cloud API key. Send one with: aa start -a EntryAbility -b com.vera.probe.dyn --ps deepseekKey <key> (or --ps cloudKey <key>)')
   }
   let canSearch = settings.hasExaKey()
@@ -441,14 +444,10 @@ export async function chatReply(history: ChatTurn[], onText: (soFar: string) => 
     let names: string[] = ['find_intent_function', 'find_sdk_function']
     let found = await Promise.all(names.map(async (name: string): Promise<string> => {
       let callStartedAt = Date.now()
-      let text = ''
-      try {
-        text = await discoveryToolResult(name, currentRequest, 0, false, cancellation)
-        throwIfCancelled(cancellation)
-      } catch (_e) {
-        throwIfCancelled(cancellation)
-        text = 'Discovery unavailable; the widget builder can check again.'
-      }
+      let text = await discoveryToolResult(name, currentRequest, 0, cancellation, (waiting: string): void => {
+        onStatus(waiting.length > 0 ? waiting : 'Thinking...')
+      }, 'Discovery unavailable; the widget builder can check again.')
+      throwIfCancelled(cancellation)
       traceTool('chat-evidence', 0, name, currentRequest, callStartedAt, text)
       return text
     }))
@@ -517,15 +516,11 @@ export async function chatReply(history: ChatTurn[], onText: (soFar: string) => 
           if (typeof args['need'] === 'string') { need = args['need'] as string }
         } catch (_e) {}
         onStatus('Checking phone capabilities: ' + need)
-        let result = ''
         let callStartedAt = Date.now()
-        try {
-          result = await discoveryToolResult(call.name, need, round, false, cancellation)
-          throwIfCancelled(cancellation)
-        } catch (_e) {
-          throwIfCancelled(cancellation)
-          result = 'Discovery unavailable. The widget builder can check again; do not infer that phone actions are unsupported.'
-        }
+        let result = await discoveryToolResult(call.name, need, round, cancellation, (waiting: string): void => {
+          onStatus(waiting.length > 0 ? waiting : 'Checking phone capabilities: ' + need)
+        }, 'Discovery unavailable. The widget builder can check again; do not infer that phone actions are unsupported.')
+        throwIfCancelled(cancellation)
         traceTool('chat', round, call.name, need, callStartedAt, result)
         console.info('VERA-CHAT discovery tool=' + call.name + ' round=' + round.toString())
         messages.push(toolResultMessage(call.id, result))
@@ -597,6 +592,23 @@ async function streamStep(messages: Record<string, Object>[], tools: Record<stri
 
   let step = new ChatStep()
   let pending: Map<number, PendingCall> = new Map<number, PendingCall>()
+  if (settings.useLocalModel()) {
+    // Answered on the phone (LocalModel.ets), its SSE lines read as the cloud's are.
+    step.timing.bodyChars = JSON.stringify(payload).length
+    step.timing.sentAt = Date.now()
+    try {
+      await localChatStream(payload, (line: string): void => {
+        if (readLine(line, step, pending)) { onText(step.content) }
+      }, cancellation)
+    } catch (e) {
+      throwIfCancelled(cancellation)
+      throw new Error('Chat request failed: ' + (e as Error).message)
+    }
+    pending.forEach((c: PendingCall) => { step.calls.push(c) })
+    step.timing.endAt = Date.now()
+    step.timing.toolCalls = step.calls.length
+    return step
+  }
   let buffer = ''
   let body = ''
   let client = http.createHttp()
@@ -801,12 +813,21 @@ export function recordChatAgent(agent: AgentResult, context: WidgetBuildContext,
 
 async function composeInto(context: WidgetBuildContext, result: MiniApp, onStatus: (status: string) => void,
     onPreview: (vbc2: string) => void, language: string,
-    cancellation?: OperationCancellation): Promise<boolean> {
+    cancellation?: OperationCancellation, handleCodeRequest?: CodeRequestHandler): Promise<boolean> {
   throwIfCancelled(cancellation)
   let request = chatAgentRequest(context)
   if (request === null) { return false }
-  let agent = await runAgent(request, appAgentHost(onStatus, onPreview,
-    (): boolean => isCancelled(cancellation), language, '', cancellation))
+  let agent: AgentResult
+  try {
+    agent = await runAgent(request, appAgentHost(onStatus, onPreview,
+      (): boolean => isCancelled(cancellation), language, '', cancellation, handleCodeRequest))
+  } catch (e) {
+    throwIfCancelled(cancellation)
+    if (!isModelUnreachable(e as Error)) { throw (e as Error) }
+    // The model did not answer the plan: generating the widget instead would ask it again, so the widget fails with why.
+    result.error = (e as Error).message
+    return true
+  }
   throwIfCancelled(cancellation)
   return recordChatAgent(agent, context, result)
 }
@@ -820,7 +841,7 @@ export async function buildMiniApp(systemPrompt: string, description: string | W
     personRequestOrStatus: string | ((status: string) => void), baseSource: string = '',
     legacyStatus: (status: string) => void = (_status: string): void => {},
     onPreview: (vbc2: string) => void = (_vbc2: string): void => {},
-    cancellation?: OperationCancellation): Promise<MiniApp> {
+    cancellation?: OperationCancellation, handleCodeRequest?: CodeRequestHandler): Promise<MiniApp> {
   throwIfCancelled(cancellation)
   let result = new MiniApp()
   if (systemPrompt.trim().length === 0) { result.error = 'Widget resources are not ready.'; return result }
@@ -834,7 +855,7 @@ export async function buildMiniApp(systemPrompt: string, description: string | W
   // on search results, or one the composer cannot serve, is generated as before. Skipped when the chat already
   // tried it (the route, agent/VeraBuildRoute.ets) before the blocks.
   if (typeof description !== 'string' && !description.composeTried) {
-    let composed = await composeInto(description, result, onStatus, onPreview, systemPrompt, cancellation)
+    let composed = await composeInto(description, result, onStatus, onPreview, systemPrompt, cancellation, handleCodeRequest)
     throwIfCancelled(cancellation)
     if (composed) { return result }
   }
@@ -848,6 +869,7 @@ export async function buildMiniApp(systemPrompt: string, description: string | W
     if (!isCancelled(cancellation)) { onStatus(doing + '...') }
     let request = new GenerateRequest()
     request.systemPrompt = systemPrompt + appRefinementNote(previousSource)
+    request.baseLanguage = systemPrompt
     request.uiTool = false
     request.temperature = 0.2
     request.maxTokens = DEEPSEEK_GENERATION_MAX_TOKENS
@@ -871,7 +893,7 @@ export async function buildMiniApp(systemPrompt: string, description: string | W
     let genStart = Date.now()
     let tracker = new WidgetPreviewTracker()
     try {
-      let gen = await deepseek.generate(request, (token: string): void => {
+      let gen = await deepseek.runCodeWorkflow(request, (token: string): void => {
         if (isCancelled(cancellation) || editing) { return }  // edit blocks are not a program to preview
         let step = tracker.feed(token)
         if (step.vbc2.length > 0) {
@@ -884,7 +906,7 @@ export async function buildMiniApp(systemPrompt: string, description: string | W
         // A tool round's text is not part of the program the final round writes.
         if (p.phase === 'request' && p.round > 1) { tracker = new WidgetPreviewTracker() }
         onStatus(progressStatus(doing, p))
-      }, cancellation)
+      }, cancellation, handleCodeRequest)
       throwIfCancelled(cancellation)
       reply = gen.text
       text = extractVeraSource(gen.text)

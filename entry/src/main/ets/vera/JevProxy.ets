@@ -264,7 +264,7 @@ function buildPayload(model: string, messages: Record<string, Object>[], withLog
   // Thinking off for a fast letter pick, mirroring DeepSeekEngine.buildBody's
   // dialect discipline: `thinking` is DeepSeek-only, `enable_thinking` is the
   // dashscope/glm switch; endpoints that know neither ignore it.
-  if (settings.isDeepSeek()) {
+  if (settings.cloudIsDeepSeek()) {
     let thinking: Record<string, Object> = {}
     thinking['type'] = 'disabled'
     payload['thinking'] = thinking
@@ -482,7 +482,8 @@ export async function askJevViaCloud(body: string, cancellation?: OperationCance
     return ''
   }
   let base = settings.getBaseUrl()
-  let model = settings.getModel()
+  // The selector proxy reads logprobs off the cloud model; the model on the phone does not stand in for it.
+  let model = settings.getCloudModel()
   let root: Record<string, Object>
   try {
     root = JSON.parse(body) as Record<string, Object>

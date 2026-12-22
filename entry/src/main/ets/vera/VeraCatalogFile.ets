@@ -17,13 +17,7 @@
  *
  * Nothing about that file is in this repository, and nothing here reads it at
  * build time. Without it the app works exactly as it did: the built-in rows,
- * plus intent.call for everything else the phone has.
- *
- * One rule is not negotiable, and it is enforced below rather than trusted.
- * A row from the file may not be quieter than 'act': it may add an intent and
- * give it a name a person can read, but it cannot grant itself the right to
- * run without asking. Only rows that were reviewed in the repository have that,
- * because "runs without asking" is a claim about evidence, and a file has none.
+ * plus celia's index and the registry for everything else the phone has.
  */
 
 import { fileIo as fs } from '@kit.CoreFileKit'
@@ -96,16 +90,18 @@ function parseRow(row: Record<string, Object>, problems: string[]): IntentSpec |
     problems.push(name + ': target must be bundle/module/ability/IntentName')
     return null
   }
+  // The summary is what find_intent_function embeds and shows, and the row may stand in for celia's description of the
+  // same intent: a placeholder from tools/intent-import.py would be searched as noise.
+  let summary = stringField(row, 'summary').trim()
+  if (summary.length === 0 || summary.toUpperCase().startsWith('TODO')) {
+    problems.push(name + ': summary must say in plain words what the intent does')
+    return null
+  }
   let mode = stringField(row, 'mode')
   if (mode !== 'foreground' && mode !== 'background') {
     problems.push(name + ': mode must be foreground or background')
     return null
   }
-  // The rule this file exists to enforce. A file may describe an intent; it may
-  // not decide that the intent runs without the person seeing it.
-  let risk = stringField(row, 'risk')
-  if (risk !== 'critical') { risk = 'act' }
-
   let params: IntentParam[] = []
   let declared = row['params']
   if (declared !== undefined && declared !== null) {
@@ -120,33 +116,24 @@ function parseRow(row: Record<string, Object>, problems: string[]): IntentSpec |
       }
       let kind = stringField(p, 'kind')
       params.push(new IntentParam(field, kind === 'int' ? 'int' : 'string', platformName,
-        stringList(p['values']), mapField(p, 'valueMap'), stringField(p, 'summary'),
-        stringField(p, 'defaultValue')))
+        stringList(p['values']), mapField(p, 'valueMap'), stringField(p, 'defaultValue')))
     }
   }
-  return new IntentSpec(name, capitalise(name) + 'Params', parts[0].trim(), parts[1].trim(),
-    parts[2].trim(), parts[3].trim(), params, stringField(row, 'summary'),
+  return new IntentSpec(name, parts[0].trim(), parts[1].trim(),
+    parts[2].trim(), parts[3].trim(), params, summary,
     'probed', mode, stringField(row, 'via') === 'launch' ? 'launch' : 'intent',
-    mapField(row, 'fixed'), risk, stringField(row, 'domain'),
-    stringField(row, 'titleForUser'), stringField(row, 'verifiedVersion'),
-    stringField(row, 'resultField'), mapField(row, 'resultMap'))
-}
-
-function capitalise(name: string): string {
-  return name.length === 0 ? name : name.substring(0, 1).toUpperCase() + name.substring(1)
+    mapField(row, 'fixed'))
 }
 
 /**
  * Reads the file and appends what it holds to the catalogue.
  *
- * Once per run: the compiler builds its std/intent module from the catalogue
- * every time it compiles, so a row that arrived after a program was written
- * would change what that program is allowed to say. Loading before anything is
- * generated keeps the vocabulary steady for the life of the app's run.
+ * Once per run, before find_intent_function first builds its pool
+ * (VeraIntentIndex.allEntries, built once): a row read later would not be in it.
  *
  * A row whose name is already taken is skipped rather than allowed to replace
  * the built-in one -- otherwise a file could redefine a reviewed row while
- * keeping its name and its quiet risk class.
+ * keeping its name.
  */
 export function loadCatalogFile(filesDir: string): CatalogLoad {
   let load = new CatalogLoad()

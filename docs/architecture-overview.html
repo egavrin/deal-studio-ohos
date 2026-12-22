@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERA Studio — architecture overview</title>
+<meta name="description" content="VERA Studio on HarmonyOS: architecture, generation pipeline, language, compilation, runtime and rendering, with six diagrams.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#F4F6F3; --surface:#FFFFFF; --ink:#14181C; --muted:#5B6670;
+  --line:#D9E0D9; --signal:#0E6E63; --fill:#ECF1EC; --warn:#8F5A13;
+  --display:Archivo,"Helvetica Neue",Arial,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light dark;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0F1419; --surface:#161D24; --ink:#E4EAE6; --muted:#94A1A8;
+    --line:#263139; --signal:#45C3B7; --fill:#1B242C; --warn:#D9A441;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0; background:var(--paper); color:var(--ink);
+  font-family:var(--body); font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased}
+a{color:var(--signal); text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{border-bottom:1px solid var(--line); background:var(--surface);
+  padding:14px 24px; display:flex; gap:18px; align-items:baseline; flex-wrap:wrap;
+  position:sticky; top:0; z-index:10}
+.topbar .brand{font-family:var(--display); font-weight:700; letter-spacing:-.01em}
+.topbar .meta{font-family:var(--mono); font-size:11px; color:var(--muted); letter-spacing:.04em}
+.wrap{max-width:1400px; margin:0 auto; padding:40px 24px 96px}
+header.page{display:flex; flex-direction:column; gap:12px; margin-bottom:40px}
+.eyebrow{font-family:var(--mono); font-size:12px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--signal)}
+header.page h1{font-family:var(--display); font-weight:700; font-size:clamp(30px,4.4vw,44px);
+  line-height:1.08; letter-spacing:-.02em; margin:0; text-wrap:balance}
+header.page .meta{color:var(--muted); font-size:14px; max-width:78ch}
+header.page .meta code{font-size:.92em}
+.layout{display:grid; grid-template-columns:230px minmax(0,1fr); gap:40px}
+nav.toc{position:sticky; top:76px; align-self:start; max-height:calc(100vh - 96px);
+  overflow:auto; font-size:13px; line-height:1.45; border-left:1px solid var(--line); padding-left:18px}
+nav.toc .toc-label{font-family:var(--mono); font-size:10px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--muted); margin-bottom:10px}
+nav.toc ul{list-style:none; margin:0; padding:0}
+nav.toc ul ul{margin:2px 0 8px 12px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted)}
+nav.toc a:hover{color:var(--ink); text-decoration:none}
+article{min-width:0; max-width:none}
+article p,article ul,article ol,article blockquote{max-width:88ch}
+article h1,article h2,article h3,article h4{font-family:var(--display);
+  letter-spacing:-.01em; line-height:1.18; text-wrap:balance; scroll-margin-top:88px}
+article h2{font-size:26px; margin:52px 0 16px; padding-top:18px; border-top:1px solid var(--line)}
+article h3{font-size:19px; margin:32px 0 10px}
+article h4{font-size:16px; margin:24px 0 8px}
+article p{margin:0 0 13px}
+article ul,article ol{margin:0 0 14px; padding-left:24px}
+article li{margin:4px 0}
+article li>ul,article li>ol{margin:4px 0}
+article hr{border:0; border-top:1px solid var(--line); margin:40px 0}
+article blockquote{margin:0 0 14px; padding:10px 16px; border-left:3px solid var(--signal);
+  background:var(--fill); color:var(--muted)}
+code{font-family:var(--mono); font-size:.89em; background:var(--fill); padding:1px 5px;
+  border-radius:3px; overflow-wrap:anywhere}
+pre{background:var(--surface); border:1px solid var(--line); padding:14px 16px;
+  overflow:auto; margin:0 0 16px; line-height:1.5}
+pre code{background:none; padding:0; font-size:12.5px; white-space:pre}
+table{border-collapse:collapse; width:100%; margin:0 0 18px; font-size:14px;
+  display:block; overflow-x:auto}
+thead th{background:var(--fill); text-align:left}
+th,td{border:1px solid var(--line); padding:7px 10px; vertical-align:top}
+tbody tr:nth-child(even){background:color-mix(in srgb, var(--fill) 45%, transparent)}
+article table code{font-size:.86em}
+footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--line);
+  color:var(--muted); font-size:12.5px}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr; gap:24px}
+  nav.toc{position:static; max-height:none; border-left:0; border-top:1px solid var(--line);
+    border-bottom:1px solid var(--line); padding:12px 0}
+  .wrap{padding:24px 16px 64px}
+}
+@media print{
+  .topbar,nav.toc{display:none}
+  body{background:#fff; color:#000; font-size:10.5pt}
+  .wrap{max-width:none; padding:0}
+  .layout{display:block}
+  article{max-width:none}
+  a{color:#000}
+  pre,table{break-inside:avoid}
+  article h2{break-after:avoid}
+}
+
+figure.fig{margin:26px 0 32px}
+figure.fig .fig-frame{background:#F4F6F3; border:1px solid var(--line); padding:12px; overflow-x:auto}
+figure.fig svg{max-width:100%; height:auto; display:block; margin:0 auto}
+figure.fig figcaption{margin-top:9px; font-size:13px; color:var(--muted); line-height:1.5; max-width:88ch}
+figure.fig .fig-open{font-family:var(--mono); font-size:11px; white-space:nowrap; margin-left:6px}
+@media print{ figure.fig{break-inside:avoid} }
+</style>
+</head>
+<body>
+<div class="topbar"><span class="brand">VERA Studio · architecture overview</span><span class="meta">tree d6d9797 · 2026-11-18 · high-level · 6 figures</span></div>
+<div class="wrap">
+  <header class="page">
+    <div class="eyebrow">VERA · on-device generation</div>
+    <h1>VERA Studio — architecture overview</h1>
+    <p class="meta">The short view: what runs where, how a request becomes a program, and how that program executes and renders on the phone. Six diagrams carry the structure; the complete analysis with code references is in <a href="architecture-analysis.html">architecture-analysis.html</a> (<a href="architecture-analysis.zh-CN.html">中文</a>).</p>
+  </header>
+  <div class="layout">
+    <nav class="toc" aria-label="Contents"><div class="toc-label">Contents / 目录</div><div class="toc">
+<ul>
+<li><a href="#design-invariants">Design invariants</a></li>
+<li><a href="#1-system-at-a-glance">1. System at a glance</a></li>
+<li><a href="#2-the-language-and-the-ui-model">2. The language and the UI model</a></li>
+<li><a href="#3-from-source-to-execution">3. From source to execution</a></li>
+<li><a href="#4-how-a-request-becomes-a-program">4. How a request becomes a program</a></li>
+<li><a href="#5-on-the-device-execution-and-rendering">5. On the device: execution and rendering</a></li>
+<li><a href="#6-the-host-application">6. The host application</a></li>
+<li><a href="#7-what-the-device-run-showed">7. What the device run showed</a></li>
+<li><a href="#8-how-quality-and-performance-are-held">8. How quality and performance are held</a></li>
+<li><a href="#9-design-consequences">9. Design consequences</a></li>
+<li><a href="#10-where-to-go-deeper">10. Where to go deeper</a></li>
+</ul>
+</div>
+</nav>
+    <article>
+<p><strong>In one sentence:</strong> someone describes an app in plain words; a cloud model supplies the plan and the program text, and the phone compiles, verifies, executes and renders the result as native ArkUI — with the generated program running inside a sealed VM that can produce data, but never touch the platform directly.</p>
+<p>This is the short, high-level view. The full analysis, with code and line references, is in
+<a href="architecture-analysis.md"><code>architecture-analysis.md</code></a> (中文版：<a href="architecture-analysis.zh-CN.md"><code>architecture-analysis.zh-CN.md</code></a>).</p>
+<hr />
+<h2 id="design-invariants">Design invariants</h2>
+<table>
+<thead>
+<tr>
+<th>Invariant</th>
+<th>Why it matters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The catalogue is the single source of truth</strong></td>
+<td>The compiler's accepted signatures, the prompt's component descriptions and the renderer's vocabulary all derive from one table, so they cannot drift apart unnoticed.</td>
+</tr>
+<tr>
+<td><strong>Generation is verified on the device</strong></td>
+<td>Compiling, type-checking, smoke-running and repairing happen locally; the cloud only supplies text. A generated program is checked before anyone sees it.</td>
+</tr>
+<tr>
+<td><strong>The VM is sealed</strong></td>
+<td>It holds no ArkUI object, socket, timer or clock. It returns data; the host owns every native object and every system call. A bad generation can produce a wrong screen or a trapped program, not an arbitrary system call.</td>
+</tr>
+<tr>
+<td><strong>ArkUI stays native</strong></td>
+<td>Every visible element is a real ArkUI component. One renderer is the only bridge between the generated program and the system.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1-system-at-a-glance">1. System at a glance</h2>
+<figure class="fig" id="fig-1"><div class="fig-frame"><svg class="fig-svg" width="533pt" height="606pt"
+ viewBox="0.00 0.00 532.80 605.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 591.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-591.4 518.4,-591.4 518.4,14.4 -14.4,14.4"/>
+<g id="clust1" class="cluster">
+<title>cluster_cloud</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" stroke-dasharray="5,2" d="M33,-497C33,-497 171,-497 171,-497 177,-497 183,-503 183,-509 183,-509 183,-557 183,-557 183,-563 177,-569 171,-569 171,-569 33,-569 33,-569 27,-569 21,-563 21,-557 21,-557 21,-509 21,-509 21,-503 27,-497 33,-497"/>
+<text text-anchor="middle" x="102" y="-557.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">CLOUD</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_app</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" d="M20,-8C20,-8 184,-8 184,-8 190,-8 196,-14 196,-20 196,-20 196,-460 196,-460 196,-466 190,-472 184,-472 184,-472 20,-472 20,-472 14,-472 8,-466 8,-460 8,-460 8,-20 8,-20 8,-14 14,-8 20,-8"/>
+<text text-anchor="middle" x="102" y="-460.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">HOST APP · ArkTS / ArkUI</text>
+</g>
+<g id="clust3" class="cluster">
+<title>cluster_os</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" d="M216,-8C216,-8 484,-8 484,-8 490,-8 496,-14 496,-20 496,-20 496,-66 496,-66 496,-72 490,-78 484,-78 484,-78 216,-78 216,-78 210,-78 204,-72 204,-66 204,-66 204,-20 204,-20 204,-14 210,-8 216,-8"/>
+<text text-anchor="middle" x="350" y="-66.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">HARMONYOS</text>
+</g>
+<!-- model -->
+<g id="node1" class="node">
+<title>model</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M162.5,-543C162.5,-543 41.5,-543 41.5,-543 35.5,-543 29.5,-537 29.5,-531 29.5,-531 29.5,-517 29.5,-517 29.5,-511 35.5,-505 41.5,-505 41.5,-505 162.5,-505 162.5,-505 168.5,-505 174.5,-511 174.5,-517 174.5,-517 174.5,-531 174.5,-531 174.5,-537 168.5,-543 162.5,-543"/>
+<text text-anchor="middle" x="102" y="-531.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Chat model</text>
+<text text-anchor="middle" x="102" y="-521.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">OpenAI&#45;compatible</text>
+<text text-anchor="middle" x="102" y="-511.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">plan · source · section text</text>
+</g>
+<!-- gen -->
+<g id="node2" class="node">
+<title>gen</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M175.5,-446C175.5,-446 28.5,-446 28.5,-446 22.5,-446 16.5,-440 16.5,-434 16.5,-434 16.5,-422 16.5,-422 16.5,-416 22.5,-410 28.5,-410 28.5,-410 175.5,-410 175.5,-410 181.5,-410 187.5,-416 187.5,-422 187.5,-422 187.5,-434 187.5,-434 187.5,-440 181.5,-446 175.5,-446"/>
+<text text-anchor="middle" x="102" y="-430.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">GeneratePage</text>
+<text text-anchor="middle" x="102" y="-420.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">prompt · route · retries · metrics</text>
+</g>
+<!-- model&#45;&gt;gen -->
+<g id="edge1" class="edge">
+<title>model&#45;&gt;gen</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M102,-504.88C102,-490.03 102,-468.91 102,-452.72"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="104.28,-452.62 102,-446.12 99.73,-452.62 104.28,-452.62"/>
+<text text-anchor="middle" x="113" y="-482.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reply</text>
+</g>
+<!-- agent -->
+<g id="node3" class="node">
+<title>agent</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M149.5,-373C149.5,-373 36.5,-373 36.5,-373 30.5,-373 24.5,-367 24.5,-361 24.5,-361 24.5,-349 24.5,-349 24.5,-343 30.5,-337 36.5,-337 36.5,-337 149.5,-337 149.5,-337 155.5,-337 161.5,-343 161.5,-349 161.5,-349 161.5,-361 161.5,-361 161.5,-367 155.5,-373 149.5,-373"/>
+<text text-anchor="middle" x="93" y="-357.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Agent &amp; composer</text>
+<text text-anchor="middle" x="93" y="-347.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">plan · choose · fill · holes</text>
+</g>
+<!-- gen&#45;&gt;agent -->
+<g id="edge2" class="edge">
+<title>gen&#45;&gt;agent</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M99.82,-409.81C98.67,-400.74 97.24,-389.48 95.99,-379.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="98.23,-379.19 95.16,-373.03 93.72,-379.76 98.23,-379.19"/>
+</g>
+<!-- compiler -->
+<g id="node4" class="node">
+<title>compiler</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M133.5,-300C133.5,-300 36.5,-300 36.5,-300 30.5,-300 24.5,-294 24.5,-288 24.5,-288 24.5,-276 24.5,-276 24.5,-270 30.5,-264 36.5,-264 36.5,-264 133.5,-264 133.5,-264 139.5,-264 145.5,-270 145.5,-276 145.5,-276 145.5,-288 145.5,-288 145.5,-294 139.5,-300 133.5,-300"/>
+<text text-anchor="middle" x="85" y="-284.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VeraCompiler</text>
+<text text-anchor="middle" x="85" y="-274.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">parse · analyse · emit</text>
+</g>
+<!-- agent&#45;&gt;compiler -->
+<g id="edge3" class="edge">
+<title>agent&#45;&gt;compiler</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M91.06,-336.81C90.04,-327.74 88.77,-316.48 87.66,-306.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="89.91,-306.23 86.92,-300.03 85.39,-306.74 89.91,-306.23"/>
+<text text-anchor="middle" x="103" y="-316.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">source</text>
+</g>
+<!-- vm -->
+<g id="node5" class="node">
+<title>vm</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M115.5,-227C115.5,-227 36.5,-227 36.5,-227 30.5,-227 24.5,-221 24.5,-215 24.5,-215 24.5,-203 24.5,-203 24.5,-197 30.5,-191 36.5,-191 36.5,-191 115.5,-191 115.5,-191 121.5,-191 127.5,-197 127.5,-203 127.5,-203 127.5,-215 127.5,-215 127.5,-221 121.5,-227 115.5,-227"/>
+<text text-anchor="middle" x="76" y="-211.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Virtual machine</text>
+<text text-anchor="middle" x="76" y="-201.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">sealed · data only</text>
+</g>
+<!-- compiler&#45;&gt;vm -->
+<g id="edge4" class="edge">
+<title>compiler&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M82.82,-263.81C81.67,-254.74 80.24,-243.48 78.99,-233.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="81.23,-233.19 78.16,-227.03 76.72,-233.76 81.23,-233.19"/>
+<text text-anchor="middle" x="93" y="-243.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">VBC2</text>
+</g>
+<!-- renderer -->
+<g id="node6" class="node">
+<title>renderer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M176,-145C176,-145 54,-145 54,-145 48,-145 42,-139 42,-133 42,-133 42,-121 42,-121 42,-115 48,-109 54,-109 54,-109 176,-109 176,-109 182,-109 188,-115 188,-121 188,-121 188,-133 188,-133 188,-139 182,-145 176,-145"/>
+<text text-anchor="middle" x="115" y="-129.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VeraPreview</text>
+<text text-anchor="middle" x="115" y="-119.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">decode · reconcile · render</text>
+</g>
+<!-- vm&#45;&gt;renderer -->
+<g id="edge5" class="edge">
+<title>vm&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M50.49,-190.88C39.94,-181.62 31.69,-169.88 39,-159 41.45,-155.35 44.42,-152.13 47.73,-149.29"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="49.41,-150.88 53.21,-145.13 46.66,-147.25 49.41,-150.88"/>
+<text text-anchor="middle" x="59" y="-170.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">view tree</text>
+<text text-anchor="middle" x="59" y="-161.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">(as data)</text>
+</g>
+<!-- renderer&#45;&gt;vm -->
+<g id="edge8" class="edge">
+<title>renderer&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M106.69,-145.05C101.06,-156.59 93.56,-171.99 87.38,-184.67"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="85.27,-183.8 84.46,-190.64 89.36,-185.8 85.27,-183.8"/>
+<text text-anchor="middle" x="142.5" y="-165.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">handler(state, value)</text>
+</g>
+<!-- store -->
+<g id="node7" class="node">
+<title>store</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M148.5,-52C148.5,-52 81.5,-52 81.5,-52 75.5,-52 69.5,-46 69.5,-40 69.5,-40 69.5,-28 69.5,-28 69.5,-22 75.5,-16 81.5,-16 81.5,-16 148.5,-16 148.5,-16 154.5,-16 160.5,-22 160.5,-28 160.5,-28 160.5,-40 160.5,-40 160.5,-46 154.5,-52 148.5,-52"/>
+<text text-anchor="middle" x="115" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ProjectStore</text>
+<text text-anchor="middle" x="115" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">versions · state</text>
+</g>
+<!-- renderer&#45;&gt;store -->
+<g id="edge11" class="edge">
+<title>renderer&#45;&gt;store</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M115,-102.01C115,-88.63 115,-72.02 115,-58.68"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="112.73,-102.38 115,-108.88 117.28,-102.38 112.73,-102.38"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="117.28,-58.54 115,-52.04 112.73,-58.54 117.28,-58.54"/>
+<text text-anchor="middle" x="126" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">state</text>
+</g>
+<!-- arkui -->
+<g id="node8" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M475.5,-52C475.5,-52 390.5,-52 390.5,-52 384.5,-52 378.5,-46 378.5,-40 378.5,-40 378.5,-28 378.5,-28 378.5,-22 384.5,-16 390.5,-16 390.5,-16 475.5,-16 475.5,-16 481.5,-16 487.5,-22 487.5,-28 487.5,-28 487.5,-40 487.5,-40 487.5,-46 481.5,-52 475.5,-52"/>
+<text text-anchor="middle" x="433" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+<text text-anchor="middle" x="433" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">native components</text>
+</g>
+<!-- renderer&#45;&gt;arkui -->
+<g id="edge6" class="edge">
+<title>renderer&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M188.17,-122.84C253.64,-119.02 344.08,-111 376,-95 392.97,-86.49 407.61,-70.79 417.8,-57.58"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="419.82,-58.66 421.89,-52.09 416.18,-55.94 419.82,-58.66"/>
+<text text-anchor="middle" x="419" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace writes</text>
+</g>
+<!-- platform -->
+<g id="node9" class="node">
+<title>platform</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M350,-52C350,-52 224,-52 224,-52 218,-52 212,-46 212,-40 212,-40 212,-28 212,-28 212,-22 218,-16 224,-16 224,-16 350,-16 350,-16 356,-16 362,-22 362,-28 362,-28 362,-40 362,-40 362,-46 356,-52 350,-52"/>
+<text text-anchor="middle" x="287" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">intent driver · SDK adapters</text>
+<text text-anchor="middle" x="287" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Calendar Kit</text>
+</g>
+<!-- renderer&#45;&gt;platform -->
+<g id="edge9" class="edge">
+<title>renderer&#45;&gt;platform</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M147.35,-108.88C176.18,-93.63 218.4,-71.29 248.86,-55.18"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="250.11,-57.09 254.79,-52.04 247.98,-53.07 250.11,-57.09"/>
+<text text-anchor="middle" x="199.5" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">effects</text>
+</g>
+<!-- arkui&#45;&gt;renderer -->
+<g id="edge7" class="edge">
+<title>arkui&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M412.69,-52.07C400.92,-61.1 385.42,-71.62 370,-78 313.92,-101.22 246.23,-113.29 194.69,-119.52"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="194.36,-117.27 188.17,-120.29 194.89,-121.79 194.36,-117.27"/>
+<text text-anchor="middle" x="350" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tap</text>
+</g>
+<!-- platform&#45;&gt;renderer -->
+<g id="edge10" class="edge">
+<title>platform&#45;&gt;renderer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M271.24,-52.24C258.15,-65.62 238.43,-83.73 218,-95 209.96,-99.43 201.21,-103.31 192.32,-106.67"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="191.48,-104.56 186.15,-108.92 193.04,-108.83 191.48,-104.56"/>
+<text text-anchor="middle" x="245.5" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">answer</text>
+</g>
+<!-- catalogue -->
+<g id="node10" class="node">
+<title>catalogue</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M340.5,-543C340.5,-543 203.5,-543 203.5,-543 197.5,-543 191.5,-537 191.5,-531 191.5,-531 191.5,-517 191.5,-517 191.5,-511 197.5,-505 203.5,-505 203.5,-505 340.5,-505 340.5,-505 346.5,-505 352.5,-511 352.5,-517 352.5,-517 352.5,-531 352.5,-531 352.5,-537 346.5,-543 340.5,-543"/>
+<text text-anchor="middle" x="272" y="-531.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">CATALOGUES</text>
+<text text-anchor="middle" x="272" y="-521.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">std/ui (64) · intents · SDK · gfx</text>
+<text text-anchor="middle" x="272" y="-511.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">one source of truth</text>
+</g>
+<!-- catalogue&#45;&gt;agent -->
+<g id="edge12" class="edge">
+<title>catalogue&#45;&gt;agent</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M229.27,-504.98C222.69,-500.59 216.57,-495.3 212,-489 190.97,-460 220.86,-435.8 196,-410 177.6,-390.91 161.5,-408.29 138,-396 129.12,-391.36 120.58,-384.58 113.37,-377.92"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="114.87,-376.21 108.6,-373.36 111.72,-379.5 114.87,-376.21"/>
+<text text-anchor="middle" x="239" y="-425.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">parts / sections</text>
+</g>
+<!-- catalogue&#45;&gt;compiler -->
+<g id="edge13" class="edge">
+<title>catalogue&#45;&gt;compiler</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M251.61,-504.79C245.19,-496.89 241.14,-487.69 247,-480 255.1,-469.36 267.9,-482.64 276,-472 292.69,-450.08 294.26,-430.64 276,-410 242.18,-371.77 195.82,-434.23 162,-396 154.83,-387.89 167.22,-383.46 170,-373 174.11,-357.54 177.7,-351.02 170,-337 169.61,-336.3 141.57,-318.55 117.8,-303.59"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="118.9,-301.59 112.18,-300.06 116.47,-305.44 118.9,-301.59"/>
+<text text-anchor="middle" x="184" y="-389.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">signatures</text>
+</g>
+<!-- catalogue&#45;&gt;renderer -->
+<g id="edge14" class="edge">
+<title>catalogue&#45;&gt;renderer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M282.5,-504.76C287.34,-495.31 292.55,-483.39 295,-472 300.79,-445.06 300.47,-437.01 295,-410 270.97,-291.31 274.75,-244.5 189,-159 185.03,-155.04 180.48,-151.56 175.63,-148.51"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="176.57,-146.42 169.81,-145.11 174.28,-150.35 176.57,-146.42"/>
+<text text-anchor="middle" x="306.5" y="-316.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">kinds / styles</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 1 — Where each part runs. The cloud writes text (a plan and/or program source). The phone assembles the prompt, compiles the result, runs the VM, renders the data tree and stores state. Platform access leaves through a queued effect, and answers return as ordinary handler dispatches. <a class="fig-open" href="figures/1-system-map.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<p>The system divides cleanly into three worlds:</p>
+<ul>
+<li><strong>Cloud</strong> — an OpenAI-compatible chat model. It writes a <em>plan of needs</em>, section content, or a whole program. It receives no code execution authority.</li>
+<li><strong>Host app</strong> — the HarmonyOS ArkTS application. It owns the generation route, the compiler, the VM, the renderer, project storage, chat, widgets and platform integrations.</li>
+<li><strong>Platform seam</strong> — intent dispatch, curated SDK adapters and Calendar Kit. Only the host crosses this seam, and only through catalogued targets.</li>
+</ul>
+<hr />
+<h2 id="2-the-language-and-the-ui-model">2. The language and the UI model</h2>
+<p>VERA-L is deliberately small: JSON-serialisable state classes (<code>@jsonable</code>), <code>init()</code>, a pure <code>view(state)</code>, and handlers of the form <code>(state, value) -&gt; state</code>. State is immutable; <code>view</code> is re-evaluated on every change. Besides <code>std/ui</code>, the language offers <code>std/time</code>, <code>std/math</code>, <code>std/strings</code> and the platform-facing <code>std/sdk</code>, plus <code>std/gfx</code> and <code>std/scene</code> for drawing and 3D.</p>
+<p><code>std/ui</code> is generated from the catalogue: currently <strong>65 components</strong>, <strong>60 style sets</strong>, <strong>16 icons</strong> and <strong>6 theme presets</strong>. Components range from primitives (<code>Column</code>, <code>Text</code>, <code>Button</code>) to full-screen composites (<code>Hero</code>, <code>Section</code>, <code>TileGrid</code>, <code>ProgressRing</code>, <code>Surface</code>, <code>World</code>). Typed number components exist because the language deliberately has no number formatting or string-to-int conversion.</p>
+<figure class="fig" id="fig-2"><div class="fig-frame"><svg class="fig-svg" width="508pt" height="213pt"
+ viewBox="0.00 0.00 508.30 212.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 198.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-198.4 493.9,-198.4 493.9,14.4 -14.4,14.4"/>
+<!-- row -->
+<g id="node1" class="node">
+<title>row</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M340.5,-184C340.5,-184 125.5,-184 125.5,-184 119.5,-184 113.5,-178 113.5,-172 113.5,-172 113.5,-160 113.5,-160 113.5,-154 119.5,-148 125.5,-148 125.5,-148 340.5,-148 340.5,-148 346.5,-148 352.5,-154 352.5,-160 352.5,-160 352.5,-172 352.5,-172 352.5,-178 346.5,-184 340.5,-184"/>
+<text text-anchor="middle" x="233" y="-168.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ONE CATALOGUE ROW</text>
+<text text-anchor="middle" x="233" y="-158.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">name · node kind · props · style set · guidance</text>
+</g>
+<!-- compiler -->
+<g id="node2" class="node">
+<title>compiler</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M136,-111C136,-111 12,-111 12,-111 6,-111 0,-105 0,-99 0,-99 0,-85 0,-85 0,-79 6,-73 12,-73 12,-73 136,-73 136,-73 142,-73 148,-79 148,-85 148,-85 148,-99 148,-99 148,-105 142,-111 136,-111"/>
+<text text-anchor="middle" x="74" y="-99.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">COMPILER SIGNATURE</text>
+<text text-anchor="middle" x="74" y="-89.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ui.Component(...) accepted</text>
+<text text-anchor="middle" x="74" y="-79.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">or rejected before it runs</text>
+</g>
+<!-- row&#45;&gt;compiler -->
+<g id="edge1" class="edge">
+<title>row&#45;&gt;compiler</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M195.32,-147.94C172.72,-137.7 143.81,-124.61 119.88,-113.78"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="120.77,-111.68 113.91,-111.07 118.89,-115.83 120.77,-111.68"/>
+<text text-anchor="middle" x="186" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">generated</text>
+</g>
+<!-- prompt -->
+<g id="node3" class="node">
+<title>prompt</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M290,-110C290,-110 176,-110 176,-110 170,-110 164,-104 164,-98 164,-98 164,-86 164,-86 164,-80 170,-74 176,-74 176,-74 290,-74 290,-74 296,-74 302,-80 302,-86 302,-86 302,-98 302,-98 302,-104 296,-110 290,-110"/>
+<text text-anchor="middle" x="233" y="-94.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">PROMPT PARAGRAPH</text>
+<text text-anchor="middle" x="233" y="-84.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">what it is · when to use it</text>
+</g>
+<!-- row&#45;&gt;prompt -->
+<g id="edge2" class="edge">
+<title>row&#45;&gt;prompt</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M233,-147.94C233,-138.75 233,-127.25 233,-117.16"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="235.28,-116.94 233,-110.44 230.73,-116.94 235.28,-116.94"/>
+<text text-anchor="middle" x="248" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">spliced</text>
+</g>
+<!-- renderer -->
+<g id="node4" class="node">
+<title>renderer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M467.5,-110C467.5,-110 330.5,-110 330.5,-110 324.5,-110 318.5,-104 318.5,-98 318.5,-98 318.5,-86 318.5,-86 318.5,-80 324.5,-74 330.5,-74 330.5,-74 467.5,-74 467.5,-74 473.5,-74 479.5,-80 479.5,-86 479.5,-86 479.5,-98 479.5,-98 479.5,-104 473.5,-110 467.5,-110"/>
+<text text-anchor="middle" x="399" y="-94.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">RENDERER BRANCH</text>
+<text text-anchor="middle" x="399" y="-84.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">node kind → ArkUI component</text>
+</g>
+<!-- row&#45;&gt;renderer -->
+<g id="edge3" class="edge">
+<title>row&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M272.34,-147.94C296.75,-137.35 328.2,-123.71 353.66,-112.67"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="354.6,-114.74 359.66,-110.07 352.79,-110.56 354.6,-114.74"/>
+<text text-anchor="middle" x="337.5" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">mapped</text>
+</g>
+<!-- drift -->
+<g id="node5" class="node">
+<title>drift</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M465,-36C465,-36 333,-36 333,-36 327,-36 321,-30 321,-24 321,-24 321,-12 321,-12 321,-6 327,0 333,0 333,0 465,0 465,0 471,0 477,-6 477,-12 477,-12 477,-24 477,-24 477,-30 471,-36 465,-36"/>
+<text text-anchor="middle" x="399" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">STARTUP DRIFT CHECK</text>
+<text text-anchor="middle" x="399" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">catalogKinds() vs RENDERED</text>
+</g>
+<!-- renderer&#45;&gt;drift -->
+<g id="edge4" class="edge">
+<title>renderer&#45;&gt;drift</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M399,-73.94C399,-64.75 399,-53.25 399,-43.16"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="401.28,-42.94 399,-36.44 396.73,-42.94 401.28,-42.94"/>
+<text text-anchor="middle" x="437" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">checked at mount</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 2 — The catalogue triangle. One row becomes three things: the signature the compiler accepts, the paragraph the model reads, and the branch the renderer draws. A startup check compares the renderer's node-kind list with the catalogue, so an added component cannot silently render as a blank area. <a class="fig-open" href="figures/2-catalogue.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<hr />
+<h2 id="3-from-source-to-execution">3. From source to execution</h2>
+<p>The compiler is a conventional pipeline, implemented on the phone: <strong>lexer/parser → analyser → bytecode compiler → VBC2 JSON</strong>. The analyser checks types, catalogue signatures, handler roles and <code>sdk.call</code> targets before anything runs. Diagnostics are structured and are fed back to the model when a program is repaired.</p>
+<p>The VM is a compact stack machine with 31 opcodes. It executes functions, closures and state updates, enforces a step budget, and reports runtime traps with codes. Because it has no system handles, the same bytecode can run in the app, in a smoke runner, and in host checks.</p>
+<figure class="fig" id="fig-3"><div class="fig-frame"><svg class="fig-svg" width="593pt" height="434pt"
+ viewBox="0.00 0.00 592.80 433.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 419.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-419.4 578.4,-419.4 578.4,14.4 -14.4,14.4"/>
+<!-- source -->
+<g id="node1" class="node">
+<title>source</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M128,-405C128,-405 45,-405 45,-405 39,-405 33,-399 33,-393 33,-393 33,-381 33,-381 33,-375 39,-369 45,-369 45,-369 128,-369 128,-369 134,-369 140,-375 140,-381 140,-381 140,-393 140,-393 140,-399 134,-405 128,-405"/>
+<text text-anchor="middle" x="86.5" y="-389.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VERA&#45;L source</text>
+<text text-anchor="middle" x="86.5" y="-379.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(the model&#39;s reply)</text>
+</g>
+<!-- parser -->
+<g id="node2" class="node">
+<title>parser</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M161,-332C161,-332 12,-332 12,-332 6,-332 0,-326 0,-320 0,-320 0,-308 0,-308 0,-302 6,-296 12,-296 12,-296 161,-296 161,-296 167,-296 173,-302 173,-308 173,-308 173,-320 173,-320 173,-326 167,-332 161,-332"/>
+<text text-anchor="middle" x="86.5" y="-316.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Parser</text>
+<text text-anchor="middle" x="86.5" y="-306.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">lexer + recursive descent → AST</text>
+</g>
+<!-- source&#45;&gt;parser -->
+<g id="edge1" class="edge">
+<title>source&#45;&gt;parser</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M86.5,-368.81C86.5,-359.74 86.5,-348.48 86.5,-338.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="88.78,-338.53 86.5,-332.03 84.23,-338.53 88.78,-338.53"/>
+<text text-anchor="middle" x="100.5" y="-348.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tokens</text>
+</g>
+<!-- analyzer -->
+<g id="node3" class="node">
+<title>analyzer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M349.5,-259C349.5,-259 209.5,-259 209.5,-259 203.5,-259 197.5,-253 197.5,-247 197.5,-247 197.5,-233 197.5,-233 197.5,-227 203.5,-221 209.5,-221 209.5,-221 349.5,-221 349.5,-221 355.5,-221 361.5,-227 361.5,-233 361.5,-233 361.5,-247 361.5,-247 361.5,-253 355.5,-259 349.5,-259"/>
+<text text-anchor="middle" x="279.5" y="-247.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Analyzer</text>
+<text text-anchor="middle" x="279.5" y="-237.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">types · catalogue signatures</text>
+<text text-anchor="middle" x="279.5" y="-227.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">handler roles · sdk.call targets</text>
+</g>
+<!-- parser&#45;&gt;analyzer -->
+<g id="edge2" class="edge">
+<title>parser&#45;&gt;analyzer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M132.24,-295.94C160.02,-285.57 195.66,-272.28 224.92,-261.36"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="225.76,-263.48 231.06,-259.07 224.17,-259.21 225.76,-263.48"/>
+<text text-anchor="middle" x="197" y="-275.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">AST</text>
+</g>
+<!-- emitter -->
+<g id="node4" class="node">
+<title>emitter</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M334.5,-184C334.5,-184 224.5,-184 224.5,-184 218.5,-184 212.5,-178 212.5,-172 212.5,-172 212.5,-158 212.5,-158 212.5,-152 218.5,-146 224.5,-146 224.5,-146 334.5,-146 334.5,-146 340.5,-146 346.5,-152 346.5,-158 346.5,-158 346.5,-172 346.5,-172 346.5,-178 340.5,-184 334.5,-184"/>
+<text text-anchor="middle" x="279.5" y="-172.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">BytecodeCompiler</text>
+<text text-anchor="middle" x="279.5" y="-162.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">stack&#45;machine functions</text>
+<text text-anchor="middle" x="279.5" y="-152.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">closures · classes</text>
+</g>
+<!-- analyzer&#45;&gt;emitter -->
+<g id="edge3" class="edge">
+<title>analyzer&#45;&gt;emitter</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-220.96C279.5,-211.83 279.5,-200.62 279.5,-190.7"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-190.59 279.5,-184.09 277.23,-190.59 281.78,-190.59"/>
+<text text-anchor="middle" x="306.5" y="-200.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">typed model</text>
+</g>
+<!-- diag -->
+<g id="node8" class="node">
+<title>diag</title>
+<path fill="#fbe9e7" stroke="#8f5a13" stroke-width="1.1" d="M552,-258C552,-258 423,-258 423,-258 417,-258 411,-252 411,-246 411,-246 411,-234 411,-234 411,-228 417,-222 423,-222 423,-222 552,-222 552,-222 558,-222 564,-228 564,-234 564,-234 564,-246 564,-246 564,-252 558,-258 552,-258"/>
+<text text-anchor="middle" x="487.5" y="-242.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">CompileError + Diagnostic[]</text>
+<text text-anchor="middle" x="487.5" y="-232.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">line · column · message</text>
+</g>
+<!-- analyzer&#45;&gt;diag -->
+<g id="edge7" class="edge">
+<title>analyzer&#45;&gt;diag</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M361.71,-240C375.66,-240 390.16,-240 404.15,-240"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="404.47,-242.28 410.97,-240 404.47,-237.73 404.47,-242.28"/>
+<text text-anchor="middle" x="386.25" y="-245.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">on error</text>
+</g>
+<!-- vbc2 -->
+<g id="node5" class="node">
+<title>vbc2</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M311,-109C311,-109 248,-109 248,-109 242,-109 236,-103 236,-97 236,-97 236,-85 236,-85 236,-79 242,-73 248,-73 248,-73 311,-73 311,-73 317,-73 323,-79 323,-85 323,-85 323,-97 323,-97 323,-103 317,-109 311,-109"/>
+<text text-anchor="middle" x="279.5" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VBC2</text>
+<text text-anchor="middle" x="279.5" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">JSON bytecode</text>
+</g>
+<!-- emitter&#45;&gt;vbc2 -->
+<g id="edge4" class="edge">
+<title>emitter&#45;&gt;vbc2</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-145.83C279.5,-136.85 279.5,-125.88 279.5,-116.2"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-115.92 279.5,-109.42 277.23,-115.92 281.78,-115.92"/>
+<text text-anchor="middle" x="297.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">serialise</text>
+</g>
+<!-- vm -->
+<g id="node6" class="node">
+<title>vm</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M337,-36C337,-36 222,-36 222,-36 216,-36 210,-30 210,-24 210,-24 210,-12 210,-12 210,-6 216,0 222,0 222,0 337,0 337,0 343,0 349,-6 349,-12 349,-12 349,-24 349,-24 349,-30 343,-36 337,-36"/>
+<text text-anchor="middle" x="279.5" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VirtualMachine</text>
+<text text-anchor="middle" x="279.5" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">31 opcodes · step budget</text>
+</g>
+<!-- vbc2&#45;&gt;vm -->
+<g id="edge5" class="edge">
+<title>vbc2&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-72.81C279.5,-63.74 279.5,-52.48 279.5,-42.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-42.53 279.5,-36.03 277.23,-42.53 281.78,-42.53"/>
+<text text-anchor="middle" x="313" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">deserializeVbc2</text>
+</g>
+<!-- catalogue -->
+<g id="node7" class="node">
+<title>catalogue</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M383,-332C383,-332 336,-332 336,-332 330,-332 324,-326 324,-320 324,-320 324,-308 324,-308 324,-302 330,-296 336,-296 336,-296 383,-296 383,-296 389,-296 395,-302 395,-308 395,-308 395,-320 395,-320 395,-326 389,-332 383,-332"/>
+<text text-anchor="middle" x="359.5" y="-311.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Catalogues</text>
+</g>
+<!-- catalogue&#45;&gt;analyzer -->
+<g id="edge6" class="edge">
+<title>catalogue&#45;&gt;analyzer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M340.54,-295.94C329.79,-286.26 316.2,-274.03 304.57,-263.56"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="306.07,-261.86 299.72,-259.2 303.03,-265.24 306.07,-261.86"/>
+<text text-anchor="middle" x="345.5" y="-275.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">signatures</text>
+</g>
+<!-- diag&#45;&gt;source -->
+<g id="edge8" class="edge">
+<title>diag&#45;&gt;source</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M410.94,-253.8C336.23,-266.71 231.4,-286.11 214.5,-296 195.77,-306.97 198.47,-318.47 181.5,-332 165.24,-344.96 145.49,-356.72 128.21,-365.93"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="127.15,-363.92 122.46,-368.96 129.27,-367.95 127.15,-363.92"/>
+<text text-anchor="middle" x="265.5" y="-311.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">fed back (≤ 3 attempts)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 3 — Compilation and checking stay on the device. The model's reply is never trusted directly: it becomes bytecode only after passing the analyser, and it is smoke-run before being served. <a class="fig-open" href="figures/3-compiler.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<hr />
+<h2 id="4-how-a-request-becomes-a-program">4. How a request becomes a program</h2>
+<p>Three generation modes share the same on-device pipeline: a <strong>cloud</strong> OpenAI-compatible endpoint, a <strong>local</strong> llama.cpp model, and a <strong>server</strong> that returns source plus bytecode. Key configuration (provider, model, keys, server address, Jev proxy) is supplied at runtime and stored on the device, never compiled in.</p>
+<p>The request is handled by a <strong>route</strong>:</p>
+<ol>
+<li><strong>Surface route</strong> — requests that look like games, toys or drawings are classified first and may become a single <code>ui.Surface</code> program (written, compiled, played and repaired).</li>
+<li><strong>Agent route</strong> — the model writes a <em>plan of needs</em>; the phone asks the user any blocking questions, chooses ready-made parts or catalogue sections, fills section content, writes any remaining holes, and assembles the program. A simple screen may contain no model-written program at all.</li>
+<li><strong>Whole-screen hole</strong> — if neither builds the screen, the plan itself is written as one section.</li>
+<li><strong>Not built</strong> — otherwise the result is reported explicitly, with a reason.</li>
+</ol>
+<p>All produced programs converge on the same gate: <strong>compile → smoke-run (and play, for surfaces) → repair with bounded retries → serve and save</strong>. Refinements follow the same spirit: structural edits reuse a stored composition record without the model; surface edits, widget writes and general model refinements each go through their own targeted loop and check.</p>
+<figure class="fig" id="fig-4"><div class="fig-frame"><svg class="fig-svg" width="432pt" height="560pt"
+ viewBox="0.00 0.00 432.30 559.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 545.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-545.4 417.9,-545.4 417.9,14.4 -14.4,14.4"/>
+<!-- request -->
+<g id="node1" class="node">
+<title>request</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M242.5,-531C242.5,-531 137.5,-531 137.5,-531 131.5,-531 125.5,-525 125.5,-519 125.5,-519 125.5,-507 125.5,-507 125.5,-501 131.5,-495 137.5,-495 137.5,-495 242.5,-495 242.5,-495 248.5,-495 254.5,-501 254.5,-507 254.5,-507 254.5,-519 254.5,-519 254.5,-525 248.5,-531 242.5,-531"/>
+<text text-anchor="middle" x="190" y="-510.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Plain&#45;language request</text>
+</g>
+<!-- route -->
+<g id="node2" class="node">
+<title>route</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M218.5,-466C218.5,-466 161.5,-466 161.5,-466 155.5,-466 149.5,-460 149.5,-454 149.5,-454 149.5,-442 149.5,-442 149.5,-436 155.5,-430 161.5,-430 161.5,-430 218.5,-430 218.5,-430 224.5,-430 230.5,-436 230.5,-442 230.5,-442 230.5,-454 230.5,-454 230.5,-460 224.5,-466 218.5,-466"/>
+<text text-anchor="middle" x="190" y="-450.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Route</text>
+<text text-anchor="middle" x="190" y="-440.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">buildScreen()</text>
+</g>
+<!-- request&#45;&gt;route -->
+<g id="edge1" class="edge">
+<title>request&#45;&gt;route</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-494.78C190,-487.98 190,-480.04 190,-472.71"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-472.69 190,-466.19 187.73,-472.69 192.28,-472.69"/>
+</g>
+<!-- plan -->
+<g id="node3" class="node">
+<title>plan</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M83.5,-393C83.5,-393 24.5,-393 24.5,-393 18.5,-393 12.5,-387 12.5,-381 12.5,-381 12.5,-369 12.5,-369 12.5,-363 18.5,-357 24.5,-357 24.5,-357 83.5,-357 83.5,-357 89.5,-357 95.5,-363 95.5,-369 95.5,-369 95.5,-381 95.5,-381 95.5,-387 89.5,-393 83.5,-393"/>
+<text text-anchor="middle" x="54" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Plan of needs</text>
+<text text-anchor="middle" x="54" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(model, JSON)</text>
+</g>
+<!-- route&#45;&gt;plan -->
+<g id="edge2" class="edge">
+<title>route&#45;&gt;plan</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M157.42,-429.99C137.97,-419.84 113.15,-406.88 92.7,-396.2"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="93.6,-394.11 86.78,-393.11 91.49,-398.14 93.6,-394.11"/>
+<text text-anchor="middle" x="143.5" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">agent</text>
+</g>
+<!-- surface -->
+<g id="node6" class="node">
+<title>surface</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M256,-393C256,-393 124,-393 124,-393 118,-393 112,-387 112,-381 112,-381 112,-369 112,-369 112,-363 118,-357 124,-357 124,-357 256,-357 256,-357 262,-357 268,-363 268,-369 268,-369 268,-381 268,-381 268,-387 262,-393 256,-393"/>
+<text text-anchor="middle" x="190" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Surface route</text>
+<text text-anchor="middle" x="190" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">write one ui.Surface program</text>
+</g>
+<!-- route&#45;&gt;surface -->
+<g id="edge3" class="edge">
+<title>route&#45;&gt;surface</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-429.81C190,-420.74 190,-409.48 190,-399.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-399.53 190,-393.03 187.73,-399.53 192.28,-399.53"/>
+<text text-anchor="middle" x="235" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">game / toy / drawing</text>
+</g>
+<!-- whole -->
+<g id="node7" class="node">
+<title>whole</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M391.5,-393C391.5,-393 296.5,-393 296.5,-393 290.5,-393 284.5,-387 284.5,-381 284.5,-381 284.5,-369 284.5,-369 284.5,-363 290.5,-357 296.5,-357 296.5,-357 391.5,-357 391.5,-357 397.5,-357 403.5,-363 403.5,-369 403.5,-369 403.5,-381 403.5,-381 403.5,-387 397.5,-393 391.5,-393"/>
+<text text-anchor="middle" x="344" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Whole&#45;screen hole</text>
+<text text-anchor="middle" x="344" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(plan as one section)</text>
+</g>
+<!-- route&#45;&gt;whole -->
+<g id="edge4" class="edge">
+<title>route&#45;&gt;whole</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M230.73,-436.19C247.62,-431.04 267.16,-424.2 284,-416 294.91,-410.68 306.17,-403.66 315.94,-396.98"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="317.47,-398.68 321.51,-393.1 314.87,-394.95 317.47,-398.68"/>
+<text text-anchor="middle" x="316" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">fallback</text>
+</g>
+<!-- choose -->
+<g id="node4" class="node">
+<title>choose</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M114,-320C114,-320 12,-320 12,-320 6,-320 0,-314 0,-308 0,-308 0,-296 0,-296 0,-290 6,-284 12,-284 12,-284 114,-284 114,-284 120,-284 126,-290 126,-296 126,-296 126,-308 126,-308 126,-314 120,-320 114,-320"/>
+<text text-anchor="middle" x="63" y="-304.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Choose &amp; fill</text>
+<text text-anchor="middle" x="63" y="-294.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">parts / sections / holes</text>
+</g>
+<!-- plan&#45;&gt;choose -->
+<g id="edge5" class="edge">
+<title>plan&#45;&gt;choose</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M56.18,-356.81C57.33,-347.74 58.76,-336.48 60.01,-326.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="62.28,-326.76 60.84,-320.03 57.77,-326.19 62.28,-326.76"/>
+<text text-anchor="middle" x="80.5" y="-336.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">questions</text>
+</g>
+<!-- assemble -->
+<g id="node5" class="node">
+<title>assemble</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M107.5,-247C107.5,-247 24.5,-247 24.5,-247 18.5,-247 12.5,-241 12.5,-235 12.5,-235 12.5,-223 12.5,-223 12.5,-217 18.5,-211 24.5,-211 24.5,-211 107.5,-211 107.5,-211 113.5,-211 119.5,-217 119.5,-223 119.5,-223 119.5,-235 119.5,-235 119.5,-241 113.5,-247 107.5,-247"/>
+<text text-anchor="middle" x="66" y="-231.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Assemble program</text>
+<text text-anchor="middle" x="66" y="-221.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(on the phone)</text>
+</g>
+<!-- choose&#45;&gt;assemble -->
+<g id="edge6" class="edge">
+<title>choose&#45;&gt;assemble</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M63.73,-283.81C64.11,-274.74 64.59,-263.48 65,-253.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="67.28,-253.62 65.28,-247.03 62.73,-253.43 67.28,-253.62"/>
+<text text-anchor="middle" x="83.5" y="-263.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">program</text>
+</g>
+<!-- compile -->
+<g id="node8" class="node">
+<title>compile</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M242.5,-174C242.5,-174 137.5,-174 137.5,-174 131.5,-174 125.5,-168 125.5,-162 125.5,-162 125.5,-150 125.5,-150 125.5,-144 131.5,-138 137.5,-138 137.5,-138 242.5,-138 242.5,-138 248.5,-138 254.5,-144 254.5,-150 254.5,-150 254.5,-162 254.5,-162 254.5,-168 248.5,-174 242.5,-174"/>
+<text text-anchor="middle" x="190" y="-158.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Compile</text>
+<text text-anchor="middle" x="190" y="-148.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(VeraCompiler → VBC2)</text>
+</g>
+<!-- assemble&#45;&gt;compile -->
+<g id="edge7" class="edge">
+<title>assemble&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M68.77,-210.83C70.87,-202.89 74.56,-193.93 81,-188 91.6,-178.23 105.07,-171.51 118.88,-166.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="119.71,-169.03 125.25,-164.93 118.37,-164.68 119.71,-169.03"/>
+</g>
+<!-- surface&#45;&gt;compile -->
+<g id="edge8" class="edge">
+<title>surface&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-356.97C190,-318.56 190,-225.09 190,-180.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-180.75 190,-174.25 187.73,-180.75 192.28,-180.75"/>
+</g>
+<!-- whole&#45;&gt;compile -->
+<g id="edge9" class="edge">
+<title>whole&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M331.92,-356.97C304.38,-318.17 236.96,-223.16 206.01,-179.55"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="207.86,-178.23 202.24,-174.25 204.15,-180.87 207.86,-178.23"/>
+</g>
+<!-- checks -->
+<g id="node9" class="node">
+<title>checks</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M279,-109C279,-109 101,-109 101,-109 95,-109 89,-103 89,-97 89,-97 89,-85 89,-85 89,-79 95,-73 101,-73 101,-73 279,-73 279,-73 285,-73 291,-79 291,-85 291,-85 291,-97 291,-97 291,-103 285,-109 279,-109"/>
+<text text-anchor="middle" x="190" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Smoke + play + repair</text>
+<text text-anchor="middle" x="190" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(VeraSmoke · VeraSurfacePlay · settle)</text>
+</g>
+<!-- compile&#45;&gt;checks -->
+<g id="edge10" class="edge">
+<title>compile&#45;&gt;checks</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-137.78C190,-130.98 190,-123.04 190,-115.71"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-115.69 190,-109.19 187.73,-115.69 192.28,-115.69"/>
+</g>
+<!-- serve -->
+<g id="node10" class="node">
+<title>serve</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M226,-36C226,-36 124,-36 124,-36 118,-36 112,-30 112,-24 112,-24 112,-12 112,-12 112,-6 118,0 124,0 124,0 226,0 226,0 232,0 238,-6 238,-12 238,-12 238,-24 238,-24 238,-30 232,-36 226,-36"/>
+<text text-anchor="middle" x="175" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Serve &amp; save</text>
+<text text-anchor="middle" x="175" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VM · renderer · version</text>
+</g>
+<!-- checks&#45;&gt;serve -->
+<g id="edge11" class="edge">
+<title>checks&#45;&gt;serve</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M186.37,-72.81C184.45,-63.74 182.07,-52.48 179.99,-42.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="182.17,-41.92 178.6,-36.03 177.72,-42.86 182.17,-41.92"/>
+</g>
+<!-- diag -->
+<g id="node11" class="node">
+<title>diag</title>
+<polygon fill="#fbe9e7" stroke="#8f5a13" stroke-width="1.1" points="379.5,-36 254.5,-36 254.5,0 385.5,0 385.5,-30 379.5,-36"/>
+<polyline fill="none" stroke="#8f5a13" stroke-width="1.1" points="379.5,-36 379.5,-30 "/>
+<polyline fill="none" stroke="#8f5a13" stroke-width="1.1" points="385.5,-30 379.5,-30 "/>
+<text text-anchor="middle" x="320" y="-15.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">diagnostics / failed play</text>
+</g>
+<!-- checks&#45;&gt;diag -->
+<g id="edge12" class="edge">
+<title>checks&#45;&gt;diag</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M201.19,-72.87C207.14,-64.94 215.06,-55.98 224,-50 231.37,-45.07 239.57,-40.88 248,-37.33"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="249.28,-39.27 254.47,-34.74 247.59,-35.04 249.28,-39.27"/>
+<text text-anchor="middle" x="250.5" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">quoted back</text>
+</g>
+<!-- diag&#45;&gt;plan -->
+<g id="edge14" class="edge">
+<title>diag&#45;&gt;plan</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M357.11,-36.09C371.7,-44.89 386.88,-57.15 395,-73 402.29,-87.24 402.26,-94.74 395,-109 342.88,-211.35 270.93,-183.67 186,-261 160.15,-284.53 159.35,-295.93 134,-320 120.8,-332.53 104.41,-344.14 89.9,-353.37"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="88.54,-351.53 84.24,-356.91 90.96,-355.39 88.54,-351.53"/>
+<text text-anchor="middle" x="353" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">model retry (≤ 3)</text>
+</g>
+<!-- diag&#45;&gt;compile -->
+<g id="edge13" class="edge">
+<title>diag&#45;&gt;compile</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M308.9,-36.13C306.56,-40.49 304.38,-45.29 303,-50 295.62,-75.22 315.15,-88.27 299,-109 286.65,-124.85 274.64,-115.49 256,-123 247.08,-126.6 237.67,-130.86 228.84,-135.08"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="227.7,-133.11 222.84,-137.99 229.68,-137.2 227.7,-133.11"/>
+<text text-anchor="middle" x="348" y="-88.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">repair by edits (≤ 2)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 4 — Three ways to a program, one verification gate. Diagnostics and failed plays are fed back — as edits or as a fresh attempt — but the number of rounds is bounded. <a class="fig-open" href="figures/4-generation.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<hr />
+<h2 id="5-on-the-device-execution-and-rendering">5. On the device: execution and rendering</h2>
+<p>When a program runs, the VM's <code>view(state)</code> returns a fresh tree of data values. The decoder turns that into typed UI nodes, and the renderer <strong>reconciles</strong> them into a persistent tree of observed (<code>@Trace</code>) nodes. ArkUI subscribes to those nodes and redraws only what changed. This is why VERA uses <strong>three trees</strong>:</p>
+<ol>
+<li>the VM's view tree — rebuilt and discarded every frame;</li>
+<li>the decoded plain tree — rebuilt and discarded every frame;</li>
+<li>the observed live tree — survives and is written field by field.</li>
+</ol>
+<p>The trees are the renderer's own data structures; ArkUI supplies the <code>@ObservedV2</code>/<code>@Trace</code> observation and the component/layout/paint pipeline, while <code>reconcile</code> is VERA code.</p>
+<p>A tap becomes a handler call in the VM; the new state is rendered and persisted. Platform calls do not run inside the handler: they are queued as effects, executed by the host after the handler returns, and their answers re-enter through the same dispatcher a tap uses.</p>
+<figure class="fig" id="fig-5"><div class="fig-frame"><svg class="fig-svg" width="239pt" height="335pt"
+ viewBox="0.00 0.00 238.80 334.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 320.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-320.4 224.4,-320.4 224.4,14.4 -14.4,14.4"/>
+<!-- frameN -->
+<g id="node1" class="node">
+<title>frameN</title>
+<path fill="#ffffff" stroke="transparent" stroke-width="1.1" d="M65,-306C65,-306 32,-306 32,-306 26,-306 20,-300 20,-294 20,-294 20,-282 20,-282 20,-276 26,-270 32,-270 32,-270 65,-270 65,-270 71,-270 77,-276 77,-282 77,-282 77,-294 77,-294 77,-300 71,-306 65,-306"/>
+<text text-anchor="middle" x="48.5" y="-285.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">FRAME N</text>
+</g>
+<!-- vmN -->
+<g id="node3" class="node">
+<title>vmN</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M85,-245C85,-245 12,-245 12,-245 6,-245 0,-239 0,-233 0,-233 0,-221 0,-221 0,-215 6,-209 12,-209 12,-209 85,-209 85,-209 91,-209 97,-215 97,-221 97,-221 97,-233 97,-233 97,-239 91,-245 85,-245"/>
+<text text-anchor="middle" x="48.5" y="-229.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">VM view tree</text>
+<text text-anchor="middle" x="48.5" y="-219.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- frameN&#45;&gt;vmN -->
+<!-- frameN1 -->
+<g id="node2" class="node">
+<title>frameN1</title>
+<path fill="#ffffff" stroke="transparent" stroke-width="1.1" d="M185,-306C185,-306 138,-306 138,-306 132,-306 126,-300 126,-294 126,-294 126,-282 126,-282 126,-276 132,-270 138,-270 138,-270 185,-270 185,-270 191,-270 197,-276 197,-282 197,-282 197,-294 197,-294 197,-300 191,-306 185,-306"/>
+<text text-anchor="middle" x="161.5" y="-285.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">FRAME N+1</text>
+</g>
+<!-- vmN1 -->
+<g id="node5" class="node">
+<title>vmN1</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M198,-245C198,-245 125,-245 125,-245 119,-245 113,-239 113,-233 113,-233 113,-221 113,-221 113,-215 119,-209 125,-209 125,-209 198,-209 198,-209 204,-209 210,-215 210,-221 210,-221 210,-233 210,-233 210,-239 204,-245 198,-245"/>
+<text text-anchor="middle" x="161.5" y="-229.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">VM view tree</text>
+<text text-anchor="middle" x="161.5" y="-219.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- frameN1&#45;&gt;vmN1 -->
+<!-- decN -->
+<g id="node4" class="node">
+<title>decN</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M85,-176C85,-176 12,-176 12,-176 6,-176 0,-170 0,-164 0,-164 0,-152 0,-152 0,-146 6,-140 12,-140 12,-140 85,-140 85,-140 91,-140 97,-146 97,-152 97,-152 97,-164 97,-164 97,-170 91,-176 85,-176"/>
+<text text-anchor="middle" x="48.5" y="-160.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">decoded tree</text>
+<text text-anchor="middle" x="48.5" y="-150.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- vmN&#45;&gt;decN -->
+<g id="edge1" class="edge">
+<title>vmN&#45;&gt;decN</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M48.5,-208.75C48.5,-200.91 48.5,-191.52 48.5,-183.01"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="50.78,-182.93 48.5,-176.43 46.23,-182.93 50.78,-182.93"/>
+<text text-anchor="middle" x="64" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">decode</text>
+</g>
+<!-- observed -->
+<g id="node7" class="node">
+<title>observed</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M154.5,-107C154.5,-107 54.5,-107 54.5,-107 48.5,-107 42.5,-101 42.5,-95 42.5,-95 42.5,-81 42.5,-81 42.5,-75 48.5,-69 54.5,-69 54.5,-69 154.5,-69 154.5,-69 160.5,-69 166.5,-75 166.5,-81 166.5,-81 166.5,-95 166.5,-95 166.5,-101 160.5,-107 154.5,-107"/>
+<text text-anchor="middle" x="104.5" y="-95.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">LIVE tree · LiveNode</text>
+<text text-anchor="middle" x="104.5" y="-85.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">@Trace fields</text>
+<text text-anchor="middle" x="104.5" y="-75.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(survives every frame)</text>
+</g>
+<!-- decN&#45;&gt;observed -->
+<g id="edge3" class="edge">
+<title>decN&#45;&gt;observed</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M62.63,-139.84C69.46,-131.55 77.75,-121.48 85.16,-112.49"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="87.02,-113.81 89.39,-107.35 83.5,-110.92 87.02,-113.81"/>
+<text text-anchor="middle" x="97.5" y="-121.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- decN1 -->
+<g id="node6" class="node">
+<title>decN1</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M198,-176C198,-176 125,-176 125,-176 119,-176 113,-170 113,-164 113,-164 113,-152 113,-152 113,-146 119,-140 125,-140 125,-140 198,-140 198,-140 204,-140 210,-146 210,-152 210,-152 210,-164 210,-164 210,-170 204,-176 198,-176"/>
+<text text-anchor="middle" x="161.5" y="-160.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">decoded tree</text>
+<text text-anchor="middle" x="161.5" y="-150.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- vmN1&#45;&gt;decN1 -->
+<g id="edge2" class="edge">
+<title>vmN1&#45;&gt;decN1</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M161.5,-208.75C161.5,-200.91 161.5,-191.52 161.5,-183.01"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="163.78,-182.93 161.5,-176.43 159.23,-182.93 163.78,-182.93"/>
+<text text-anchor="middle" x="177" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">decode</text>
+</g>
+<!-- decN1&#45;&gt;observed -->
+<g id="edge4" class="edge">
+<title>decN1&#45;&gt;observed</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M147.12,-139.84C140.17,-131.55 131.72,-121.48 124.19,-112.49"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="125.8,-110.87 119.88,-107.35 122.31,-113.79 125.8,-110.87"/>
+<text text-anchor="middle" x="155.5" y="-121.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- arkui -->
+<g id="node8" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M158,-36C158,-36 51,-36 51,-36 45,-36 39,-30 39,-24 39,-24 39,-12 39,-12 39,-6 45,0 51,0 51,0 158,0 158,0 164,0 170,-6 170,-12 170,-12 170,-24 170,-24 170,-30 164,-36 158,-36"/>
+<text text-anchor="middle" x="104.5" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+<text text-anchor="middle" x="104.5" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">subscribes and redraws</text>
+</g>
+<!-- observed&#45;&gt;arkui -->
+<g id="edge5" class="edge">
+<title>observed&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M104.5,-68.78C104.5,-60.83 104.5,-51.41 104.5,-42.91"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="106.78,-42.84 104.5,-36.34 102.23,-42.84 106.78,-42.84"/>
+<text text-anchor="middle" x="120" y="-50.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 5 — Why the renderer keeps its own tree: ArkUI redraws on mutation of what it observes, not on replacement. Replacing a node instead of writing into it leaves the screen stale while the VM remains correct. <a class="fig-open" href="figures/5-three-trees.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<figure class="fig" id="fig-6"><div class="fig-frame"><svg class="fig-svg" width="361pt" height="503pt"
+ viewBox="0.00 0.00 360.80 502.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 488.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-488.4 346.4,-488.4 346.4,14.4 -14.4,14.4"/>
+<!-- vm -->
+<g id="node1" class="node">
+<title>vm</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M109.5,-474C109.5,-474 12.5,-474 12.5,-474 6.5,-474 0.5,-468 0.5,-462 0.5,-462 0.5,-450 0.5,-450 0.5,-444 6.5,-438 12.5,-438 12.5,-438 109.5,-438 109.5,-438 115.5,-438 121.5,-444 121.5,-450 121.5,-450 121.5,-462 121.5,-462 121.5,-468 115.5,-474 109.5,-474"/>
+<text text-anchor="middle" x="61" y="-458.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Virtual machine</text>
+<text text-anchor="middle" x="61" y="-448.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">state · handler · state</text>
+</g>
+<!-- decode -->
+<g id="node2" class="node">
+<title>decode</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M90.5,-401C90.5,-401 31.5,-401 31.5,-401 25.5,-401 19.5,-395 19.5,-389 19.5,-389 19.5,-377 19.5,-377 19.5,-371 25.5,-365 31.5,-365 31.5,-365 90.5,-365 90.5,-365 96.5,-365 102.5,-371 102.5,-377 102.5,-377 102.5,-389 102.5,-389 102.5,-395 96.5,-401 90.5,-401"/>
+<text text-anchor="middle" x="61" y="-380.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">decodeVeraUi</text>
+</g>
+<!-- vm&#45;&gt;decode -->
+<g id="edge1" class="edge">
+<title>vm&#45;&gt;decode</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-437.81C61,-428.74 61,-417.48 61,-407.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-407.53 61,-401.03 58.73,-407.53 63.28,-407.53"/>
+<text text-anchor="middle" x="84.5" y="-417.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">view(state)</text>
+</g>
+<!-- live -->
+<g id="node3" class="node">
+<title>live</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M110,-328C110,-328 12,-328 12,-328 6,-328 0,-322 0,-316 0,-316 0,-304 0,-304 0,-298 6,-292 12,-292 12,-292 110,-292 110,-292 116,-292 122,-298 122,-304 122,-304 122,-316 122,-316 122,-322 116,-328 110,-328"/>
+<text text-anchor="middle" x="61" y="-307.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">LiveNode @Trace tree</text>
+</g>
+<!-- decode&#45;&gt;live -->
+<g id="edge2" class="edge">
+<title>decode&#45;&gt;live</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-364.81C61,-355.74 61,-344.48 61,-334.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-334.53 61,-328.03 58.73,-334.53 63.28,-334.53"/>
+<text text-anchor="middle" x="80" y="-344.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- arkui -->
+<g id="node4" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M76,-255C76,-255 46,-255 46,-255 40,-255 34,-249 34,-243 34,-243 34,-231 34,-231 34,-225 40,-219 46,-219 46,-219 76,-219 76,-219 82,-219 88,-225 88,-231 88,-231 88,-243 88,-243 88,-249 82,-255 76,-255"/>
+<text text-anchor="middle" x="61" y="-234.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+</g>
+<!-- live&#45;&gt;arkui -->
+<g id="edge3" class="edge">
+<title>live&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-291.81C61,-282.74 61,-271.48 61,-261.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-261.53 61,-255.03 58.73,-261.53 63.28,-261.53"/>
+<text text-anchor="middle" x="76.5" y="-271.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace</text>
+</g>
+<!-- person -->
+<g id="node5" class="node">
+<title>person</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M47,-182C47,-182 17,-182 17,-182 11,-182 5,-176 5,-170 5,-170 5,-158 5,-158 5,-152 11,-146 17,-146 17,-146 47,-146 47,-146 53,-146 59,-152 59,-158 59,-158 59,-170 59,-170 59,-176 53,-182 47,-182"/>
+<text text-anchor="middle" x="32" y="-161.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Person</text>
+</g>
+<!-- arkui&#45;&gt;person -->
+<g id="edge4" class="edge">
+<title>arkui&#45;&gt;person</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M33.78,-224.76C25.61,-219.95 17.6,-213.45 13,-205 10.08,-199.65 10.8,-193.77 13.17,-188.21"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="15.25,-189.14 16.31,-182.34 11.24,-187 15.25,-189.14"/>
+<text text-anchor="middle" x="27" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">screen</text>
+</g>
+<!-- dispatch -->
+<g id="node6" class="node">
+<title>dispatch</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M140,-182C140,-182 106,-182 106,-182 100,-182 94,-176 94,-170 94,-170 94,-158 94,-158 94,-152 100,-146 106,-146 106,-146 140,-146 140,-146 146,-146 152,-152 152,-158 152,-158 152,-170 152,-170 152,-176 146,-182 140,-182"/>
+<text text-anchor="middle" x="123" y="-161.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">dispatch</text>
+</g>
+<!-- arkui&#45;&gt;dispatch -->
+<g id="edge6" class="edge">
+<title>arkui&#45;&gt;dispatch</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M80.45,-218.88C85.06,-214.52 89.84,-209.72 94,-205 98.68,-199.69 103.35,-193.65 107.54,-187.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="109.62,-188.89 111.55,-182.28 105.92,-186.25 109.62,-188.89"/>
+<text text-anchor="middle" x="116.5" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">onClick</text>
+</g>
+<!-- person&#45;&gt;arkui -->
+<g id="edge5" class="edge">
+<title>person&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M38.96,-182.03C42.69,-191.16 47.34,-202.55 51.41,-212.51"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="49.42,-213.66 53.98,-218.81 53.63,-211.94 49.42,-213.66"/>
+<text text-anchor="middle" x="69.5" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tap / field</text>
+</g>
+<!-- dispatch&#45;&gt;vm -->
+<g id="edge7" class="edge">
+<title>dispatch&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M149.74,-182.18C161.69,-191.48 174.52,-204.11 181,-219 187.39,-233.67 184.08,-239.3 181,-255 165.37,-334.61 164.64,-362.27 112,-424 108.9,-427.63 105.27,-430.96 101.39,-433.98"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="99.91,-432.24 95.98,-437.9 102.58,-435.92 99.91,-432.24"/>
+<text text-anchor="middle" x="209" y="-307.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">execute(handler)</text>
+</g>
+<!-- dispatch&#45;&gt;live -->
+<g id="edge8" class="edge">
+<title>dispatch&#45;&gt;live</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M133.14,-182.38C136.02,-189.36 137.92,-197.5 136,-205 131.41,-222.92 107.54,-263.54 96,-278 93.47,-281.16 90.6,-284.27 87.62,-287.23"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="86.02,-285.6 82.87,-291.73 89.15,-288.91 86.02,-285.6"/>
+<text text-anchor="middle" x="154.5" y="-234.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">renderView</text>
+</g>
+<!-- store -->
+<g id="node7" class="node">
+<title>store</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M113.5,-109C113.5,-109 62.5,-109 62.5,-109 56.5,-109 50.5,-103 50.5,-97 50.5,-97 50.5,-85 50.5,-85 50.5,-79 56.5,-73 62.5,-73 62.5,-73 113.5,-73 113.5,-73 119.5,-73 125.5,-79 125.5,-85 125.5,-85 125.5,-97 125.5,-97 125.5,-103 119.5,-109 113.5,-109"/>
+<text text-anchor="middle" x="88" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ProjectStore</text>
+<text text-anchor="middle" x="88" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">state.json</text>
+</g>
+<!-- dispatch&#45;&gt;store -->
+<g id="edge9" class="edge">
+<title>dispatch&#45;&gt;store</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M114.53,-145.81C109.97,-136.57 104.29,-125.04 99.35,-115.03"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="101.31,-113.85 96.39,-109.03 97.23,-115.86 101.31,-113.85"/>
+<text text-anchor="middle" x="122.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">persist</text>
+</g>
+<!-- effects -->
+<g id="node8" class="node">
+<title>effects</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M230,-109C230,-109 154,-109 154,-109 148,-109 142,-103 142,-97 142,-97 142,-85 142,-85 142,-79 148,-73 154,-73 154,-73 230,-73 230,-73 236,-73 242,-79 242,-85 242,-85 242,-97 242,-97 242,-103 236,-109 230,-109"/>
+<text text-anchor="middle" x="192" y="-88.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">HostEffect queue</text>
+</g>
+<!-- dispatch&#45;&gt;effects -->
+<g id="edge10" class="edge">
+<title>dispatch&#45;&gt;effects</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M139.7,-145.81C149.03,-136.22 160.74,-124.17 170.71,-113.91"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="172.55,-115.28 175.45,-109.03 169.29,-112.1 172.55,-115.28"/>
+<text text-anchor="middle" x="201.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">drain after handler</text>
+</g>
+<!-- platform -->
+<g id="node9" class="node">
+<title>platform</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M255,-36C255,-36 129,-36 129,-36 123,-36 117,-30 117,-24 117,-24 117,-12 117,-12 117,-6 123,0 129,0 129,0 255,0 255,0 261,0 267,-6 267,-12 267,-12 267,-24 267,-24 267,-30 261,-36 255,-36"/>
+<text text-anchor="middle" x="192" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">intent driver · SDK adapters</text>
+<text text-anchor="middle" x="192" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Calendar Kit</text>
+</g>
+<!-- effects&#45;&gt;platform -->
+<g id="edge11" class="edge">
+<title>effects&#45;&gt;platform</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M192,-72.81C192,-63.74 192,-52.48 192,-42.6"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="194.28,-42.53 192,-36.03 189.73,-42.53 194.28,-42.53"/>
+<text text-anchor="middle" x="222.5" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">after it returns</text>
+</g>
+<!-- platform&#45;&gt;dispatch -->
+<g id="edge12" class="edge">
+<title>platform&#45;&gt;dispatch</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M243.43,-36.21C248.79,-39.96 253.53,-44.5 257,-50 276.62,-81.1 271.01,-105.05 246,-132 234.25,-144.66 190.73,-153.44 158.78,-158.35"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="158.24,-156.13 152.15,-159.34 158.91,-160.63 158.24,-156.13"/>
+<text text-anchor="middle" x="300" y="-88.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">answer (string)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 6 — One loop and one branch. The loop is state → screen → tap → state; the branch is a platform call queued inside a handler, executed afterwards, and answered through the dispatcher. <a class="fig-open" href="figures/6-runtime-loop.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<p>The renderer also drives timers, spin/motion and 3D frame loops; <code>ui.Surface</code> draws vector shapes through a shared painter, and <code>ui.World</code> uses Jolt physics on its own thread. Widgets reuse the same model at card scale, with strict budgets and a form extension for the home screen.</p>
+<p><strong>Inside ArkUI.</strong> Every VERA node is mapped directly to a real ArkUI component: containers become <code>Column</code>/<code>Row</code>/wrapping <code>Flex</code>/<code>Stack</code>/<code>Scroll</code>, controls become <code>Button</code>/<code>TextInput</code>/<code>Toggle</code>/<code>Slider</code>/<code>Select</code>/<code>Tabs</code>/<code>Progress</code>, vector shapes become <code>Path</code> and <code>Canvas</code>, and a 3D world becomes ArkUI's <code>Component3D</code>. ArkUI's layout engine measures and places everything; the theme supplies colours, type, spacing, radii and control heights, while only phone-fitting constants (a scroll limit, a canvas band, an image box) stay in the renderer. Rows wrap so controls never clip, rows of cells/cards share width by weight, and <code>ForEach</code> keys combine position and kind so a retained component rebuilds when its node kind changes. Normal content is painted by ArkUI itself; a <code>ui.Surface</code> is a real <code>Canvas</code> painted by <code>paintGfx</code>, a <code>canvas</code> node is a scaled 100×100 coordinate space, and <code>ui.World</code> uses <code>Component3D</code>. Frame handlers run at display cadence (<code>displaySync</code>, or a 16 ms fallback), while timers, <code>TextTimer</code>, <code>LoadingProgress</code>, motion and spin animate through host-driven <code>@Trace</code> fields.</p>
+<hr />
+<h2 id="6-the-host-application">6. The host application</h2>
+<p>The app is a single ArkTS/ArkUI application with one UI ability, a form extension and a VPN extension.</p>
+<ul>
+<li><strong>Navigation</strong> — <code>AppShell</code> hosts the project library, project page, Generate screen, saved-program runner, Chat, Apps, Settings and widget binding.</li>
+<li><strong>Generate</strong> — owns the route, prompt assembly, retry loops, metrics and the run log.</li>
+<li><strong>Runner</strong> — hosts <code>VeraPreview</code> for a saved version, including state restore.</li>
+<li><strong>Chat</strong> — a second generation surface; a reply can ask for a widget, which is built by the same route and rendered inline.</li>
+<li><strong>Widgets</strong> — two home-screen card types (a project launcher and a live project view), refreshed by a form extension.</li>
+<li><strong>Storage</strong> — projects, versions, saved program state and settings live under the app sandbox; a run log appends one JSON record per completed run.</li>
+<li><strong>Effects</strong> — intents, curated SDK adapters and Calendar Kit are reached only through the host, with a consent surface and a documented answer contract. The camera is reached two ways: <code>CameraKit.PhotoOutput.capture</code> opens the system camera picker, copies the shot into the app sandbox, and answers a <code>file://</code> URI that <code>ui.Image</code> draws; <code>ui.Camera</code> is a real in-app <code>XComponent</code> backed by a CameraKit preview session, with its own shutter and the same sandboxed photo answer. The app declares and requests <code>ohos.permission.CAMERA</code> on first use.</li>
+<li><strong>USB network</strong> — an optional VPN extension lets the phone use the computer's network when Wi-Fi is poor.</li>
+</ul>
+<hr />
+<h2 id="7-what-the-device-run-showed">7. What the device run showed</h2>
+<p>The architecture was exercised end-to-end on a real HarmonyOS device (<code>SGT-AL10</code>, OpenHarmony 7.0, API 26), with the cloud endpoint set to DashScope and the Jev proxy enabled:</p>
+<table>
+<thead>
+<tr>
+<th>Run</th>
+<th>Request</th>
+<th>Path</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>“a packing checklist for a weekend trip”</td>
+<td>compose-first</td>
+<td>ready in <strong>6.6 s</strong>; 5 model requests; 3,542 input / 292 output tokens</td>
+</tr>
+<tr>
+<td>2</td>
+<td>“change the title to Weekend Packing List”</td>
+<td>model-written refinement</td>
+<td>compiled on <strong>attempt 1</strong> in <strong>7.3 s</strong>; 2 model requests</td>
+</tr>
+<tr>
+<td>3</td>
+<td>“a shopping checklist” (after upstream merge)</td>
+<td>compose-first</td>
+<td>ready in <strong>4.9 s</strong>; 5 model requests</td>
+</tr>
+<tr>
+<td>4</td>
+<td>“a button that takes a photo with the camera and shows the photo”</td>
+<td>compose + camera SDK adapter</td>
+<td>ready in <strong>11.1 s</strong>; system picker returned a <strong>7,471,379-byte</strong> JPEG; the photo rendered in the generated <code>ui.Image</code></td>
+</tr>
+<tr>
+<td>5</td>
+<td>the Exam Prep starter prompt</td>
+<td>compose + fixed <code>ui.Camera</code> section</td>
+<td>live <strong>1440×1080</strong> preview; <strong>Capture page</strong> saved a <strong>1,696,832-byte</strong> JPEG shown under the preview</td>
+</tr>
+</tbody>
+</table>
+<p>The resulting screens rendered as native ArkUI — a working checklist, then the refined title and progress card. The on-device run log recorded each run's own metrics and final verdict, confirming that run-level accounting, terminal-state capture and model-call counting behave as designed. The 65-kind catalogue/renderer invariant held throughout. Run 4 exercised the camera adapter end-to-end: the generated “Camera Snap” screen's button queued an <code>sdk.call</code>; the system camera picker opened with a viewfinder, the shot was copied into <code>{filesDir}/vera/photos/</code> (7.47 MB), and the renderer displayed it as an ordinary <code>ui.Image</code>. The first camera use showed the CAMERA permission dialog with the declared reason; later captures reused the grant. Run 5 is the live-preview path: the Exam Prep screen now contains a <strong>Photograph</strong> section with the camera running inside the app; its shutter returned a 1,696,832-byte JPEG through <code>photoAssetAvailable</code> and the renderer displayed it under the still-live preview.</p>
+<p><strong>Not exercised in these runs:</strong> server mode, local generation (llama.cpp support was absent), embedding search (the embedding model was unavailable; keyword fallback ran), intent/Calendar effects, and 3D physics (Jolt support was absent). Home-screen cards were verified separately after the <code>ets/widgets.abc</code> packaging fix. These are documented limits, not failures of the measured path.</p>
+<hr />
+<h2 id="8-how-quality-and-performance-are-held">8. How quality and performance are held</h2>
+<p>The system does not prove a generated program correct; it ensures that nothing unverified is served. For model-written code — a surface program, a written section, or the whole-screen fallback — the controls are:</p>
+<ul>
+<li><strong>Constrain the input.</strong> A small language with a closed UI vocabulary; the surface/3D writers get dedicated guides with a worked example carried verbatim, and their catalogue is cut to the components they may use. The surface guide states the limits the checks enforce: about 200 moving things, about 1,500 shapes per frame, 360×640, controls within thumb reach, and no per-pixel work.</li>
+<li><strong>Compile and inspect.</strong> Every reply is parsed and type-checked against the catalogue and SDK index; handler roles, widget contracts and platform targets are checked before anything runs.</li>
+<li><strong>Run before serving.</strong> A smoke run starts the program, draws it, taps every handler twice, refuses blank screens and catches traps; a surface is then played for 240 frames with scripted taps and drags, and a 3D world for 600 frames with physics. A written section is also read by Jev against each need.</li>
+<li><strong>Repair within bounds.</strong> Surface/3D: two writes (the second with thinking on), each with at most two edit repairs. A section: up to seven asks, three edit rounds, truncation/duplicate detection, and a thinking try at up to 3× token room. A whole program: three attempts.</li>
+<li><strong>Bound the cost.</strong> Output budgets run from 2,000 tokens for edits to 32,768 for a whole program; tool rounds and attempts are capped. On the phone a frame is predicted as 3.6 ms + 0.31 µs per VM step + 4 µs per shape; a surface frame must stay under 12 ms and a world build under 8 ms, and a played program that exceeds the budget is sent back for repair.</li>
+</ul>
+<p><strong>What it does not guarantee:</strong> semantic correctness. Jev reads code, not behaviour, so a game rule can still be wrong while every gate passes (a roulette payout bug is recorded). The whole-screen fallback is the least exercised path — it served none of the 121 benchmark prompts — so it has the same gates but less measured evidence than the surface route.</p>
+<hr />
+<h2 id="9-design-consequences">9. Design consequences</h2>
+<ul>
+<li><strong>Safety by construction.</strong> A generated program can be wrong, but it cannot make an arbitrary system call; platform access is a catalogue row plus a host-side consent/answer path.</li>
+<li><strong>Fast iteration on the device.</strong> Compilation, diagnostics and repair loops are local, so the model's output is checked without a round trip.</li>
+<li><strong>One vocabulary, three consumers.</strong> Catalogue edits propagate to compiler, prompt and renderer together.</li>
+<li><strong>Bounded generation.</strong> Retries, repair rounds, tool rounds and output length are all capped, which keeps cost and latency predictable.</li>
+<li><strong>Explicit degradation.</strong> Missing optional native capabilities switch off embeddings/local generation or 3D physics and say so, rather than failing silently.</li>
+<li><strong>Conscious trade-offs.</strong> <code>std/sdk.call</code> gives broad platform coverage in exchange for weaker compile-time checking of intent values; the Jev proxy trades Jev's calibrated confidence for using the same cloud model everywhere.</li>
+</ul>
+<hr />
+<h2 id="10-where-to-go-deeper">10. Where to go deeper</h2>
+<ul>
+<li><strong>Full analysis (English):</strong> <a href="architecture-analysis.md"><code>architecture-analysis.md</code></a> · <a href="architecture-analysis.html">HTML</a></li>
+<li><strong>完整分析（中文）:</strong> <a href="architecture-analysis.zh-CN.md"><code>architecture-analysis.zh-CN.md</code></a> · <a href="architecture-analysis.zh-CN.html">HTML</a></li>
+<li><strong>Agent and composition:</strong> <a href="agent.md"><code>agent.md</code></a></li>
+<li><strong><code>std/ui</code> reference:</strong> <a href="std-ui.md"><code>std-ui.md</code></a></li>
+<li><strong>Intent answers:</strong> <a href="intent-call-contract.md"><code>intent-call-contract.md</code></a></li>
+<li><strong>Live data and widgets:</strong> <a href="live-sources.md"><code>live-sources.md</code></a>, <a href="live-widget-proof.md"><code>live-widget-proof.md</code></a></li>
+<li><strong>Diagrams:</strong> <a href="figures/"><code>figures/</code></a></li>
+</ul>
+      <footer>VERA Studio architecture overview · generated from <code>docs/architecture-overview.md</code> · diagrams in <code>docs/figures/</code> · detailed analysis in <code>docs/architecture-analysis.md</code>.</footer>
+    </article>
+  </div>
+</div>
+</body>
+</html>

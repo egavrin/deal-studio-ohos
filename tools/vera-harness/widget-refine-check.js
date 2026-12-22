@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), path = require('node:path')
-const {loadVera, sourceRoot} = require('./source-loader')
+const {loadVera, sourceRoot} = require('./codeask-test-loader')
 const {compileVeraSource, widgetRefinementError, spliceWidget, withoutWidget, appUsesWidgetError} = loadVera('VeraCompiler')
 const {smokeRun} = loadVera('VeraSmoke')
 const {widgetRefinementPrompt, validateWidgetRefinement, widgetRepairNote, checkWidget, CARD_KINDS} = loadVera('VeraWidgetRefine')
@@ -20,6 +20,17 @@ for (const [from,to,name] of [['count: number','count: string','AppState'],['cou
 assert.match(widgetRefinementError(base,base),/add function widget/)
 assert.equal(validateWidgetRefinement(base,candidate,compiled.vbc2), '')
 assert.equal(smokeRun(compiled),'')
+const timed = spliceWidget(base, `import * as time from "std/time"
+function cardClock(): number { return time.nowSeconds(); }
+function widget(state: AppState): ui.View {
+  if (state.count > 10) { return ui.NumberText("metric", cardClock(), "", "", 1); }
+  return compact(state);
+}`)
+const timedCompiled = compileVeraSource(timed)
+const {widgetStatus, WIDGET_NEEDS_UPDATE} = loadVera('WidgetStatus')
+assert.equal(widgetStatus(timed, timedCompiled.vbc2, 0).kind, WIDGET_NEEDS_UPDATE)
+assert.match(validateWidgetRefinement(base, timed, timedCompiled.vbc2), /reads the clock.*widgetRefresh/)
+assert.match(smokeRun(timedCompiled), /home-screen widget.*reads the clock/)
 
 // What a tap starts the card finishes (it runs the app's frames after a tap): a wheel's Spin passes. One that takes longer than the card
 // runs them leaves its button off for good, and the reason asks for a handler that finishes at once. A picture that does nothing on the
@@ -29,7 +40,7 @@ assert.equal(smokeRun(compiled),'')
   const wheelBase = withoutWidget(wheel)
   assert.equal(validateWidgetRefinement(wheelBase, wheel, compileVeraSource(wheel).vbc2), '', 'a wheel that lands within the card\'s frames passes')
   const slow = wheel.replace('let speed: number = state.speed - 900 * ms / 1000;', 'let speed: number = state.speed - 30 * ms / 1000;')
-  assert.match(validateWidgetRefinement(withoutWidget(slow), slow, compileVeraSource(slow).vbc2), /"Spin" that button stays off on the card for good[\s\S]*finishes at once/)
+  assert.match(validateWidgetRefinement(withoutWidget(slow), slow, compileVeraSource(slow).vbc2), /"Spin" that button stays disabled in the settle check[\s\S]*finishes at once/)
   const once = wheel.replace('ui.Button("primary", "Spin", "spin", 0, state.speed === 0)', 'ui.Button("primary", "Spin", "spin", 0, state.spins === 0)')
   assert.notEqual(once, wheel)
   assert.equal(validateWidgetRefinement(withoutWidget(once), once, compileVeraSource(once).vbc2), '',
@@ -38,7 +49,7 @@ assert.equal(smokeRun(compiled),'')
     'ui.Surface("default", 100, 100, "wheelCard", "", ""),\n      ui.Text("caption", result(state))')
   assert.notEqual(dead, wheel)
   assert.match(validateWidgetRefinement(withoutWidget(dead), dead, compileVeraSource(dead).vbc2), /In the app a touch on the picture does something \(its handler "onTouch"\)/)
-  assert.match(widgetRefinementPrompt(false), /After a tap the card runs the app's own frame handlers for up to 20 s/)
+  assert.match(widgetRefinementPrompt(false), /After an accepted action commits, Main may run a bounded WIDGET_SETTLE continuation[\s\S]*up to 20 s of simulated time/)
   assert.match(widgetRefinementPrompt(false), /for size 3, draws its picture wide/)
   assert.match(widgetRefinementPrompt(false), /ALWAYS MOVING[\s\S]*gfx\.drift\(direction, speed/)
 }
@@ -344,6 +355,27 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
     'function widgetRefresh(state: AppState): AppState { sdk.call("ohos.vibrator.startVibration", ["duration", "100"], "onSource"); return state; }')
   assert.notEqual(other, live)
   assert.match(checkWidget(compileVeraSource(other).vbc2), /phone action/)
+  const twice = live.replace('"asof", "marketdata.data[0][3]"], "onSource");',
+    '"asof", "marketdata.data[0][3]"], "onSource");\n  ' +
+    'sdk.call("Vera.Source.fetch", ["url", "https://example.com/second.json", "paths", "value"], "onSource");')
+  assert.notEqual(twice, live)
+  assert.match(checkWidget(compileVeraSource(twice).vbc2), /more than one Vera\.Source\.fetch call in one refresh/)
+  // A picture's handler runs for down and up in one turn: one fetch in the handler is two in the turn.
+  const panda = readText(path.join(__dirname, 'examples/widget-panda.vera'), 'utf8')
+  const pandaTouch = 'function pandaTouch(state: AppState, p: gfx.Pointer): AppState {\n' +
+    '  if (p.phase === "down") { return { hops: state.hops + 1 }; }\n  return state;\n}'
+  const fetchedTouch = 'function pandaTouch(state: AppState, p: gfx.Pointer): AppState {\n' +
+    '  sdk.call("Vera.Source.fetch", ["url", "https://example.com/panda.json", "paths", "hops"], "onSource");\n' +
+    '  return state;\n}\nfunction onSource(state: AppState, answer: string): AppState { return state; }'
+  const fetched = 'import * as sdk from "std/sdk"\n' + panda.replace(pandaTouch, fetchedTouch)
+  assert.notEqual(fetched, panda)
+  const centerError = checkWidget(compileVeraSource(fetched).vbc2)
+  assert.match(centerError, /more than one Vera\.Source\.fetch call in one widget turn/)
+  const offCenter = fetched.replace('  sdk.call("Vera.Source.fetch",', '  if (p.x >= 40) { return state; }\n  sdk.call("Vera.Source.fetch",')
+    .replace(/function widget\([\s\S]*$/, 'function widget(state: AppState): ui.View { return ui.Surface("default", 100, 100, "panda", "", "pandaTouch"); }')
+  const offCenterCode = compileVeraSource(offCenter).vbc2
+  assert.equal(checkWidget(offCenterCode), '', 'the center tap makes no fetches')
+  assert.equal(validateWidgetRefinement(withoutWidget(offCenter), offCenter, offCenterCode), centerError)
   const built = live.replace('["url", "https://iss.moex.com', '["url", state.note + "https://iss.moex.com')
   assert.throws(() => compileVeraSource(built), /E2114/)
   assert.match(widgetRefinementPrompt(false), /Vera\.Source\.fetch/)
@@ -378,7 +410,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
   const message = checkWidget(compileVeraSource(buzzing).vbc2)
   assert.match(message, /makes a phone call/)
   assert.match(message, /NEW handler/)
-  assert.match(widgetRefinementPrompt(), /must not make phone calls/)
+  assert.match(widgetRefinementPrompt(), /widget action or APP refresh turn is at most one sdk\.call\("Vera\.Source\.fetch", \.\.\.\) with a result handler/)
 }
 // A drum that jumps when it is hit: ui.Motion is a card kind with the presets a card can play, and the prompt says so.
 {
@@ -390,7 +422,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
   assert.match(widgetRefinementPrompt(), /Every touch on the picture plays the movement by itself/)
   assert.match(widgetRefinementPrompt(), /MOVING PARTS[\s\S]*gfx\.moving\(style, 0, pivotX, pivotY/)
   assert.match(widgetRefinementPrompt(), /Do NOT add a counter to the state/)
-  for (const preset of require('./source-loader').loadVera('VeraMotion').MOTION_PRESETS) assert.ok(widgetRefinementPrompt().includes(preset), 'the prompt names ' + preset)
+  for (const preset of require('./codeask-test-loader').loadVera('VeraMotion').MOTION_PRESETS) assert.ok(widgetRefinementPrompt().includes(preset), 'the prompt names ' + preset)
   assert.match(widgetRefinementPrompt(), /cannot loop/)
   assert.equal(checkWidget(compileVeraSource(motion.replace('"pop"', '"spin"')).vbc2), '', 'a turning preset plays on a card')
 }
@@ -400,7 +432,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
   assert.equal(checkWidget(compileVeraSource(panda).vbc2), '')
   assert.match(widgetRefinementPrompt(), /ui\.Surface\(style, width, height, "draw", "", "touch"\)/)
   assert.match(widgetRefinementPrompt(), /gfx\.Shape\[\]/)
-  assert.match(widgetRefinementPrompt(), /a card has no frames/)
+  assert.match(widgetRefinementPrompt(), /a card has no frames driven by a VERA handler/)
   assert(CARD_KINDS.includes('Surface'), 'Surface is a card kind')
   assert.match(widgetRefinementPrompt(), /std\/gfx \(always available as gfx/, 'the gfx functions come with it')
   const buzzing = panda.replace('if (p.phase === "down") { return { hops: state.hops + 1 }; }',
@@ -469,7 +501,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
   assert.match(prompt, /a 2x4 has room for up to 4 buttons and 12 texts, a 4x4 has room for up to 6 buttons and 24 texts/)
   assert.match(prompt, /5 pictures \(ui\.Surface or ui\.Sparkline\) in all/)
   assert.match(prompt, /one of the two buttons/)
-  const surface = require('./source-loader').loadVera('VeraUiCatalog').CATALOG.find(c => c.name === 'Surface').guidance
+  const surface = require('./codeask-test-loader').loadVera('VeraUiCatalog').CATALOG.find(c => c.name === 'Surface').guidance
   assert.doesNotMatch(surface, /One Surface at most/); assert.match(surface, /Up to 5 pictures on a card/)
   const badParam = sized.replace('function widget(state: AppState, size: number)', 'function widget(state: AppState, size: string)')
   assert.throws(() => compileVeraSource(badParam), /E2115/)
@@ -496,15 +528,14 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
   const pageSource = readText(path.join(sourceRoot, 'pages/GeneratePage.ets'), 'utf8')
   const {OperationController, throwIfCancelled} = loadVera('OperationCancellation')
   const {GenerateRequest, GenerateResult} = loadVera('LlamaEngine')
-  const names = ['aboutToAppear', 'makeWidgetAlone', 'doServerGenerate', 'commitSave', 'widgetSaveState', 'checkWidgetSave', 'hasResult', 'versionCount',
-    'modelRequestHistory', 'prepareRequest', 'confirmScreenRemovals', 'acceptRequest', 'doRefine', 'refineWithModel', 'startAttemptOne', 'runAttempt', 'markMetricsPartial', 'callModel']
+  const names = ['aboutToAppear', 'loadWidgetState', 'isSaved', 'makeWidgetAlone', 'commitSave', 'widgetSaveState', 'checkWidgetSave', 'hasResult', 'versionCount',
+    'modelRequestHistory', 'prepareRequest', 'confirmScreenRemovals', 'markMetricsPartial', 'countModelCall', 'acceptRequest', 'doRefine', 'refineWithModel', 'startAttemptOne', 'runAttempt', 'markMetricsPartial', 'callModel']
   const methods = names.map(name => {
     const match = pageSource.match(new RegExp('^  (?:private )?(?:async )?' + name + '\\([^\\{]*\\{[\\s\\S]*?^  \\}', 'm'))
     assert(match, 'GeneratePage.' + name + ' must exist')
     return match[0]
   })
-  const declarations = ['class ServerDecodedResponse', 'class RefineRequest', 'class AttemptMetrics', 'class RunTotals',
-    'class SourceDelta', 'function diffLines', 'function decodeServerResponse'].map(name => {
+  const declarations = ['class AttemptMetrics', 'class RunTotals', 'class SourceDelta', 'function diffLines'].map(name => {
     const match = pageSource.match(new RegExp('^' + name + '\\b[\\s\\S]*?^\\}', 'm'))
     assert(match, name + ' must exist')
     return match[0]
@@ -513,16 +544,16 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
     compilerOptions: {target: ts.ScriptTarget.ES2020}, reportDiagnostics: true
   })
   assert.deepEqual((transpiled.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error), [])
-  function fixture(original, fresh = true) {
+  async function fixture(original, fresh = true) {
     const initial = {id: 'v1', source: original, vbc2: compileVeraSource(original).vbc2,
       prompt: 'A counter\n\nRefinement:\n' + WIDGET_ASK + 'Old widget', composition: '', origin: '', lastPrompt: '', note: ''}
-    const versions = [initial], writes = [], saves = [], stateReads = [], serverRequests = [], localRequests = []
-    let latest = initial, failSave = false, failWrite = false, savedState = '', serverResponse, localResponse = ''
+    const versions = [initial], writes = [], saves = [], stateReads = []
+    let latest = initial, failSave = false, failWrite = false, savedState = ''
     const store = {
       init() {}, listVersions: () => versions, getVersion: (project, id) => versions.find(v => v.id === id) || null,
       getLatestVersion: () => latest, getProject: () => ({name: 'Counter'}),
-      loadState(project, id, stamp) { stateReads.push({id, stamp}); return savedState },
-      createVersion(...args) {
+      async loadState(project, id, stamp) { stateReads.push({id, stamp}); return savedState },
+      async createVersion(...args) {
         if (failSave) { throw Error('disk full') }
         saves.push(args)
         latest = {id: 'v' + (versions.length + 1), source: args[1], vbc2: args[2]}
@@ -537,29 +568,20 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
       validateWidgetOffMain: async (...args) => validateWidgetRefinement(...args),
       compileVeraSource, spliceWidget, smokeRun, widgetRefinementPrompt, Curve: {EaseInOut: 'ease-in-out'},
       ...loadVera('VeraAppRefine'),
-      serverUrl: () => 'http://fixture.invalid', http: {RequestMethod: {POST: 'POST'}, createHttp: () => ({
-        async request(url, options) { serverRequests.push({url, ...options}); assert(serverResponse); return serverResponse },
-        destroy() {}
-      })},
       withoutWidgetRequests, WIDGET_ASK, TAB_WIDGET: 'widget', TAB_PREVIEW: 'preview', KeyboardAvoidMode: {RESIZE: 'resize'},
-      settings: {init() {}, getMode: () => 'DeepSeek', getModel: () => 'test', useJevProxy: () => false,
-        hasServerUrl: () => true, getBaseUrl: () => 'https://fixture.invalid'},
-      MODE_DEEPSEEK: 'DeepSeek', MODE_LOCAL: 'Local', MODE_SERVER: 'Server', UI_SELECT_MODE: 'full', UI_SELECT_FULL: 'full',
+      settings: {init() {}, getModel: () => 'test', getCloudModel: () => 'test', useLocalModel: () => false, useJevProxy: () => false,
+        getBaseUrl: () => 'https://fixture.invalid'},
       MAX_RETRIES: 3, GenerateRequest, GenerateResult, throwIfCancelled,
       CompileError: loadVera('VeraCompiler').CompileError, widgetRepairNote,
       logStep() {}, logMark() {}, traceCompile() {},
-      engine: {stop() {}, async generate(request) {
-        localRequests.push(request)
-        return Object.assign(new GenerateResult(), {text: localResponse})
-      }},
-      initTrace() {}, trace() {}, refreshForms() {}, appAgentHost: () => ({}),
+      initTrace() {}, trace() {}, refreshProjectListForms() {}, appAgentHost: () => ({}),
       window: {getLastWindow: async () => ({on() {}})},
       async writeWidget(program, ask, history, state) {
         writes.push({program, ask, history, state})
         if (failWrite) { return {source: '', failed: 'try again', attempts: 3, ms: 0, written: ''} }
         const written = 'import * as math from "std/math"\n' +
           'function newFigure(state: AppState): number { return state.count + 1; }\n' +
-          'function widget(state: AppState): ui.View { return ui.NumberText("metric", newFigure(state), "", "", 1); }'
+          'function widget(state: AppState): ui.View { return ui.NumberText("metric", newFigure(state) + ' + writes.length + ', "", "", 1); }'
         const source = spliceWidget(program, written), vbc2 = compileVeraSource(source).vbc2
         assert.equal(validateWidgetRefinement(program, source, vbc2, state), '')
         return {source, vbc2, failed: '', attempts: 1, ms: 0, written}
@@ -573,7 +595,8 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
       requestLabel: '', liveState: '', metricTotals: {}, runMetrics: {}, promptTemplate: '',
       compiledSource: original, compiledVbc2: initial.vbc2, snapshotRequestId: 0, snapshotting: false,
       previewController: {flushAndSnapshot: async () => ''},
-      hostContext: () => ({filesDir: '/fixture/files'}), readWidgetCards: () => 0,
+      hostContext: () => ({filesDir: '/fixture/files'}), readWidgetCards: async () => 0,
+      async refreshWidgetCards() { this.widgetCards = await this.readWidgetCards(); this.widgetCardsState = 'ready' },
       getUIContext: () => ({setKeyboardAvoidMode() {}, animateTo(options, work) { work() },
         getPromptAction: () => ({showToast() {}})}),
       loadResources: async () => {}, currentBase: () => ({}), ratePerMillion: () => 0,
@@ -581,18 +604,24 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
       beginOperation: () => new OperationController(), resetRunMetrics() { this.attempt = 1; this.attempts = [] },
       beginMetricAttempt() {}, recordMetricResult() {}, markMetricsPartial() {}, countModelCall() {},
       addToProgram() {}, traceEnd() {}, currentRun: () => null,
-      closeRun() {}, grammar: '', skillText: '',
+      closeRun() {}, skillText: '',
       metricWork: (run, work) => work(), finishMetrics() {}, startRun() {}
     })
     page.aboutToAppear()
-    return {page, initial, writes, saves, stateReads, serverRequests, localRequests,
-      setServerResponse(value) { serverResponse = value }, setLocalResponse(value) { localResponse = value },
+    assert.equal(page.widgetStateLoading, true)
+    assert.equal(await page.checkWidgetSave(), false)
+    assert.equal(await page.commitSave(), false)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(page.widgetStateLoading, false)
+    assert.equal(page.carriedState, savedState)
+    assert.equal(page.widgetSeed, savedState)
+    return {page, initial, writes, saves, stateReads,
       failSave(value) { failSave = value }, failWrite(value) { failWrite = value },
       setLatest(value) { latest = value }, setState(value) { savedState = value }}
   }
   // Screen-removal approval is scoped to one request and exactly the ids shown, not all repair candidates.
   for (const choice of [0, 1, 'dismiss']) {
-    const p = fixture(base).page; p.runId = 1; p.screenRemovalAsked = false; p.allowedScreenRemovals = []
+    const p = (await fixture(base)).page; p.runId = 1; p.screenRemovalAsked = false; p.allowedScreenRemovals = []
     let dialogs = 0
     p.getUIContext = () => ({getPromptAction: () => ({async showDialog() {
       dialogs++; if (choice === 'dismiss') throw Error('dismissed'); return {index:choice}
@@ -607,7 +636,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
     await p.confirmScreenRemovals(['editor']); assert.equal(dialogs, 2, 'a new request may ask again')
   }
   {
-    const p = fixture(base).page; p.runId = 1; p.screenRemovalAsked = false; p.allowedScreenRemovals = []
+    const p = (await fixture(base)).page; p.runId = 1; p.screenRemovalAsked = false; p.allowedScreenRemovals = []
     p.getUIContext = () => ({getPromptAction: () => ({async showDialog() { p.runId++; return {index:1} }})})
     assert.deepEqual(await p.confirmScreenRemovals(['notes']), [], 'late approval cannot authorize a later request')
   }
@@ -621,11 +650,11 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
       '\nfunction widget(state: AppState): ui.View { return ui.NumberText("metric", time.nowSeconds(), "", "", 1); }'
   ]
   for (const [index, original] of oldPrograms.entries()) {
-    const f = fixture(original), p = f.page, baseline = withoutWidget(original)
+    const f = await fixture(original), p = f.page, baseline = withoutWidget(original)
     assert.equal(p.widgetFresh, true)
     assert.equal(p.widgetBase, baseline, 'Redo initialization must strip widget-only declarations and imports')
     assert.doesNotMatch(baseline, index === 0 ? /oldFigure/ : /std\/time/)
-    assert.equal(fixture(original, false).page.widgetBase, original, 'ordinary refinement keeps its saved baseline')
+    assert.equal((await fixture(original, false)).page.widgetBase, original, 'ordinary refinement keeps its saved baseline')
     f.failWrite(true)
     await p.makeWidgetAlone(WIDGET_ASK + 'New widget')
     assert.equal(p.widgetBase, baseline)
@@ -665,7 +694,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
     const state = new WidgetSession(p.compiledVbc2, 'saved', '').encodedState()
     f.setState(state)
     // The state changed since the checks ran: commitSave alone refuses rather than run them on the UI thread.
-    assert.equal(p.commitSave(), false, 'commitSave never runs the card checks itself')
+    assert.equal(await p.commitSave(), false, 'commitSave never runs the card checks itself')
     assert.match(p.status, /Save again/)
     assert.equal(f.saves.length, 0)
     assert.equal((await saveWidget(p)), true, 'Redo must save after intentional widget helper/import removal')
@@ -684,6 +713,7 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
     assert.match(p.compileErrors, /preserve existing declaration newFigure/)
     p.compiledSource = next.replace('import * as math from "std/math"', '')
     p.compiledVbc2 = compileVeraSource(p.compiledSource).vbc2
+    assert.notEqual(p.compiledVbc2, p.savedVbc2, 'the import-removal candidate must not be an already-saved no-op')
     assert.equal((await saveWidget(p)), false, 'the next refinement must preserve imports from the newly saved version')
     assert.match(p.compileErrors, /preserve existing imports/)
     assert.equal(p.widgetBase, good)
@@ -695,97 +725,5 @@ console.log('PASS widget refinement: additive preservation, signature, catalogue
     assert.equal(f.stateReads.at(-1).id, 'v2')
     assert.equal(p.widgetBase, next)
   }
-  async function submit(page, ask, mode) {
-    page.mode = mode
-    page.refinePrompt = ask
-    await page.doRefine()
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(page.generating, false, 'the fixture request must finish')
-  }
-  function assertFreshRequest(program, history, baseline, ask) {
-    assert.equal(program, baseline, 'the model must receive the app without the old widget, helpers and imports')
-    assert.match(history, /A counter/)
-    assert.doesNotMatch(history, /Old widget/)
-    assert(history.includes(ask), 'the current widget request must reach the model')
-  }
-  const serverBody = (program, bytecode = 'server bytecode') => ';vera-source-begin\n' +
-    program.split('\n').map(line => ';|' + line).join('\n') + '\n;vera-source-end\n' + bytecode
-  for (const original of oldPrograms) {
-    const f = fixture(original), p = f.page, baseline = withoutWidget(original)
-    const ask = WIDGET_ASK + 'New server widget'
-    assert.equal(p.widgetFresh, true)
-    for (const response of [
-      {responseCode: 500, result: JSON.stringify({diagnostics: [{message: 'generation failed'}]})},
-      {responseCode: 200, result: serverBody('', '')},
-      {responseCode: 200, result: serverBody('function widget(state: AppState): ui.View { return missing(); }')}
-    ]) {
-      f.setServerResponse(response)
-      await submit(p, 'New server widget', 'Server')
-      const outbound = JSON.parse(f.serverRequests.at(-1).extraData)
-      assertFreshRequest(outbound.previousSource, outbound.prompt, baseline, ask)
-      assert.equal(p.requestHistory, f.initial.prompt, 'failure must not discard the saved request history')
-      assert.equal(p.widgetFresh, true, 'a failed server Redo must keep the New widget state')
-      assert.equal(p.widgetBase, baseline, 'a failed server Redo must keep the stripped preservation baseline')
-      assert.equal(p.compiledSource, original)
-      assert.equal(p.compiledVbc2, f.initial.vbc2)
-      assert.equal(p.generating, false)
-      assert.equal(f.saves.length, 0)
-    }
-    const reply = 'function widget(state: AppState): ui.View { return compact(state); }'
-    f.setServerResponse({responseCode: 200, result: serverBody(reply)})
-    await submit(p, 'New server widget', 'Server')
-    const outbound = JSON.parse(f.serverRequests.at(-1).extraData)
-    assertFreshRequest(outbound.previousSource, outbound.prompt, baseline, ask)
-    assert.doesNotMatch(p.requestHistory, /Old widget/, 'successful Redo must replace old widget history')
-    const good = spliceWidget(baseline, reply)
-    assert.equal(p.status, 'Server compiled successfully')
-    assert.equal(p.widgetFresh, false, 'a successful server Redo must reveal the widget and save/action controls')
-    assert.equal(p.widgetBase, baseline, 'server completion must not advance the unsaved preservation baseline')
-    assert.equal(p.compiledSource, good)
-    assert.equal(p.compiledVbc2, compileVeraSource(good).vbc2, 'server widgets use locally validated bytecode')
-    assert.equal(p.compiled, true)
-    assert.equal(p.generating, false)
-    assert.equal(p.tab, 'widget')
-    assert.equal(p.attempts[0].success, true)
-    assert.equal(p.acceptedRequest, ask)
-    assert.equal(f.serverRequests.length, 4)
-    assert.equal(f.saves.length, 0, 'server completion must not save implicitly')
-    assert.equal((await saveWidget(p)), true, 'a completed server Redo must be saveable against its stripped baseline')
-    assert.equal(f.saves.length, 1)
-    assert.equal(f.saves[0][1], good)
-    assert.equal(f.saves[0][2], p.compiledVbc2)
-    assert.equal(f.saves[0][8], f.initial.id)
-    assert.equal(p.widgetBase, good, 'only Save advances the server Redo baseline')
-    assert.equal(p.baseVersionId, 'v2')
-  }
-  for (const original of oldPrograms) {
-    const f = fixture(original), p = f.page, baseline = withoutWidget(original)
-    const ask = WIDGET_ASK + 'New local widget'
-    await submit(p, 'New local widget', 'Local')
-    assertFreshRequest(f.localRequests[0].previousSource, f.localRequests[0].userPrompt, baseline, ask)
-    assert.equal(p.widgetFresh, true, 'empty local output must keep Redo fresh')
-    assert.equal(p.compiledSource, original)
-    assert.equal(p.requestHistory, f.initial.prompt)
-    const reply = 'function widget(state: AppState): ui.View { return compact(state); }'
-    f.setLocalResponse(reply)
-    await submit(p, 'New local widget', 'Local')
-    assertFreshRequest(f.localRequests[1].previousSource, f.localRequests[1].userPrompt, baseline, ask)
-    const good = spliceWidget(baseline, reply).trim()
-    assert.equal(p.compiledSource, good)
-    assert.equal(p.widgetFresh, false)
-    assert.doesNotMatch(p.requestHistory, /Old widget/)
-    assert.equal(p.widgetBase, baseline)
-    assert.equal((await saveWidget(p)), true)
-    assert.equal(p.widgetBase, good)
-    await submit(p, 'Refine local widget', 'Local')
-    assert.equal(f.localRequests[2].previousSource, good, 'later refinements must see the replacement widget')
-    assert(f.localRequests[2].userPrompt.includes(ask), 'later refinements keep the replacement widget history')
-    const refine = fixture(original, false)
-    await submit(refine.page, 'Change old widget', 'Local')
-    assert.equal(refine.localRequests[0].previousSource, original, 'ordinary refinement keeps its widget')
-    assert.match(refine.localRequests[0].userPrompt, /Old widget/)
-  }
-  console.log('PASS GeneratePage Redo dispatch: Server/local outbound source/history stripped, failures retry fresh, ordinary refinements retain context')
-  console.log('PASS GeneratePage server Redo: failures retain fresh state, success reveals widget/actions, baseline preserved until Save')
   console.log('PASS GeneratePage Redo: helper/import removal, failures and retries, unsaved refinements, app preservation, saved baseline advancement')
 })().catch(e => { console.error(e); process.exit(1) })

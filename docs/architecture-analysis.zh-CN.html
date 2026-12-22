@@ -1,0 +1,1855 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERA Studio 的 HarmonyOS 架构分析</title>
+<meta name="description" content="VERA Studio on HarmonyOS: architecture, generation pipeline, language, compilation, runtime and rendering, with six diagrams.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#F4F6F3; --surface:#FFFFFF; --ink:#14181C; --muted:#5B6670;
+  --line:#D9E0D9; --signal:#0E6E63; --fill:#ECF1EC; --warn:#8F5A13;
+  --display:Archivo,"Noto Sans SC","PingFang SC","Microsoft YaHei","Source Han Sans SC","Helvetica Neue",Arial,sans-serif;
+  --body:"IBM Plex Sans","Noto Sans SC","PingFang SC","Microsoft YaHei","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light dark;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0F1419; --surface:#161D24; --ink:#E4EAE6; --muted:#94A1A8;
+    --line:#263139; --signal:#45C3B7; --fill:#1B242C; --warn:#D9A441;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0; background:var(--paper); color:var(--ink);
+  font-family:var(--body); font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased}
+a{color:var(--signal); text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{border-bottom:1px solid var(--line); background:var(--surface);
+  padding:14px 24px; display:flex; gap:18px; align-items:baseline; flex-wrap:wrap;
+  position:sticky; top:0; z-index:10}
+.topbar .brand{font-family:var(--display); font-weight:700; letter-spacing:-.01em}
+.topbar .meta{font-family:var(--mono); font-size:11px; color:var(--muted); letter-spacing:.04em}
+.wrap{max-width:1400px; margin:0 auto; padding:40px 24px 96px}
+header.page{display:flex; flex-direction:column; gap:12px; margin-bottom:40px}
+.eyebrow{font-family:var(--mono); font-size:12px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--signal)}
+header.page h1{font-family:var(--display); font-weight:700; font-size:clamp(30px,4.4vw,44px);
+  line-height:1.08; letter-spacing:-.02em; margin:0; text-wrap:balance}
+header.page .meta{color:var(--muted); font-size:14px; max-width:78ch}
+header.page .meta code{font-size:.92em}
+.layout{display:grid; grid-template-columns:230px minmax(0,1fr); gap:40px}
+nav.toc{position:sticky; top:76px; align-self:start; max-height:calc(100vh - 96px);
+  overflow:auto; font-size:13px; line-height:1.45; border-left:1px solid var(--line); padding-left:18px}
+nav.toc .toc-label{font-family:var(--mono); font-size:10px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--muted); margin-bottom:10px}
+nav.toc ul{list-style:none; margin:0; padding:0}
+nav.toc ul ul{margin:2px 0 8px 12px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted)}
+nav.toc a:hover{color:var(--ink); text-decoration:none}
+article{min-width:0; max-width:none}
+article p,article ul,article ol,article blockquote{max-width:88ch}
+article h1,article h2,article h3,article h4{font-family:var(--display);
+  letter-spacing:-.01em; line-height:1.18; text-wrap:balance; scroll-margin-top:88px}
+article h2{font-size:26px; margin:52px 0 16px; padding-top:18px; border-top:1px solid var(--line)}
+article h3{font-size:19px; margin:32px 0 10px}
+article h4{font-size:16px; margin:24px 0 8px}
+article p{margin:0 0 13px}
+article ul,article ol{margin:0 0 14px; padding-left:24px}
+article li{margin:4px 0}
+article li>ul,article li>ol{margin:4px 0}
+article hr{border:0; border-top:1px solid var(--line); margin:40px 0}
+article blockquote{margin:0 0 14px; padding:10px 16px; border-left:3px solid var(--signal);
+  background:var(--fill); color:var(--muted)}
+code{font-family:var(--mono); font-size:.89em; background:var(--fill); padding:1px 5px;
+  border-radius:3px; overflow-wrap:anywhere}
+pre{background:var(--surface); border:1px solid var(--line); padding:14px 16px;
+  overflow:auto; margin:0 0 16px; line-height:1.5}
+pre code{background:none; padding:0; font-size:12.5px; white-space:pre}
+table{border-collapse:collapse; width:100%; margin:0 0 18px; font-size:14px;
+  display:block; overflow-x:auto}
+thead th{background:var(--fill); text-align:left}
+th,td{border:1px solid var(--line); padding:7px 10px; vertical-align:top}
+tbody tr:nth-child(even){background:color-mix(in srgb, var(--fill) 45%, transparent)}
+article table code{font-size:.86em}
+footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--line);
+  color:var(--muted); font-size:12.5px}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr; gap:24px}
+  nav.toc{position:static; max-height:none; border-left:0; border-top:1px solid var(--line);
+    border-bottom:1px solid var(--line); padding:12px 0}
+  .wrap{padding:24px 16px 64px}
+}
+@media print{
+  .topbar,nav.toc{display:none}
+  body{background:#fff; color:#000; font-size:10.5pt}
+  .wrap{max-width:none; padding:0}
+  .layout{display:block}
+  article{max-width:none}
+  a{color:#000}
+  pre,table{break-inside:avoid}
+  article h2{break-after:avoid}
+}
+
+figure.fig{margin:26px 0 32px}
+figure.fig .fig-frame{background:#F4F6F3; border:1px solid var(--line); padding:12px; overflow-x:auto}
+figure.fig svg{max-width:100%; height:auto; display:block; margin:0 auto}
+figure.fig figcaption{margin-top:9px; font-size:13px; color:var(--muted); line-height:1.5; max-width:88ch}
+figure.fig .fig-open{font-family:var(--mono); font-size:11px; white-space:nowrap; margin-left:6px}
+@media print{ figure.fig{break-inside:avoid} }
+
+body{line-height:1.75}
+header.page h1{line-height:1.18}
+</style>
+</head>
+<body>
+<div class="topbar"><span class="brand">VERA Studio · 架构分析</span><span class="meta">tree d6d9797 · 2026-11-18 · 代码 · 文档 · 设备端 E2E · 6 张图</span></div>
+<div class="wrap">
+  <header class="page">
+    <div class="eyebrow">VERA · 设备端生成</div>
+    <h1>VERA Studio 的 HarmonyOS 架构分析</h1>
+    <p class="meta">分析对象：<code>cortex/persisted-run-log</code> 分支，提交 <code>d6d9797</code>（PR #55 合并上游 <code>main</code>（<code>6c70d37</code>）之后）。证据：<code>[C]</code> 代码中的 <code>path:line</code>、<code>[D]</code> 仓库文档、<code>[E]</code> 真实设备运行（SGT-AL10，OpenHarmony 7.0，API 26）。六张图分别描述系统地图、组件目录三角、编译流水线、生成路径、三棵树与运行循环。</p>
+  </header>
+  <div class="layout">
+    <nav class="toc" aria-label="Contents"><div class="toc-label">Contents / 目录</div><div class="toc">
+<ul>
+<li><a href="#0">0. 摘要</a></li>
+<li><a href="#1">1. 仓库与宿主应用地图</a></li>
+<li><a href="#2-vera-l">2. VERA-L 语言</a><ul>
+<li><a href="#21">2.1 表面语法</a></li>
+<li><a href="#22">2.2 类型</a></li>
+<li><a href="#23">2.3 程序契约</a></li>
+<li><a href="#24-stdui-ui">2.4 std/ui —— UI 语言</a></li>
+<li><a href="#25-std">2.5 其他 std 模块</a></li>
+<li><a href="#26-effecttrap">2.6 纯度、Effect、Trap 与限制</a></li>
+</ul>
+</li>
+<li><a href="#3">3. 编译器与字节码</a><ul>
+<li><a href="#31">3.1 流水线</a></li>
+<li><a href="#32">3.2 指令集</a></li>
+</ul>
+</li>
+<li><a href="#4">4. 虚拟机</a></li>
+<li><a href="#5">5. 生成流水线</a><ul>
+<li><a href="#51">5.1 模式与配置</a></li>
+<li><a href="#52">5.2 提示词组装</a></li>
+<li><a href="#53">5.3 云端引擎</a></li>
+<li><a href="#54-intentsdk">5.4 发现：intent、SDK 函数与组件</a></li>
+<li><a href="#55-surface-agent">5.5 路由：surface → agent → 整屏</a></li>
+<li><a href="#56">5.6 组装、检查与重试循环</a></li>
+<li><a href="#57">5.7 精修</a></li>
+<li><a href="#58-pr-55">5.8 指标与运行日志（PR #55）</a></li>
+<li><a href="#59">5.9 模型编写代码的质量与性能保障</a></li>
+</ul>
+</li>
+<li><a href="#6">6. 设备端执行与渲染</a><ul>
+<li><a href="#61">6.1 宿主应用结构</a></li>
+<li><a href="#62">6.2 启动一个程序</a></li>
+<li><a href="#63-arkui">6.3 三棵树与 ArkUI 协调</a></li>
+<li><a href="#631">6.3.1 组件映射：每种节点类型对应一个分支</a></li>
+<li><a href="#632-arkui">6.3.2 布局：ArkUI 负责测量，主题决定尺寸与间距</a></li>
+<li><a href="#633">6.3.3 绘制、动画与输入</a></li>
+<li><a href="#64">6.4 输入、状态与持久化</a></li>
+<li><a href="#65-effectintentsdk-calendar">6.5 Effect：intent、SDK 适配器与 Calendar</a></li>
+<li><a href="#66-surface3d">6.6 Surface、3D 与动画</a></li>
+<li><a href="#67-widget-form">6.7 Widget 与 Form</a></li>
+<li><a href="#68">6.8 存储布局</a></li>
+<li><a href="#69-chat">6.9 Chat 与其他宿主界面</a></li>
+<li><a href="#610-usb">6.10 USB 网络（可选的宿主能力）</a></li>
+</ul>
+</li>
+<li><a href="#7">7. 原生层与验证</a><ul>
+<li><a href="#71">7.1 原生模块</a></li>
+<li><a href="#72">7.2 宿主验证</a></li>
+</ul>
+</li>
+<li><a href="#8">8. 真实设备上的端到端验证</a><ul>
+<li><a href="#81">8.1 设备与运行环境</a></li>
+<li><a href="#82-1">8.2 运行 1 —— 组合路径（没有模型手写程序）</a></li>
+<li><a href="#83-2">8.3 运行 2 —— 精修（模型写程序）</a></li>
+<li><a href="#84-3">8.4 运行 3 —— 上游合并之后</a></li>
+<li><a href="#85">8.5 已验证与未覆盖的内容</a></li>
+</ul>
+</li>
+<li><a href="#9">9. 发现、文档漂移与风险</a></li>
+<li><a href="#a">附录 A —— 关键行号索引</a></li>
+<li><a href="#b">附录 B —— 证据命令（本次会话）</a></li>
+<li><a href="#c">附录 C —— 证据质量说明</a></li>
+</ul>
+</div>
+</nav>
+    <article>
+<p><strong>分析范围。</strong> 本文分析本仓库（<code>deal-studio-ohos</code>，应用包名 <code>com.vera.probe.dyn</code>）的实现与文档，并以一台已连接的真实 HarmonyOS 设备上的端到端运行结果作为验证。内容覆盖 VERA-L 语言、编译器、虚拟机、生成流水线、设备端执行与渲染、宿主应用结构、原生层，以及设备上的实测行为。</p>
+<p><strong>分析对象。</strong> 分支 <code>cortex/persisted-run-log</code>，提交 <code>d6d9797</code>（即 PR #55 分支合并上游 <code>main</code>（<code>6c70d37</code>）之后的状态）。</p>
+<p><strong>证据标记。</strong> <code>[C]</code> 表示结论已在代码中核对，并给出 <code>path:line</code>；<code>[D]</code> 表示已在仓库文档中核对；<code>[E]</code> 表示本次会话在设备上实际观察到的结果，并引用了相应命令输出或日志行。凡是文档与代码已经不一致的地方，本文会在相应位置说明（尤其是 <code>docs/vera-ui-architecture.md</code>——该文件本身也标注了这一点——以及 <code>docs/architecture.html</code> 中较旧的计数）。</p>
+<hr />
+<h2 id="0">0. 摘要</h2>
+<p>VERA Studio 是一个 HarmonyOS 应用：用户用自然语言描述需求，应用在设备上把它变成一个由原生 ArkUI 组件构成的可运行程序。生成出来的应用是一个 <strong>VERA-L</strong> 程序——一门刻意保持小巧的静态类型语言。程序主要由云端聊天模型编写，<strong>在手机上编译</strong>，由进程内的<strong>虚拟机</strong>执行，再由唯一的渲染器把 VM 输出的数据树映射成 ArkUI 界面。</p>
+<p>整个设计里，生成程序从不直接触碰 ArkUI，也不直接调用平台能力：它只返回<em>数据</em>，所有原生对象和系统调用都由宿主掌握。</p>
+<p>支撑这套架构的是三个关键决策：</p>
+<ol>
+<li><strong>组件目录（catalogue）是单一事实来源。</strong> <code>std/ui</code> 的每个组件都由同一张表描述；编译器所接受的签名、提示词中的组件说明、渲染器认识的节点类型，全部从这张表生成（[C] <code>entry/src/main/ets/vera/VeraUiCatalog.ets:167</code>、<code>VeraCompiler.ets:1231</code>、<code>VeraUiCatalog.ets:811</code> 的 <code>describeCatalogForPrompt</code>）。渲染器另外维护一份显式的节点类型清单，并在挂载时与组件目录比对，发现漂移就报错（[C] <code>components/VeraPreview.ets:607</code>、<code>:618-627</code>）。</li>
+<li><strong>编译与检查都发生在设备上。</strong> 模型的回复会先在本地解析、按目录和平台索引做类型检查、编译成 VBC2 字节码，再经过冒烟测试，确认可用之后才会被呈现（[C] <code>VeraCompiler.ets:3426</code>、<code>GeneratePage.ets:1579-1808</code>、<code>VeraSmoke.ets</code>）。编译器诊断最多回传给模型三次，用于修正。</li>
+<li><strong>虚拟机是封闭的。</strong> VM 依靠一张外部函数表执行字节码，自身不持有任何系统句柄。唯一向外的通道，是 handler 中排队的 <em>effect</em>：handler 返回之后，才由宿主执行（[C] <code>VeraInterpreter.ets:133</code>、<code>VeraUi.ets:440-470</code>、<code>VeraPreview.ets:2423</code>）。因此，一次生成出错最多产生错误界面，或让程序陷入 trap（陷阱），而不会演变成任意系统调用。</li>
+</ol>
+<p>目前屏幕构建分为两条路径，由路由（route）选择：</p>
+<ul>
+<li><strong>组合优先（agent）路径</strong> —— 模型用 JSON 写一份<em>需求计划</em>（plan of needs）；手机挑选现成的部件（parts）或目录区块（sections），让模型填充内容，然后在设备上组装并编译。简单的界面可能完全没有模型手写的程序。</li>
+<li><strong>模型编写程序路径</strong> —— 模型直接写出完整的 VERA-L 程序（从零生成、作为 refinement，或作为游戏/surface/3D 程序），并根据编译诊断重试。</li>
+</ul>
+<p>两条路径最终汇合到同一处：VBC2 → VM → 数据 UI 树 → ArkUI。程序状态按项目版本持久化，每次运行还可以向 run log（运行日志）追加一条记录。</p>
+<p><strong>关键数字（均已在当前代码树中核对）：</strong> <code>entry/src/main/ets</code> 下共 71,256 行 ArkTS；<code>std/ui</code> 目录有 65 个组件；60 个 style set；16 个图标；6 个主题预设；31 个 VM 操作码；主提示词 <code>vera-skill.txt</code> 共 317 行；3 种生成模式；程序可使用 7 个 <code>std</code> 模块。</p>
+<figure class="fig" id="fig-1"><div class="fig-frame"><svg class="fig-svg" width="533pt" height="606pt"
+ viewBox="0.00 0.00 532.80 605.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 591.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-591.4 518.4,-591.4 518.4,14.4 -14.4,14.4"/>
+<g id="clust1" class="cluster">
+<title>cluster_cloud</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" stroke-dasharray="5,2" d="M33,-497C33,-497 171,-497 171,-497 177,-497 183,-503 183,-509 183,-509 183,-557 183,-557 183,-563 177,-569 171,-569 171,-569 33,-569 33,-569 27,-569 21,-563 21,-557 21,-557 21,-509 21,-509 21,-503 27,-497 33,-497"/>
+<text text-anchor="middle" x="102" y="-557.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">CLOUD</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_app</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" d="M20,-8C20,-8 184,-8 184,-8 190,-8 196,-14 196,-20 196,-20 196,-460 196,-460 196,-466 190,-472 184,-472 184,-472 20,-472 20,-472 14,-472 8,-466 8,-460 8,-460 8,-20 8,-20 8,-14 14,-8 20,-8"/>
+<text text-anchor="middle" x="102" y="-460.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">HOST APP · ArkTS / ArkUI</text>
+</g>
+<g id="clust3" class="cluster">
+<title>cluster_os</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" d="M216,-8C216,-8 484,-8 484,-8 490,-8 496,-14 496,-20 496,-20 496,-66 496,-66 496,-72 490,-78 484,-78 484,-78 216,-78 216,-78 210,-78 204,-72 204,-66 204,-66 204,-20 204,-20 204,-14 210,-8 216,-8"/>
+<text text-anchor="middle" x="350" y="-66.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">HARMONYOS</text>
+</g>
+<!-- model -->
+<g id="node1" class="node">
+<title>model</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M162.5,-543C162.5,-543 41.5,-543 41.5,-543 35.5,-543 29.5,-537 29.5,-531 29.5,-531 29.5,-517 29.5,-517 29.5,-511 35.5,-505 41.5,-505 41.5,-505 162.5,-505 162.5,-505 168.5,-505 174.5,-511 174.5,-517 174.5,-517 174.5,-531 174.5,-531 174.5,-537 168.5,-543 162.5,-543"/>
+<text text-anchor="middle" x="102" y="-531.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Chat model</text>
+<text text-anchor="middle" x="102" y="-521.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">OpenAI&#45;compatible</text>
+<text text-anchor="middle" x="102" y="-511.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">plan · source · section text</text>
+</g>
+<!-- gen -->
+<g id="node2" class="node">
+<title>gen</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M175.5,-446C175.5,-446 28.5,-446 28.5,-446 22.5,-446 16.5,-440 16.5,-434 16.5,-434 16.5,-422 16.5,-422 16.5,-416 22.5,-410 28.5,-410 28.5,-410 175.5,-410 175.5,-410 181.5,-410 187.5,-416 187.5,-422 187.5,-422 187.5,-434 187.5,-434 187.5,-440 181.5,-446 175.5,-446"/>
+<text text-anchor="middle" x="102" y="-430.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">GeneratePage</text>
+<text text-anchor="middle" x="102" y="-420.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">prompt · route · retries · metrics</text>
+</g>
+<!-- model&#45;&gt;gen -->
+<g id="edge1" class="edge">
+<title>model&#45;&gt;gen</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M102,-504.88C102,-490.03 102,-468.91 102,-452.72"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="104.28,-452.62 102,-446.12 99.73,-452.62 104.28,-452.62"/>
+<text text-anchor="middle" x="113" y="-482.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reply</text>
+</g>
+<!-- agent -->
+<g id="node3" class="node">
+<title>agent</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M149.5,-373C149.5,-373 36.5,-373 36.5,-373 30.5,-373 24.5,-367 24.5,-361 24.5,-361 24.5,-349 24.5,-349 24.5,-343 30.5,-337 36.5,-337 36.5,-337 149.5,-337 149.5,-337 155.5,-337 161.5,-343 161.5,-349 161.5,-349 161.5,-361 161.5,-361 161.5,-367 155.5,-373 149.5,-373"/>
+<text text-anchor="middle" x="93" y="-357.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Agent &amp; composer</text>
+<text text-anchor="middle" x="93" y="-347.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">plan · choose · fill · holes</text>
+</g>
+<!-- gen&#45;&gt;agent -->
+<g id="edge2" class="edge">
+<title>gen&#45;&gt;agent</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M99.82,-409.81C98.67,-400.74 97.24,-389.48 95.99,-379.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="98.23,-379.19 95.16,-373.03 93.72,-379.76 98.23,-379.19"/>
+</g>
+<!-- compiler -->
+<g id="node4" class="node">
+<title>compiler</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M133.5,-300C133.5,-300 36.5,-300 36.5,-300 30.5,-300 24.5,-294 24.5,-288 24.5,-288 24.5,-276 24.5,-276 24.5,-270 30.5,-264 36.5,-264 36.5,-264 133.5,-264 133.5,-264 139.5,-264 145.5,-270 145.5,-276 145.5,-276 145.5,-288 145.5,-288 145.5,-294 139.5,-300 133.5,-300"/>
+<text text-anchor="middle" x="85" y="-284.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VeraCompiler</text>
+<text text-anchor="middle" x="85" y="-274.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">parse · analyse · emit</text>
+</g>
+<!-- agent&#45;&gt;compiler -->
+<g id="edge3" class="edge">
+<title>agent&#45;&gt;compiler</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M91.06,-336.81C90.04,-327.74 88.77,-316.48 87.66,-306.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="89.91,-306.23 86.92,-300.03 85.39,-306.74 89.91,-306.23"/>
+<text text-anchor="middle" x="103" y="-316.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">source</text>
+</g>
+<!-- vm -->
+<g id="node5" class="node">
+<title>vm</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M115.5,-227C115.5,-227 36.5,-227 36.5,-227 30.5,-227 24.5,-221 24.5,-215 24.5,-215 24.5,-203 24.5,-203 24.5,-197 30.5,-191 36.5,-191 36.5,-191 115.5,-191 115.5,-191 121.5,-191 127.5,-197 127.5,-203 127.5,-203 127.5,-215 127.5,-215 127.5,-221 121.5,-227 115.5,-227"/>
+<text text-anchor="middle" x="76" y="-211.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Virtual machine</text>
+<text text-anchor="middle" x="76" y="-201.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">sealed · data only</text>
+</g>
+<!-- compiler&#45;&gt;vm -->
+<g id="edge4" class="edge">
+<title>compiler&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M82.82,-263.81C81.67,-254.74 80.24,-243.48 78.99,-233.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="81.23,-233.19 78.16,-227.03 76.72,-233.76 81.23,-233.19"/>
+<text text-anchor="middle" x="93" y="-243.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">VBC2</text>
+</g>
+<!-- renderer -->
+<g id="node6" class="node">
+<title>renderer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M176,-145C176,-145 54,-145 54,-145 48,-145 42,-139 42,-133 42,-133 42,-121 42,-121 42,-115 48,-109 54,-109 54,-109 176,-109 176,-109 182,-109 188,-115 188,-121 188,-121 188,-133 188,-133 188,-139 182,-145 176,-145"/>
+<text text-anchor="middle" x="115" y="-129.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VeraPreview</text>
+<text text-anchor="middle" x="115" y="-119.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">decode · reconcile · render</text>
+</g>
+<!-- vm&#45;&gt;renderer -->
+<g id="edge5" class="edge">
+<title>vm&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M50.49,-190.88C39.94,-181.62 31.69,-169.88 39,-159 41.45,-155.35 44.42,-152.13 47.73,-149.29"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="49.41,-150.88 53.21,-145.13 46.66,-147.25 49.41,-150.88"/>
+<text text-anchor="middle" x="59" y="-170.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">view tree</text>
+<text text-anchor="middle" x="59" y="-161.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">(as data)</text>
+</g>
+<!-- renderer&#45;&gt;vm -->
+<g id="edge8" class="edge">
+<title>renderer&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M106.69,-145.05C101.06,-156.59 93.56,-171.99 87.38,-184.67"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="85.27,-183.8 84.46,-190.64 89.36,-185.8 85.27,-183.8"/>
+<text text-anchor="middle" x="142.5" y="-165.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">handler(state, value)</text>
+</g>
+<!-- store -->
+<g id="node7" class="node">
+<title>store</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M148.5,-52C148.5,-52 81.5,-52 81.5,-52 75.5,-52 69.5,-46 69.5,-40 69.5,-40 69.5,-28 69.5,-28 69.5,-22 75.5,-16 81.5,-16 81.5,-16 148.5,-16 148.5,-16 154.5,-16 160.5,-22 160.5,-28 160.5,-28 160.5,-40 160.5,-40 160.5,-46 154.5,-52 148.5,-52"/>
+<text text-anchor="middle" x="115" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ProjectStore</text>
+<text text-anchor="middle" x="115" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">versions · state</text>
+</g>
+<!-- renderer&#45;&gt;store -->
+<g id="edge11" class="edge">
+<title>renderer&#45;&gt;store</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M115,-102.01C115,-88.63 115,-72.02 115,-58.68"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="112.73,-102.38 115,-108.88 117.28,-102.38 112.73,-102.38"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="117.28,-58.54 115,-52.04 112.73,-58.54 117.28,-58.54"/>
+<text text-anchor="middle" x="126" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">state</text>
+</g>
+<!-- arkui -->
+<g id="node8" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M475.5,-52C475.5,-52 390.5,-52 390.5,-52 384.5,-52 378.5,-46 378.5,-40 378.5,-40 378.5,-28 378.5,-28 378.5,-22 384.5,-16 390.5,-16 390.5,-16 475.5,-16 475.5,-16 481.5,-16 487.5,-22 487.5,-28 487.5,-28 487.5,-40 487.5,-40 487.5,-46 481.5,-52 475.5,-52"/>
+<text text-anchor="middle" x="433" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+<text text-anchor="middle" x="433" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">native components</text>
+</g>
+<!-- renderer&#45;&gt;arkui -->
+<g id="edge6" class="edge">
+<title>renderer&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M188.17,-122.84C253.64,-119.02 344.08,-111 376,-95 392.97,-86.49 407.61,-70.79 417.8,-57.58"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="419.82,-58.66 421.89,-52.09 416.18,-55.94 419.82,-58.66"/>
+<text text-anchor="middle" x="419" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace writes</text>
+</g>
+<!-- platform -->
+<g id="node9" class="node">
+<title>platform</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M350,-52C350,-52 224,-52 224,-52 218,-52 212,-46 212,-40 212,-40 212,-28 212,-28 212,-22 218,-16 224,-16 224,-16 350,-16 350,-16 356,-16 362,-22 362,-28 362,-28 362,-40 362,-40 362,-46 356,-52 350,-52"/>
+<text text-anchor="middle" x="287" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">intent driver · SDK adapters</text>
+<text text-anchor="middle" x="287" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Calendar Kit</text>
+</g>
+<!-- renderer&#45;&gt;platform -->
+<g id="edge9" class="edge">
+<title>renderer&#45;&gt;platform</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M147.35,-108.88C176.18,-93.63 218.4,-71.29 248.86,-55.18"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="250.11,-57.09 254.79,-52.04 247.98,-53.07 250.11,-57.09"/>
+<text text-anchor="middle" x="199.5" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">effects</text>
+</g>
+<!-- arkui&#45;&gt;renderer -->
+<g id="edge7" class="edge">
+<title>arkui&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M412.69,-52.07C400.92,-61.1 385.42,-71.62 370,-78 313.92,-101.22 246.23,-113.29 194.69,-119.52"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="194.36,-117.27 188.17,-120.29 194.89,-121.79 194.36,-117.27"/>
+<text text-anchor="middle" x="350" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tap</text>
+</g>
+<!-- platform&#45;&gt;renderer -->
+<g id="edge10" class="edge">
+<title>platform&#45;&gt;renderer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M271.24,-52.24C258.15,-65.62 238.43,-83.73 218,-95 209.96,-99.43 201.21,-103.31 192.32,-106.67"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="191.48,-104.56 186.15,-108.92 193.04,-108.83 191.48,-104.56"/>
+<text text-anchor="middle" x="245.5" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">answer</text>
+</g>
+<!-- catalogue -->
+<g id="node10" class="node">
+<title>catalogue</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M340.5,-543C340.5,-543 203.5,-543 203.5,-543 197.5,-543 191.5,-537 191.5,-531 191.5,-531 191.5,-517 191.5,-517 191.5,-511 197.5,-505 203.5,-505 203.5,-505 340.5,-505 340.5,-505 346.5,-505 352.5,-511 352.5,-517 352.5,-517 352.5,-531 352.5,-531 352.5,-537 346.5,-543 340.5,-543"/>
+<text text-anchor="middle" x="272" y="-531.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">CATALOGUES</text>
+<text text-anchor="middle" x="272" y="-521.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">std/ui (64) · intents · SDK · gfx</text>
+<text text-anchor="middle" x="272" y="-511.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">one source of truth</text>
+</g>
+<!-- catalogue&#45;&gt;agent -->
+<g id="edge12" class="edge">
+<title>catalogue&#45;&gt;agent</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M229.27,-504.98C222.69,-500.59 216.57,-495.3 212,-489 190.97,-460 220.86,-435.8 196,-410 177.6,-390.91 161.5,-408.29 138,-396 129.12,-391.36 120.58,-384.58 113.37,-377.92"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="114.87,-376.21 108.6,-373.36 111.72,-379.5 114.87,-376.21"/>
+<text text-anchor="middle" x="239" y="-425.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">parts / sections</text>
+</g>
+<!-- catalogue&#45;&gt;compiler -->
+<g id="edge13" class="edge">
+<title>catalogue&#45;&gt;compiler</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M251.61,-504.79C245.19,-496.89 241.14,-487.69 247,-480 255.1,-469.36 267.9,-482.64 276,-472 292.69,-450.08 294.26,-430.64 276,-410 242.18,-371.77 195.82,-434.23 162,-396 154.83,-387.89 167.22,-383.46 170,-373 174.11,-357.54 177.7,-351.02 170,-337 169.61,-336.3 141.57,-318.55 117.8,-303.59"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="118.9,-301.59 112.18,-300.06 116.47,-305.44 118.9,-301.59"/>
+<text text-anchor="middle" x="184" y="-389.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">signatures</text>
+</g>
+<!-- catalogue&#45;&gt;renderer -->
+<g id="edge14" class="edge">
+<title>catalogue&#45;&gt;renderer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M282.5,-504.76C287.34,-495.31 292.55,-483.39 295,-472 300.79,-445.06 300.47,-437.01 295,-410 270.97,-291.31 274.75,-244.5 189,-159 185.03,-155.04 180.48,-151.56 175.63,-148.51"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="176.57,-146.42 169.81,-145.11 174.28,-150.35 176.57,-146.42"/>
+<text text-anchor="middle" x="306.5" y="-316.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">kinds / styles</text>
+</g>
+</g>
+</svg>
+</div><figcaption>图 1 —— 系统地图。VM 不持有系统句柄：数据送给渲染器，点击以 handler dispatch 的形式返回，平台调用则通过排队的 effect（平台调用请求）离开。 <a class="fig-open" href="figures/1-system-map.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<hr />
+<h2 id="1">1. 仓库与宿主应用地图</h2>
+<table>
+<thead>
+<tr>
+<th>组成</th>
+<th>位置</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用清单</td>
+<td><code>AppScope/app.json5</code>、<code>entry/src/main/module.json5</code></td>
+<td>Bundle <code>com.vera.probe.dyn</code>；包含 <code>EntryAbility</code>、<code>VeraFormAbility</code>（卡片）与 <code>UsbNetAbility</code>（VPN）</td>
+</tr>
+<tr>
+<td>UI 页面</td>
+<td><code>entry/src/main/ets/pages/</code></td>
+<td><code>AppShell</code> 导航；<code>Index</code>（项目库）、<code>ProjectPage</code>、<code>GeneratePage</code>、<code>RunnerPage</code>、<code>ChatPage</code>/<code>ChatListPage</code>、<code>AppsPage</code>、<code>SettingsPage</code>、<code>WidgetBindPage</code></td>
+</tr>
+<tr>
+<td>渲染器</td>
+<td><code>entry/src/main/ets/components/VeraPreview.ets</code>（5,460 行）</td>
+<td>唯一负责绘制生成程序并分发输入的组件</td>
+</tr>
+<tr>
+<td>语言</td>
+<td><code>entry/src/main/ets/vera/VeraCompiler.ets</code>（3,435 行）、<code>VeraInterpreter.ets</code>（627 行）</td>
+<td>词法/语法分析、语义检查、字节码编译；虚拟机</td>
+</tr>
+<tr>
+<td>UI 模型</td>
+<td><code>VeraUi.ets</code>（1,226 行）、<code>VeraUiCatalog.ets</code>（882 行）、<code>VeraTheme.ets</code>（632 行）、<code>VeraIcons.ets</code>（69 行）、<code>VeraGfx.ets</code>（439 行）</td>
+<td>视图树解码/校验、组件表、样式预设、图标、矢量绘图</td>
+</tr>
+<tr>
+<td>组合</td>
+<td><code>VeraCompose.ets</code>（4,866 行）、<code>VeraTemplates.ets</code>（4,485 行）、<code>VeraLayouts.ets</code>、<code>VeraHoles.ets</code>、<code>VeraComposition.ets</code></td>
+<td>parts、sections、layouts、holes，以及可组合记录</td>
+</tr>
+<tr>
+<td>Agent</td>
+<td><code>entry/src/main/ets/vera/agent/</code></td>
+<td>路由（<code>VeraBuildRoute</code>）、需求计划（<code>NeedsPlan</code>）、选择（<code>NeedsChoose</code>）、对齐、填充、各 section 编写器、surface/3D/widget 编写器、surface 交互试跑</td>
+</tr>
+<tr>
+<td>模型</td>
+<td><code>DeepSeekEngine.ets</code>（1,341 行）、<code>LlamaEngine.ets</code>（206 行 + NAPI）</td>
+<td>云端 OpenAI 兼容聊天；设备端 llama.cpp</td>
+</tr>
+<tr>
+<td>发现</td>
+<td><code>VeraIntentRegistry.ets</code>、<code>VeraIntentIndex.ets</code>、<code>VeraSdkIndex.ets</code>、<code>VeraUiIndex.ets</code>、<code>VeraEmbeddings.ets</code></td>
+<td>对 intent、SDK 函数和 UI 组件做关键词与 embedding 检索</td>
+</tr>
+<tr>
+<td>平台边界</td>
+<td><code>VeraIntents.ets</code>、<code>VeraSdkBackend.ets</code>（5,430 行）、<code>VeraCalendarSdk.ets</code></td>
+<td><code>insightIntentDriver</code> 分发、精选 SDK 适配器、Calendar Kit</td>
+</tr>
+<tr>
+<td>存储</td>
+<td><code>ProjectStore.ets</code>（451 行）、<code>SettingsStore.ets</code>（404 行）、<code>VeraRunLog.ets</code></td>
+<td>项目/版本/状态、设备设置、运行日志</td>
+</tr>
+<tr>
+<td>Widget</td>
+<td><code>VeraLiveWidget.ets</code>（1,106 行）、<code>LiveFormService.ets</code>、<code>FormBindings.ets</code>、<code>formability/VeraFormAbility.ets</code>、<code>widget/</code></td>
+<td>桌面卡片与 form 扩展</td>
+</tr>
+<tr>
+<td>原生</td>
+<td><code>entry/src/main/cpp/</code>（2,507 行）</td>
+<td><code>libllama.so</code>（llama.cpp）、<code>libphys.so</code>（Jolt）、<code>libusbnet.so</code></td>
+</tr>
+<tr>
+<td>宿主检查</td>
+<td><code>tools/vera-harness/</code>（约 70 项检查）</td>
+<td>基于 Node 的 <code>.ets</code> 运行器、模拟模型（mock）、渲染验证图</td>
+</tr>
+</tbody>
+</table>
+<p>模块声明了一个 UIAbility（<code>EntryAbility</code>）、一个 form 扩展（<code>VeraFormAbility</code>）和一个 VPN 扩展（<code>UsbNetAbility</code>）（[C] <code>entry/src/main/module.json5</code>）；form 与 VPN 分别见 §6.7、§6.10。应用面向 OpenHarmony（<code>runtimeOS: "OpenHarmony"</code>）。</p>
+<hr />
+<h2 id="2-vera-l">2. VERA-L 语言</h2>
+<h3 id="21">2.1 表面语法</h3>
+<p>VERA-L 的语法被刻意压得很小。词法分析器的关键字集合是 <code>import as from class function async let if else while for of break continue return true false null try catch new</code>（[C] <code>VeraCompiler.ets:422-425</code>）。语法分析器接受：</p>
+<ul>
+<li>import（例如 <code>import * as ui from "std/ui"</code>）；</li>
+<li>带类型字段的 <code>@jsonable</code> 类——该注解标出哪些状态类可以被宿主序列化；</li>
+<li>函数，包括 <code>async</code> 函数和 lambda；</li>
+<li><code>let</code>、赋值、<code>if</code>/<code>else</code>、<code>while</code>、<code>for (... of ...)</code>、<code>break</code>、<code>continue</code>、<code>return</code>、<code>try</code>/<code>catch</code> 以及表达式语句（[C] <code>VeraCompiler.ets:851-930</code>）；</li>
+<li>表达式：数字、字符串、布尔、null、数组、对象字面量、字段访问、下标、调用、一元/二元运算、lambda、<code>await</code>，以及保证非空的 <code>!</code> 后缀（[C] <code>VeraCompiler.ets:178-291</code>）。</li>
+</ul>
+<p>注释只有 <code>//</code> 一种；块注释无法解析（[D] <code>docs/examples/shanghai-layover.vera:13-14</code>；[C] <code>VeraCompiler.ets:468-480</code>）。字符串字面量支持 <code>\n</code>、<code>\t</code>、<code>\\</code>、<code>\"</code> 和 <code>\uXXXX</code> 转义（[C] <code>VeraCompiler.ets:505-537</code>）。不过，平台参数仍然以扁平的 name/value 数组传入，由宿主拼出 JSON 负载，这样程序本身不需要构造任何 JSON 文本（[D] <code>docs/intent-call-contract.md:10-25</code>）。</p>
+<p>语言本身经历过演进：<code>docs/examples/shanghai-layover.vera</code> 和仓库里的 <code>vera-src/</code> 源码会 import <code>std/intent</code> 与 <code>std/calendar</code>，而当前编译器已不再注册这两个模块。现在注册的模块是 <code>std/ui</code>、<code>std/time</code>、<code>std/math</code>、<code>std/strings</code>、<code>std/sdk</code>、<code>std/gfx</code>、<code>std/scene</code>（[C] <code>VeraCompiler.ets:1602-1608</code>）。已保存的程序仍能运行，因为执行的是存档的 VBC2，而不是从源码重新编译；但那些旧<em>源码</em>只是历史产物。</p>
+<h3 id="22">2.2 类型</h3>
+<p>类型系统包含基础类型（<code>int</code>、<code>number</code>、<code>string</code>、<code>boolean</code>）、类类型（以 <code>std/gfx:Shape</code> 这样的 identity 字符串标识）、数组、可空类型、函数类型和命名空间类型（[C] <code>VeraCompiler.ets:293-355</code>）。语义分析器依据子类型规则判断可赋值性（<code>identical</code>、<code>subtypeOf</code>、<code>assignable</code>，<code>VeraCompiler.ets:355-390</code>），并强制检查所有外部函数的签名。</p>
+<p><strong>状态类</strong>是程序契约的一部分：<code>init()</code> 返回它，每个 handler（事件处理函数）接收并返回它，<code>view(state)</code> 读取它。跨版本携带状态时要做形状检查：VM 会暴露它构造过的每个类的 identity 与字段列表（<code>classShapes</code>，[C] <code>VeraInterpreter.ets:154-161</code>），宿主仅在 stamp 与形状都匹配时才恢复保存的状态（[C] <code>ProjectStore.ets:143-171</code>、<code>VeraStateCarry.ets</code>）。</p>
+<h3 id="23">2.3 程序契约</h3>
+<p>一个程序就是一组函数；VM 可以把其中任意一个当作入口调用（[C] <code>VeraCompiler.ets:2572-2575</code>）。宿主与各项检查依赖以下约定：</p>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>签名</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>init</code></td>
+<td><code>() -&gt; AppState</code></td>
+<td>启动时得到初始状态（[C] <code>VeraPreview.ets:704</code>）</td>
+</tr>
+<tr>
+<td><code>view</code></td>
+<td><code>(state) -&gt; ui.View</code></td>
+<td>每次渲染（[C] <code>VeraPreview.ets:1102</code>）</td>
+</tr>
+<tr>
+<td>handlers</td>
+<td><code>(state, value: number|string|boolean) -&gt; state</code>，或 <code>(state, pointer: gfx.Pointer)</code>，或 <code>(state, event: scene.Event)</code></td>
+<td>点击、输入框、surface、3D 事件（[C] <code>VeraCompiler.ets:3094-3108</code>）</td>
+</tr>
+<tr>
+<td><code>widget</code></td>
+<td><code>(state[, size]) -&gt; ui.View</code>，同步</td>
+<td>桌面卡片（[C] <code>VeraCompiler.ets:1567-1579</code>）</td>
+</tr>
+<tr>
+<td><code>widgetRefresh</code></td>
+<td>同步更新卡片</td>
+<td>卡片的周期性刷新（[C] <code>VeraCompiler.ets:1579-1585</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>编译器会推导出 handler 映射（<code>CompileResult.handlers</code>），以便在程序正式交付之前，冒烟测试运行器能逐个调用所有 handler（[C] <code>VeraCompiler.ets:3043-3060</code>）。</p>
+<h3 id="24-stdui-ui">2.4 <code>std/ui</code> —— UI 语言</h3>
+<p><code>std/ui</code> 不是手写的：编译器看到的模块接口由目录生成（[C] <code>VeraCompiler.ets:1231-1259</code>）。组件目录目前包含 <strong>65 个组件</strong>（[C] <code>VeraUiCatalog.ets:167</code>；按条目计数），覆盖基础组件与组合组件，例如 <code>Column</code>、<code>Row</code>、<code>Card</code>、<code>Scroll</code>、<code>Text</code>、<code>Spacer</code>、<code>Image</code>、<code>Path</code>、<code>Button</code>、<code>Cell</code>、<code>TextField</code>、<code>Toggle</code>、<code>Checkbox</code>、<code>Slider</code>、<code>Canvas</code>、<code>Grid</code>、<code>Motion</code>、<code>Layers</code>、<code>Transform</code>、<code>Surface</code>、<code>World</code>、<code>ListItem</code>、<code>Ticker</code>、<code>Divider</code>、<code>BackHandler</code>、<code>Progress</code>、<code>ProgressRing</code>、<code>Select</code>、<code>Tabs</code>、<code>AppTheme</code>、<code>Hero</code>、<code>AdaptiveColumns</code>、<code>Header</code>、<code>Section</code>、<code>ListGroup</code>、<code>InsetBanner</code>、<code>EmptyState</code>、<code>Stat</code>、<code>MetricGroup</code>、<code>TileGrid</code>、<code>Tile</code>、<code>NumberText</code>、<code>ClockText</code>、<code>NumberStat</code>、<code>NumberField</code>、<code>TimeField</code>、<code>DateField</code>、<code>NumberListItem</code>、<code>ActionBar</code>，以及 timeline、table、sparkline 等组合组件。</p>
+<p>目录中的每一行都带有语言名称、节点类型、带类型的属性、简介、可选的“何时使用”指导字符串，以及卡片渲染器是否支持它（[C] <code>VeraUiCatalog.ets:42-82</code>）。样式是封闭集合：共定义了 <strong>60 个 style set（样式集）</strong>（[C] <code>VeraUiCatalog.ets:84</code>），<code>resolveStyle</code> 把样式名映射成具体的样式词汇（[C] <code>VeraUiCatalog.ets:682</code>）。</p>
+<figure class="fig" id="fig-2"><div class="fig-frame"><svg class="fig-svg" width="508pt" height="213pt"
+ viewBox="0.00 0.00 508.30 212.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 198.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-198.4 493.9,-198.4 493.9,14.4 -14.4,14.4"/>
+<!-- row -->
+<g id="node1" class="node">
+<title>row</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M340.5,-184C340.5,-184 125.5,-184 125.5,-184 119.5,-184 113.5,-178 113.5,-172 113.5,-172 113.5,-160 113.5,-160 113.5,-154 119.5,-148 125.5,-148 125.5,-148 340.5,-148 340.5,-148 346.5,-148 352.5,-154 352.5,-160 352.5,-160 352.5,-172 352.5,-172 352.5,-178 346.5,-184 340.5,-184"/>
+<text text-anchor="middle" x="233" y="-168.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ONE CATALOGUE ROW</text>
+<text text-anchor="middle" x="233" y="-158.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">name · node kind · props · style set · guidance</text>
+</g>
+<!-- compiler -->
+<g id="node2" class="node">
+<title>compiler</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M136,-111C136,-111 12,-111 12,-111 6,-111 0,-105 0,-99 0,-99 0,-85 0,-85 0,-79 6,-73 12,-73 12,-73 136,-73 136,-73 142,-73 148,-79 148,-85 148,-85 148,-99 148,-99 148,-105 142,-111 136,-111"/>
+<text text-anchor="middle" x="74" y="-99.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">COMPILER SIGNATURE</text>
+<text text-anchor="middle" x="74" y="-89.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ui.Component(...) accepted</text>
+<text text-anchor="middle" x="74" y="-79.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">or rejected before it runs</text>
+</g>
+<!-- row&#45;&gt;compiler -->
+<g id="edge1" class="edge">
+<title>row&#45;&gt;compiler</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M195.32,-147.94C172.72,-137.7 143.81,-124.61 119.88,-113.78"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="120.77,-111.68 113.91,-111.07 118.89,-115.83 120.77,-111.68"/>
+<text text-anchor="middle" x="186" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">generated</text>
+</g>
+<!-- prompt -->
+<g id="node3" class="node">
+<title>prompt</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M290,-110C290,-110 176,-110 176,-110 170,-110 164,-104 164,-98 164,-98 164,-86 164,-86 164,-80 170,-74 176,-74 176,-74 290,-74 290,-74 296,-74 302,-80 302,-86 302,-86 302,-98 302,-98 302,-104 296,-110 290,-110"/>
+<text text-anchor="middle" x="233" y="-94.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">PROMPT PARAGRAPH</text>
+<text text-anchor="middle" x="233" y="-84.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">what it is · when to use it</text>
+</g>
+<!-- row&#45;&gt;prompt -->
+<g id="edge2" class="edge">
+<title>row&#45;&gt;prompt</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M233,-147.94C233,-138.75 233,-127.25 233,-117.16"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="235.28,-116.94 233,-110.44 230.73,-116.94 235.28,-116.94"/>
+<text text-anchor="middle" x="248" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">spliced</text>
+</g>
+<!-- renderer -->
+<g id="node4" class="node">
+<title>renderer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M467.5,-110C467.5,-110 330.5,-110 330.5,-110 324.5,-110 318.5,-104 318.5,-98 318.5,-98 318.5,-86 318.5,-86 318.5,-80 324.5,-74 330.5,-74 330.5,-74 467.5,-74 467.5,-74 473.5,-74 479.5,-80 479.5,-86 479.5,-86 479.5,-98 479.5,-98 479.5,-104 473.5,-110 467.5,-110"/>
+<text text-anchor="middle" x="399" y="-94.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">RENDERER BRANCH</text>
+<text text-anchor="middle" x="399" y="-84.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">node kind → ArkUI component</text>
+</g>
+<!-- row&#45;&gt;renderer -->
+<g id="edge3" class="edge">
+<title>row&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M272.34,-147.94C296.75,-137.35 328.2,-123.71 353.66,-112.67"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="354.6,-114.74 359.66,-110.07 352.79,-110.56 354.6,-114.74"/>
+<text text-anchor="middle" x="337.5" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">mapped</text>
+</g>
+<!-- drift -->
+<g id="node5" class="node">
+<title>drift</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M465,-36C465,-36 333,-36 333,-36 327,-36 321,-30 321,-24 321,-24 321,-12 321,-12 321,-6 327,0 333,0 333,0 465,0 465,0 471,0 477,-6 477,-12 477,-12 477,-24 477,-24 477,-30 471,-36 465,-36"/>
+<text text-anchor="middle" x="399" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">STARTUP DRIFT CHECK</text>
+<text text-anchor="middle" x="399" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">catalogKinds() vs RENDERED</text>
+</g>
+<!-- renderer&#45;&gt;drift -->
+<g id="edge4" class="edge">
+<title>renderer&#45;&gt;drift</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M399,-73.94C399,-64.75 399,-53.25 399,-43.16"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="401.28,-42.94 399,-36.44 396.73,-42.94 401.28,-42.94"/>
+<text text-anchor="middle" x="437" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">checked at mount</text>
+</g>
+</g>
+</svg>
+</div><figcaption>图 2 —— 组件目录三角。组件目录与渲染器一旦发生漂移，启动时就会报告，而不是等用户在生成的应用里看到一块空白才发现。 <a class="fig-open" href="figures/2-catalogue.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<p>带类型的数字是专门为真实故障模式设计的一层：语言没有数字格式化，也没有从字符串转回整数的方法。<code>IntText</code>/<code>IntStat</code>/<code>IntListItem</code> 直接接收数字，<code>IntField</code>/<code>TimeField</code> 返回数字；解码器通过 <code>formatVeraNumber</code> 统一格式化（[C] <code>VeraUi.ets:89-160</code>，<code>VeraUi.ets:61-82</code> 中的 <code>VeraUiNode.numberValue/prefix/suffix/decimals</code>）。</p>
+<p>组件目录还定义了 <strong>34 个核心组件</strong>：当目录被裁剪时，这些组件始终会描述给模型（[C] <code>VeraUiCatalog.ets:703-713</code>），其余组件则由 embedding 选择（<code>selectUiComponents</code>，[C] <code>VeraUiCatalog.ets:738</code>）。</p>
+<h3 id="25-std">2.5 其他 <code>std</code> 模块</h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>内容</th>
+<th>出处</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>std/time</code></td>
+<td>时钟运算与格式化</td>
+<td>[C] <code>VeraCompiler.ets:1314</code></td>
+</tr>
+<tr>
+<td><code>std/math</code></td>
+<td>数学辅助函数</td>
+<td>[C] <code>VeraCompiler.ets:1295</code></td>
+</tr>
+<tr>
+<td><code>std/strings</code></td>
+<td>字符串辅助函数</td>
+<td>[C] <code>VeraCompiler.ets:1346</code></td>
+</tr>
+<tr>
+<td><code>std/sdk</code></td>
+<td>只有一个函数 <code>call(target, params, mode, handler): int</code>：intent 与 SDK 目标</td>
+<td>[C] <code>VeraCompiler.ets:1390-1395</code>、[D] <code>docs/intent-call-contract.md</code></td>
+</tr>
+<tr>
+<td><code>std/gfx</code></td>
+<td>图形构造器，以及传给 <code>ui.Surface</code> 的 <code>gfx.Pointer</code></td>
+<td>[C] <code>VeraCompiler.ets:1402-1425</code>、<code>VeraGfx.ets</code></td>
+</tr>
+<tr>
+<td><code>std/scene</code></td>
+<td><code>ui.World</code> 使用的 thing、event 与 pose</td>
+<td>[C] <code>VeraCompiler.ets:1441-1455</code>、<code>VeraScene.ets</code>、<code>VeraPhysics.ets</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>std/sdk.call</code> 支持两种目标形式，靠目标字符串区分：intent 地址（<code>bundle/module/ability[/IntentName]</code>，即用 <code>/</code> 分成三段或四段），或 SDK 索引条目（用点分隔）。编译器会用<strong>离线构建的静态索引</strong>校验 SDK 目标（<code>isValidSdkTarget</code>，[C] <code>VeraCompiler.ets:4</code>、<code>:2273</code>），因此模型编造的目标会在编译期报错，而不是在运行期静默失败。intent 参数值则不再做类型检查，因为带类型的 intent 目录已经退役（[C] <code>VeraCompiler.ets:1368-1389</code> 的注释记录了这一取舍）。</p>
+<h3 id="26-effecttrap">2.6 纯度、Effect、Trap 与限制</h3>
+<ul>
+<li><code>view</code> 在每次状态变化后都会重新执行，因此必须保持纯函数。它运行期间，宿主拒绝一切 effect：<code>UiHostEnvironment.effectsAllowed</code> 在 <code>renderView</code> 中为 false，只在 handler 周围短暂为 true（[C] <code>VeraUi.ets:461-470</code>、<code>VeraPreview.ets:1092-1100</code>、<code>:2236-2246</code>）。</li>
+<li>handler 请求平台能力时，只会把一个 <code>HostEffect</code>（平台调用请求）放进队列；handler 返回后，宿主才清空队列执行（[C] <code>VeraUi.ets:440-460</code>、<code>VeraPreview.ets:2296-2325</code>）。</li>
+<li>运行期陷阱（trap）带有错误码（<code>R0001</code>、<code>R0015</code>、<code>R0017</code>、<code>R0021</code> 等）。渲染器会捕获它们，显示 <code>Action error:</code>/<code>View error:</code>，并停止该程序的计时器（[C] <code>VeraInterpreter.ets:47</code>、<code>VeraPreview.ets:2236-2295</code>）。</li>
+<li>VM 对每次 <code>execute</code> 强制 5,000,000 步的预算（[C] <code>VeraInterpreter.ets:141</code>、<code>:184-185</code>）；视图解码器把嵌套深度限制在 8 层（[C] <code>VeraUi.ets:1028</code>）。</li>
+</ul>
+<hr />
+<h2 id="3">3. 编译器与字节码</h2>
+<h3 id="31">3.1 流水线</h3>
+<p><code>compileVeraSource(source, sourceName, options)</code> 是唯一的编译入口（[C] <code>VeraCompiler.ets:3426-3435</code>）：</p>
+<pre><code class="language-ts">let app = new Parser(source, sourceName).parse()
+let model = new Analyzer(app, options).analyze()
+let module = new BytecodeCompiler(model).compile()
+let result = new CompileResult(serializeVbc2(module))
+result.handlers = handlersOf(model)
+result.unreadFields = unreadStateFields(app)
+</code></pre>
+<ul>
+<li><strong>词法与语法分析</strong>（<code>Parser</code>，[C] <code>VeraCompiler.ets:612-1519</code>）：手写的、会记录诊断并做错误恢复的递归下降解析器。</li>
+<li><strong>语义分析</strong>（<code>Analyzer</code>，[C] <code>VeraCompiler.ets:1520-2560</code>）：名称解析、类型检查、从目录生成的外部模块签名、handler 角色检查、widget 契约检查、<code>sdk.call</code> 目标检查。错误以 <code>CompileError</code> 抛出，内部携带 <code>Diagnostic[]</code>（[C] <code>VeraCompiler.ets:390-410</code>），随后由生成循环回传给模型。</li>
+<li><strong>字节码编译器</strong>（<code>BytecodeCompiler</code>，[C] <code>VeraCompiler.ets:2561-2920</code>）：源码中的每个函数都会生成一个栈式函数，支持局部变量、捕获单元（cell）、跳转、闭包和类构造。</li>
+<li><strong>序列化</strong>：VBC2 是 JSON 形式 <code>["VBC2", entries, functions]</code>；每个函数序列化为 <code>[name, parameterCount, localCount, isAsync, instructions, lines]</code>（[C] <code>VeraCompiler.ets:2921-2967</code>）。</li>
+</ul>
+<figure class="fig" id="fig-3"><div class="fig-frame"><svg class="fig-svg" width="593pt" height="434pt"
+ viewBox="0.00 0.00 592.80 433.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 419.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-419.4 578.4,-419.4 578.4,14.4 -14.4,14.4"/>
+<!-- source -->
+<g id="node1" class="node">
+<title>source</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M128,-405C128,-405 45,-405 45,-405 39,-405 33,-399 33,-393 33,-393 33,-381 33,-381 33,-375 39,-369 45,-369 45,-369 128,-369 128,-369 134,-369 140,-375 140,-381 140,-381 140,-393 140,-393 140,-399 134,-405 128,-405"/>
+<text text-anchor="middle" x="86.5" y="-389.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VERA&#45;L source</text>
+<text text-anchor="middle" x="86.5" y="-379.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(the model&#39;s reply)</text>
+</g>
+<!-- parser -->
+<g id="node2" class="node">
+<title>parser</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M161,-332C161,-332 12,-332 12,-332 6,-332 0,-326 0,-320 0,-320 0,-308 0,-308 0,-302 6,-296 12,-296 12,-296 161,-296 161,-296 167,-296 173,-302 173,-308 173,-308 173,-320 173,-320 173,-326 167,-332 161,-332"/>
+<text text-anchor="middle" x="86.5" y="-316.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Parser</text>
+<text text-anchor="middle" x="86.5" y="-306.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">lexer + recursive descent → AST</text>
+</g>
+<!-- source&#45;&gt;parser -->
+<g id="edge1" class="edge">
+<title>source&#45;&gt;parser</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M86.5,-368.81C86.5,-359.74 86.5,-348.48 86.5,-338.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="88.78,-338.53 86.5,-332.03 84.23,-338.53 88.78,-338.53"/>
+<text text-anchor="middle" x="100.5" y="-348.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tokens</text>
+</g>
+<!-- analyzer -->
+<g id="node3" class="node">
+<title>analyzer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M349.5,-259C349.5,-259 209.5,-259 209.5,-259 203.5,-259 197.5,-253 197.5,-247 197.5,-247 197.5,-233 197.5,-233 197.5,-227 203.5,-221 209.5,-221 209.5,-221 349.5,-221 349.5,-221 355.5,-221 361.5,-227 361.5,-233 361.5,-233 361.5,-247 361.5,-247 361.5,-253 355.5,-259 349.5,-259"/>
+<text text-anchor="middle" x="279.5" y="-247.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Analyzer</text>
+<text text-anchor="middle" x="279.5" y="-237.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">types · catalogue signatures</text>
+<text text-anchor="middle" x="279.5" y="-227.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">handler roles · sdk.call targets</text>
+</g>
+<!-- parser&#45;&gt;analyzer -->
+<g id="edge2" class="edge">
+<title>parser&#45;&gt;analyzer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M132.24,-295.94C160.02,-285.57 195.66,-272.28 224.92,-261.36"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="225.76,-263.48 231.06,-259.07 224.17,-259.21 225.76,-263.48"/>
+<text text-anchor="middle" x="197" y="-275.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">AST</text>
+</g>
+<!-- emitter -->
+<g id="node4" class="node">
+<title>emitter</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M334.5,-184C334.5,-184 224.5,-184 224.5,-184 218.5,-184 212.5,-178 212.5,-172 212.5,-172 212.5,-158 212.5,-158 212.5,-152 218.5,-146 224.5,-146 224.5,-146 334.5,-146 334.5,-146 340.5,-146 346.5,-152 346.5,-158 346.5,-158 346.5,-172 346.5,-172 346.5,-178 340.5,-184 334.5,-184"/>
+<text text-anchor="middle" x="279.5" y="-172.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">BytecodeCompiler</text>
+<text text-anchor="middle" x="279.5" y="-162.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">stack&#45;machine functions</text>
+<text text-anchor="middle" x="279.5" y="-152.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">closures · classes</text>
+</g>
+<!-- analyzer&#45;&gt;emitter -->
+<g id="edge3" class="edge">
+<title>analyzer&#45;&gt;emitter</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-220.96C279.5,-211.83 279.5,-200.62 279.5,-190.7"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-190.59 279.5,-184.09 277.23,-190.59 281.78,-190.59"/>
+<text text-anchor="middle" x="306.5" y="-200.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">typed model</text>
+</g>
+<!-- diag -->
+<g id="node8" class="node">
+<title>diag</title>
+<path fill="#fbe9e7" stroke="#8f5a13" stroke-width="1.1" d="M552,-258C552,-258 423,-258 423,-258 417,-258 411,-252 411,-246 411,-246 411,-234 411,-234 411,-228 417,-222 423,-222 423,-222 552,-222 552,-222 558,-222 564,-228 564,-234 564,-234 564,-246 564,-246 564,-252 558,-258 552,-258"/>
+<text text-anchor="middle" x="487.5" y="-242.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">CompileError + Diagnostic[]</text>
+<text text-anchor="middle" x="487.5" y="-232.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">line · column · message</text>
+</g>
+<!-- analyzer&#45;&gt;diag -->
+<g id="edge7" class="edge">
+<title>analyzer&#45;&gt;diag</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M361.71,-240C375.66,-240 390.16,-240 404.15,-240"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="404.47,-242.28 410.97,-240 404.47,-237.73 404.47,-242.28"/>
+<text text-anchor="middle" x="386.25" y="-245.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">on error</text>
+</g>
+<!-- vbc2 -->
+<g id="node5" class="node">
+<title>vbc2</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M311,-109C311,-109 248,-109 248,-109 242,-109 236,-103 236,-97 236,-97 236,-85 236,-85 236,-79 242,-73 248,-73 248,-73 311,-73 311,-73 317,-73 323,-79 323,-85 323,-85 323,-97 323,-97 323,-103 317,-109 311,-109"/>
+<text text-anchor="middle" x="279.5" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VBC2</text>
+<text text-anchor="middle" x="279.5" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">JSON bytecode</text>
+</g>
+<!-- emitter&#45;&gt;vbc2 -->
+<g id="edge4" class="edge">
+<title>emitter&#45;&gt;vbc2</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-145.83C279.5,-136.85 279.5,-125.88 279.5,-116.2"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-115.92 279.5,-109.42 277.23,-115.92 281.78,-115.92"/>
+<text text-anchor="middle" x="297.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">serialise</text>
+</g>
+<!-- vm -->
+<g id="node6" class="node">
+<title>vm</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M337,-36C337,-36 222,-36 222,-36 216,-36 210,-30 210,-24 210,-24 210,-12 210,-12 210,-6 216,0 222,0 222,0 337,0 337,0 343,0 349,-6 349,-12 349,-12 349,-24 349,-24 349,-30 343,-36 337,-36"/>
+<text text-anchor="middle" x="279.5" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VirtualMachine</text>
+<text text-anchor="middle" x="279.5" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">31 opcodes · step budget</text>
+</g>
+<!-- vbc2&#45;&gt;vm -->
+<g id="edge5" class="edge">
+<title>vbc2&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-72.81C279.5,-63.74 279.5,-52.48 279.5,-42.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-42.53 279.5,-36.03 277.23,-42.53 281.78,-42.53"/>
+<text text-anchor="middle" x="313" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">deserializeVbc2</text>
+</g>
+<!-- catalogue -->
+<g id="node7" class="node">
+<title>catalogue</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M383,-332C383,-332 336,-332 336,-332 330,-332 324,-326 324,-320 324,-320 324,-308 324,-308 324,-302 330,-296 336,-296 336,-296 383,-296 383,-296 389,-296 395,-302 395,-308 395,-308 395,-320 395,-320 395,-326 389,-332 383,-332"/>
+<text text-anchor="middle" x="359.5" y="-311.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Catalogues</text>
+</g>
+<!-- catalogue&#45;&gt;analyzer -->
+<g id="edge6" class="edge">
+<title>catalogue&#45;&gt;analyzer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M340.54,-295.94C329.79,-286.26 316.2,-274.03 304.57,-263.56"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="306.07,-261.86 299.72,-259.2 303.03,-265.24 306.07,-261.86"/>
+<text text-anchor="middle" x="345.5" y="-275.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">signatures</text>
+</g>
+<!-- diag&#45;&gt;source -->
+<g id="edge8" class="edge">
+<title>diag&#45;&gt;source</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M410.94,-253.8C336.23,-266.71 231.4,-286.11 214.5,-296 195.77,-306.97 198.47,-318.47 181.5,-332 165.24,-344.96 145.49,-356.72 128.21,-365.93"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="127.15,-363.92 122.46,-368.96 129.27,-367.95 127.15,-363.92"/>
+<text text-anchor="middle" x="265.5" y="-311.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">fed back (≤ 3 attempts)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>图 3 —— 编译始终发生在手机上。程序运行之前，分析器已经检查了类型、目录签名、handler 角色和 <code>sdk.call</code> 目标。 <a class="fig-open" href="figures/3-compiler.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h3 id="32">3.2 指令集</h3>
+<p><code>Instruction</code> 的字段是 <code>{op, value, numValue, boolValue, slot, name, module, operator, target, count, awaited, classIdentity, fields, functionName, captures}</code>（[C] <code>VeraInterpreter.ets:66-84</code>）。VM 共执行 <strong>31 个操作码</strong>（[C] <code>VeraInterpreter.ets:186-458</code>；由 <code>encodeInstruction</code> 编码，<code>VeraCompiler.ets:2921-2958</code>）：</p>
+<p><code>push-number</code>、<code>push-int</code>、<code>push-string</code>、<code>push-boolean</code>、<code>push-null</code>、<code>load-local</code>、<code>store-local</code>、<code>load-capture</code>、<code>store-capture</code>、<code>load-function</code>、<code>load-external</code>、<code>pop</code>、<code>duplicate</code>、<code>unary</code>、<code>binary</code>、<code>jump</code>、<code>jump-if-false</code>、<code>call</code>、<code>return</code>、<code>make-array</code>、<code>array-push</code>、<code>array-pop</code>、<code>length</code>、<code>string-symbols</code>、<code>ensure-not-null</code>、<code>load-index</code>、<code>store-index</code>、<code>make-object</code>、<code>load-field</code>、<code>store-field</code>、<code>make-closure</code>。</p>
+<p>这是一个紧凑、不做优化的编译器。它的目标不是吞吐量，而是让小程序能够安全、快速、可重试地执行。</p>
+<hr />
+<h2 id="4">4. 虚拟机</h2>
+<p><code>VirtualMachine</code>（<code>VeraInterpreter.ets:133</code>）是一个实现直接的栈式解释器：</p>
+<ul>
+<li>从模块建立函数表；<code>execute(entry, args)</code> 创建 <code>Frame</code> 并运行（[C] <code>VeraInterpreter.ets:163-171</code>）；</li>
+<li>每个栈帧（frame）都有操作数栈、以 <code>Cell</code> 表示的局部变量（因此闭包可以共享可变槽位）、捕获单元（cell）、程序计数器和步数计数器（[C] <code>VeraInterpreter.ets:106-156</code>）；</li>
+<li>值类型包括 <code>VeraNumberValue</code>、<code>VeraStringValue</code>、<code>VeraBooleanValue</code>、<code>VeraNullValue</code>、<code>VeraArrayValue</code>、<code>VeraObjectValue</code>（类 identity + 字段映射）、<code>FunctionValue</code>、<code>ExternalFunctionValue</code>（[C] <code>VeraInterpreter.ets:13-45</code>）；</li>
+<li>外部函数通过 <code>HostEnvironment</code> 分发；<code>EmptyHostEnvironment</code> 会拒绝一切调用（[C] <code>VeraInterpreter.ets:60-64</code>）；</li>
+<li><code>encodeRuntimeValue</code>/<code>decodeRuntimeValue</code> 负责状态序列化（[C] <code>VeraInterpreter.ets:485-553</code>），<code>deserializeVbc2</code> 读取存档的字节码模块（[C] <code>VeraInterpreter.ets:554</code>）。</li>
+</ul>
+<p>VM 中<strong>没有</strong>任何 ArkUI 对象、socket、计时器或时钟。时间、随机数以及所有平台访问都是宿主环境提供的外部函数（<code>std/time</code>、<code>std/sdk</code>、<code>std/gfx</code>、<code>std/scene</code>）。正因如此，同一份字节码既能在应用里运行，也能在冒烟测试运行器和宿主检查里运行。</p>
+<hr />
+<h2 id="5">5. 生成流水线</h2>
+<h3 id="51">5.1 模式与配置</h3>
+<p><code>GeneratePage</code> 在三种模式之间循环（[C] <code>GeneratePage.ets:853</code>、<code>SettingsStore.ets:87-89</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>模型位置</th>
+<th>由谁编写源码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>deepseek</code>（云端）</td>
+<td>任意 OpenAI 兼容的 <code>/chat/completions</code> 端点</td>
+<td>模型编写；手机编译</td>
+</tr>
+<tr>
+<td><code>local</code></td>
+<td>通过 llama.cpp 在进程内运行 Qwen2.5-Coder-3B-Instruct Q4_K_M</td>
+<td>模型编写；手机编译</td>
+</tr>
+<tr>
+<td><code>server</code></td>
+<td>通过 HTTP 访问 <code>vera-server</code></td>
+<td>服务器返回源码 + VBC2</td>
+</tr>
+</tbody>
+</table>
+<p>配置从不编译进程序。它通过启动参数传入，并保存在 <code>{filesDir}/vera/settings.json</code>：<code>deepseekKey</code>/<code>cloudKey</code>、<code>apiBase</code>、<code>apiModel</code>、<code>typesafeKey</code>、<code>exaKey</code>、<code>reasoningEffort</code>、<code>jevProxy</code>、<code>veraServer</code>（[C] <code>SettingsStore.ets:86-176</code>、<code>EntryAbility.ets:95-340</code>、[D] <code>CLAUDE.md</code>）。如果 UIAbility 是由其他应用启动的，这些仅限开发使用的参数会被忽略——否则这个被导出（exported）的 UIAbility 就会成为被其他应用借道的跳板（confused deputy）；相关逻辑见 [C] <code>EntryAbility.ets:95-114</code>、<code>components/LaunchTrust.ets</code>。</p>
+<h3 id="52">5.2 提示词组装</h3>
+<ul>
+<li><code>entry/src/main/resources/rawfile/vera-skill.txt</code>（317 行）是主提示词，其中留有 <code>{{UI_CATALOG}}</code> 和 <code>{{UI_TOOL_NOTE}}</code> 两个拼接点（[C] <code>vera-skill.txt:61-62</code>）。</li>
+<li><code>GeneratePage.loadResources</code> 会加载它，同时加载 <code>vera-surface-skill.txt</code> 和 <code>vera-world-skill.txt</code>（[C] <code>GeneratePage.ets:933-951</code>）。</li>
+<li>当由模型编写完整程序时，目录可以按需求裁剪：<code>selectUiForPrompt</code> 提供 <code>full</code>、<code>phrases</code>（先由 LLM 列出 UI 需求，再逐条在 <code>VeraUiIndex</code> 中做 embedding 检索）和 <code>prompt</code>（整条需求作为一次 embedding 查询）三种方式（[C] <code>VeraUiSelect.ets:1-60</code>）。选出的集合还会经过 <code>selectUiComponents</code> 做闭包补全；提示词中会加入 <code>UI_TOOL_NOTE</code>，告诉模型可以查询未列出的组件（[C] <code>VeraUiSelect.ets:25-31</code>）。</li>
+<li>最终的系统提示词由 <code>skillText.replace('{{UI_CATALOG}}', describeCatalogForPrompt(selected))</code> 得到（[C] <code>GeneratePage.ets:1395</code>）。</li>
+<li>精修时会前置请求历史（<code>modelRequestHistory</code>，[C] <code>GeneratePage.ets:542-551</code>）。</li>
+</ul>
+<p>提示词本身就是语言与设计契约：只输出源码；<code>AppState</code>/<code>init</code>/<code>view</code>/handler 的结构；状态不可变、<code>view</code> 必须纯；精修与修复规则；受限语法（只能用 <code>===</code>、没有三元运算符、<code>let</code> 必须标注类型、不允许 <code>++</code>、箭头函数、<code>switch</code>、展开或解构）；以及 <code>std/time</code>、<code>std/math</code>、<code>std/strings</code> 的参考说明（[C] <code>vera-skill.txt:1-120</code>）。UI 目录在第 61 行拼接进去；视觉组合部分要求模型只使用目录中的组件、样式和图标，或使用发现工具（[C] <code>vera-skill.txt:63-120</code>）。</p>
+<h3 id="53">5.3 云端引擎</h3>
+<p><code>DeepSeekEngine</code> 使用 Bearer key，向 <code>{baseUrl}/chat/completions</code> 发起流式 SSE 请求（[C] <code>DeepSeekEngine.ets:10-25</code>、<code>:1159</code>）。请求体包含 <code>model</code>、<code>messages</code>、<code>stream: true</code>、<code>stream_options.include_usage</code>、temperature 和 <code>max_tokens</code>（[C] <code>DeepSeekEngine.ets:1199-1240</code>）。</p>
+<p>请求格式由配置的端点与模型决定（<code>SettingsStore.isDeepSeek</code>，[C] <code>SettingsStore.ets:342-345</code>）：DeepSeek 原生请求携带 <code>thinking: {type: enabled|disabled}</code> 和 <code>reasoning_effort</code>；其他 OpenAI 兼容提供方在开启思考时使用 <code>reasoning_effort</code>，对不需要思考的快速辅助调用（side call）则发送 <code>enable_thinking: false</code>（[C] <code>DeepSeekEngine.ets:1209-1237</code>）。正因如此，同一个应用无需重新构建，就能面向 <code>api.deepseek.com</code>、dashscope 的 <code>deepseek-v4.1-flash-1017</code> 以及 <code>glm-5.2</code>。</p>
+<p>引擎向模型提供以下工具：<code>find_sdk_function</code>、<code>find_intent_function</code>、<code>find_ui_component</code>，以及配置了 Exa key 时的 <code>web_search</code>（[C] <code>DeepSeekEngine.ets:214-242</code>）。一次生成尝试内部可以包含多轮工具调用；当轮次预算耗尽时，引擎会强制发起一次关闭工具的最终请求，以免丢掉已有答案（[C] <code>DeepSeekEngine.ets:104-110</code>、<code>:756-825</code>）。辅助调用（计划、组件需求、section 内容）会记录为 <code>SideCall</code>，供指标界面使用（[C] <code>DeepSeekEngine.ets:136-151</code>、<code>:607-618</code>）。</p>
+<p>本地引擎复用同一套 <code>GenerateRequest</code> 结构，但通过 llama.cpp NAPI 调用，并使用 GBNF 语法（<code>vera.gbnf</code>）和 Qwen 聊天格式（[C] <code>LlamaEngine.ets:99-206</code>）。服务端（server）模式完全跳过生成：它把提示词（或精修请求）POST 出去，接收源码 + 字节码（[C] <code>GeneratePage.ets:1414-1550</code>）。</p>
+<h3 id="54-intentsdk">5.4 发现：intent、SDK 函数与组件</h3>
+<ul>
+<li><strong>SDK 目标</strong>：<code>VeraSdkIndex</code> 与随包索引（<code>rawfile/sdk-index.json</code>、<code>sdk-embeddings.bin</code>）配合；<code>find_sdk_function</code> 只返回那些在 <code>VeraSdkBackend.ets</code> 中有适配器的目标（[D] <code>docs/sdk-backend-500.md</code>；[C] <code>VeraSdkIndex.ets</code>）。</li>
+<li><strong>Intent</strong>：<code>VeraIntentCatalog.ets</code> 中的条目，以及 <code>VeraIntentRegistry</code> 读取的<em>设备注册表</em>（<code>loadRegistry</code>），并配有逐 intent 的摘要/embedding（<code>intent-summaries.json</code>、<code>intent-embeddings.json</code>）；<code>find_intent_function</code> 会合并目录与设备证据（[C] <code>VeraIntentRegistry.ets:130-353</code>、<code>DeepSeekEngine.ets:214-232</code>）。</li>
+<li><strong>UI 组件</strong>：<code>VeraUiIndex</code> 基于组件的 embedding 文本（[C] <code>VeraUiCatalog.ets:770-790</code>）。</li>
+<li>Embedding 由 <strong>EmbeddingGemma-300M Q4_K_M</strong>（约 236 MB）通过 llama.cpp NAPI 产生，首次使用时从 Hugging Face 下载（[C] <code>VeraEmbeddings.ets:1-70</code>）。所有调用方都把“模型缺失”当作“退回关键词检索”，而不是错误（[C] <code>VeraEmbeddings.ets:30-38</code>；[D] <code>docs/embeddings-benchmark.md</code>）。</li>
+</ul>
+<h3 id="55-surface-agent">5.5 路由：surface → agent → 整屏</h3>
+<p><code>buildScreen</code>（[C] <code>agent/VeraBuildRoute.ets:164-193</code>）就是整套策略：</p>
+<ol>
+<li><strong>Surface 路由</strong>（<code>buildSurface</code>，[C] <code>agent/VeraBuildRoute.ets:164-176</code>）：可能属于游戏、玩具或绘画类应用的请求会先由一次模型调用分类（<code>surface</code> = whole/part/none）；如果判定为 whole-surface，就在单个 <code>ui.Surface</code> 上写完整程序，编译、逐个触发 handler 执行、交互试跑（play，240 帧），最多修复两次，然后要么正式交付，要么报告为未构建（not built）（[D] <code>docs/agent.md:13-52</code>；[C] <code>VeraSurfacePlay.ets</code>、<code>VeraSmoke.ets</code>）。</li>
+<li><strong>Agent</strong>（<code>runAgent</code>，[C] <code>agent/VeraAgent.ets:133</code>）：需求计划（<code>NeedsPlan</code>）、向用户提问、由一次 Jev 调用决定使用现成部件（parts）还是目录区块（sections）（<code>buildChooseRequest</code>/<code>composeNeeds</code>，[C] <code>NeedsChoose.ets:99</code>、<code>:377</code>）、Align（<code>agent/AgentAlign.ets</code>）、section 填充（<code>SectionFill.ets</code>）、槽位与能力声明（slots/claims，<code>agent/AgentClaims.ets</code>），以及由模型补写的空位（holes）（<code>agent/AgentHole.ets:112</code>、<code>agent/AgentCustom.ets:400</code>）。每一段由模型写出的代码都会编译、冒烟测试（逐个触发 handler），并由 Jev 对照需求判断是否完成；失败会修复并重试，最多两次，最后再以开启思考（thinking）的方式尝试一次（[D] <code>docs/agent.md:145-231</code>）。</li>
+<li><strong>整屏空位（whole-screen hole）</strong>（<code>writeWholeScreen</code>，[C] <code>agent/VeraBuildRoute.ets:60</code>）：当 agent 没有构建成功时，把整个计划当作一个 section 写出。</li>
+<li><strong>未构建（not built）</strong>：给出明确的结果与原因；Generate 界面会显示它（[C] <code>VeraBuildRoute.ets:27-34</code>、<code>GeneratePage.ets:1260-1325</code>）。</li>
+</ol>
+<figure class="fig" id="fig-4"><div class="fig-frame"><svg class="fig-svg" width="432pt" height="560pt"
+ viewBox="0.00 0.00 432.30 559.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 545.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-545.4 417.9,-545.4 417.9,14.4 -14.4,14.4"/>
+<!-- request -->
+<g id="node1" class="node">
+<title>request</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M242.5,-531C242.5,-531 137.5,-531 137.5,-531 131.5,-531 125.5,-525 125.5,-519 125.5,-519 125.5,-507 125.5,-507 125.5,-501 131.5,-495 137.5,-495 137.5,-495 242.5,-495 242.5,-495 248.5,-495 254.5,-501 254.5,-507 254.5,-507 254.5,-519 254.5,-519 254.5,-525 248.5,-531 242.5,-531"/>
+<text text-anchor="middle" x="190" y="-510.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Plain&#45;language request</text>
+</g>
+<!-- route -->
+<g id="node2" class="node">
+<title>route</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M218.5,-466C218.5,-466 161.5,-466 161.5,-466 155.5,-466 149.5,-460 149.5,-454 149.5,-454 149.5,-442 149.5,-442 149.5,-436 155.5,-430 161.5,-430 161.5,-430 218.5,-430 218.5,-430 224.5,-430 230.5,-436 230.5,-442 230.5,-442 230.5,-454 230.5,-454 230.5,-460 224.5,-466 218.5,-466"/>
+<text text-anchor="middle" x="190" y="-450.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Route</text>
+<text text-anchor="middle" x="190" y="-440.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">buildScreen()</text>
+</g>
+<!-- request&#45;&gt;route -->
+<g id="edge1" class="edge">
+<title>request&#45;&gt;route</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-494.78C190,-487.98 190,-480.04 190,-472.71"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-472.69 190,-466.19 187.73,-472.69 192.28,-472.69"/>
+</g>
+<!-- plan -->
+<g id="node3" class="node">
+<title>plan</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M83.5,-393C83.5,-393 24.5,-393 24.5,-393 18.5,-393 12.5,-387 12.5,-381 12.5,-381 12.5,-369 12.5,-369 12.5,-363 18.5,-357 24.5,-357 24.5,-357 83.5,-357 83.5,-357 89.5,-357 95.5,-363 95.5,-369 95.5,-369 95.5,-381 95.5,-381 95.5,-387 89.5,-393 83.5,-393"/>
+<text text-anchor="middle" x="54" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Plan of needs</text>
+<text text-anchor="middle" x="54" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(model, JSON)</text>
+</g>
+<!-- route&#45;&gt;plan -->
+<g id="edge2" class="edge">
+<title>route&#45;&gt;plan</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M157.42,-429.99C137.97,-419.84 113.15,-406.88 92.7,-396.2"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="93.6,-394.11 86.78,-393.11 91.49,-398.14 93.6,-394.11"/>
+<text text-anchor="middle" x="143.5" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">agent</text>
+</g>
+<!-- surface -->
+<g id="node6" class="node">
+<title>surface</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M256,-393C256,-393 124,-393 124,-393 118,-393 112,-387 112,-381 112,-381 112,-369 112,-369 112,-363 118,-357 124,-357 124,-357 256,-357 256,-357 262,-357 268,-363 268,-369 268,-369 268,-381 268,-381 268,-387 262,-393 256,-393"/>
+<text text-anchor="middle" x="190" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Surface route</text>
+<text text-anchor="middle" x="190" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">write one ui.Surface program</text>
+</g>
+<!-- route&#45;&gt;surface -->
+<g id="edge3" class="edge">
+<title>route&#45;&gt;surface</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-429.81C190,-420.74 190,-409.48 190,-399.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-399.53 190,-393.03 187.73,-399.53 192.28,-399.53"/>
+<text text-anchor="middle" x="235" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">game / toy / drawing</text>
+</g>
+<!-- whole -->
+<g id="node7" class="node">
+<title>whole</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M391.5,-393C391.5,-393 296.5,-393 296.5,-393 290.5,-393 284.5,-387 284.5,-381 284.5,-381 284.5,-369 284.5,-369 284.5,-363 290.5,-357 296.5,-357 296.5,-357 391.5,-357 391.5,-357 397.5,-357 403.5,-363 403.5,-369 403.5,-369 403.5,-381 403.5,-381 403.5,-387 397.5,-393 391.5,-393"/>
+<text text-anchor="middle" x="344" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Whole&#45;screen hole</text>
+<text text-anchor="middle" x="344" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(plan as one section)</text>
+</g>
+<!-- route&#45;&gt;whole -->
+<g id="edge4" class="edge">
+<title>route&#45;&gt;whole</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M230.73,-436.19C247.62,-431.04 267.16,-424.2 284,-416 294.91,-410.68 306.17,-403.66 315.94,-396.98"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="317.47,-398.68 321.51,-393.1 314.87,-394.95 317.47,-398.68"/>
+<text text-anchor="middle" x="316" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">fallback</text>
+</g>
+<!-- choose -->
+<g id="node4" class="node">
+<title>choose</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M114,-320C114,-320 12,-320 12,-320 6,-320 0,-314 0,-308 0,-308 0,-296 0,-296 0,-290 6,-284 12,-284 12,-284 114,-284 114,-284 120,-284 126,-290 126,-296 126,-296 126,-308 126,-308 126,-314 120,-320 114,-320"/>
+<text text-anchor="middle" x="63" y="-304.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Choose &amp; fill</text>
+<text text-anchor="middle" x="63" y="-294.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">parts / sections / holes</text>
+</g>
+<!-- plan&#45;&gt;choose -->
+<g id="edge5" class="edge">
+<title>plan&#45;&gt;choose</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M56.18,-356.81C57.33,-347.74 58.76,-336.48 60.01,-326.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="62.28,-326.76 60.84,-320.03 57.77,-326.19 62.28,-326.76"/>
+<text text-anchor="middle" x="80.5" y="-336.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">questions</text>
+</g>
+<!-- assemble -->
+<g id="node5" class="node">
+<title>assemble</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M107.5,-247C107.5,-247 24.5,-247 24.5,-247 18.5,-247 12.5,-241 12.5,-235 12.5,-235 12.5,-223 12.5,-223 12.5,-217 18.5,-211 24.5,-211 24.5,-211 107.5,-211 107.5,-211 113.5,-211 119.5,-217 119.5,-223 119.5,-223 119.5,-235 119.5,-235 119.5,-241 113.5,-247 107.5,-247"/>
+<text text-anchor="middle" x="66" y="-231.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Assemble program</text>
+<text text-anchor="middle" x="66" y="-221.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(on the phone)</text>
+</g>
+<!-- choose&#45;&gt;assemble -->
+<g id="edge6" class="edge">
+<title>choose&#45;&gt;assemble</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M63.73,-283.81C64.11,-274.74 64.59,-263.48 65,-253.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="67.28,-253.62 65.28,-247.03 62.73,-253.43 67.28,-253.62"/>
+<text text-anchor="middle" x="83.5" y="-263.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">program</text>
+</g>
+<!-- compile -->
+<g id="node8" class="node">
+<title>compile</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M242.5,-174C242.5,-174 137.5,-174 137.5,-174 131.5,-174 125.5,-168 125.5,-162 125.5,-162 125.5,-150 125.5,-150 125.5,-144 131.5,-138 137.5,-138 137.5,-138 242.5,-138 242.5,-138 248.5,-138 254.5,-144 254.5,-150 254.5,-150 254.5,-162 254.5,-162 254.5,-168 248.5,-174 242.5,-174"/>
+<text text-anchor="middle" x="190" y="-158.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Compile</text>
+<text text-anchor="middle" x="190" y="-148.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(VeraCompiler → VBC2)</text>
+</g>
+<!-- assemble&#45;&gt;compile -->
+<g id="edge7" class="edge">
+<title>assemble&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M68.77,-210.83C70.87,-202.89 74.56,-193.93 81,-188 91.6,-178.23 105.07,-171.51 118.88,-166.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="119.71,-169.03 125.25,-164.93 118.37,-164.68 119.71,-169.03"/>
+</g>
+<!-- surface&#45;&gt;compile -->
+<g id="edge8" class="edge">
+<title>surface&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-356.97C190,-318.56 190,-225.09 190,-180.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-180.75 190,-174.25 187.73,-180.75 192.28,-180.75"/>
+</g>
+<!-- whole&#45;&gt;compile -->
+<g id="edge9" class="edge">
+<title>whole&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M331.92,-356.97C304.38,-318.17 236.96,-223.16 206.01,-179.55"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="207.86,-178.23 202.24,-174.25 204.15,-180.87 207.86,-178.23"/>
+</g>
+<!-- checks -->
+<g id="node9" class="node">
+<title>checks</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M279,-109C279,-109 101,-109 101,-109 95,-109 89,-103 89,-97 89,-97 89,-85 89,-85 89,-79 95,-73 101,-73 101,-73 279,-73 279,-73 285,-73 291,-79 291,-85 291,-85 291,-97 291,-97 291,-103 285,-109 279,-109"/>
+<text text-anchor="middle" x="190" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Smoke + play + repair</text>
+<text text-anchor="middle" x="190" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(VeraSmoke · VeraSurfacePlay · settle)</text>
+</g>
+<!-- compile&#45;&gt;checks -->
+<g id="edge10" class="edge">
+<title>compile&#45;&gt;checks</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-137.78C190,-130.98 190,-123.04 190,-115.71"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-115.69 190,-109.19 187.73,-115.69 192.28,-115.69"/>
+</g>
+<!-- serve -->
+<g id="node10" class="node">
+<title>serve</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M226,-36C226,-36 124,-36 124,-36 118,-36 112,-30 112,-24 112,-24 112,-12 112,-12 112,-6 118,0 124,0 124,0 226,0 226,0 232,0 238,-6 238,-12 238,-12 238,-24 238,-24 238,-30 232,-36 226,-36"/>
+<text text-anchor="middle" x="175" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Serve &amp; save</text>
+<text text-anchor="middle" x="175" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VM · renderer · version</text>
+</g>
+<!-- checks&#45;&gt;serve -->
+<g id="edge11" class="edge">
+<title>checks&#45;&gt;serve</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M186.37,-72.81C184.45,-63.74 182.07,-52.48 179.99,-42.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="182.17,-41.92 178.6,-36.03 177.72,-42.86 182.17,-41.92"/>
+</g>
+<!-- diag -->
+<g id="node11" class="node">
+<title>diag</title>
+<polygon fill="#fbe9e7" stroke="#8f5a13" stroke-width="1.1" points="379.5,-36 254.5,-36 254.5,0 385.5,0 385.5,-30 379.5,-36"/>
+<polyline fill="none" stroke="#8f5a13" stroke-width="1.1" points="379.5,-36 379.5,-30 "/>
+<polyline fill="none" stroke="#8f5a13" stroke-width="1.1" points="385.5,-30 379.5,-30 "/>
+<text text-anchor="middle" x="320" y="-15.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">diagnostics / failed play</text>
+</g>
+<!-- checks&#45;&gt;diag -->
+<g id="edge12" class="edge">
+<title>checks&#45;&gt;diag</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M201.19,-72.87C207.14,-64.94 215.06,-55.98 224,-50 231.37,-45.07 239.57,-40.88 248,-37.33"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="249.28,-39.27 254.47,-34.74 247.59,-35.04 249.28,-39.27"/>
+<text text-anchor="middle" x="250.5" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">quoted back</text>
+</g>
+<!-- diag&#45;&gt;plan -->
+<g id="edge14" class="edge">
+<title>diag&#45;&gt;plan</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M357.11,-36.09C371.7,-44.89 386.88,-57.15 395,-73 402.29,-87.24 402.26,-94.74 395,-109 342.88,-211.35 270.93,-183.67 186,-261 160.15,-284.53 159.35,-295.93 134,-320 120.8,-332.53 104.41,-344.14 89.9,-353.37"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="88.54,-351.53 84.24,-356.91 90.96,-355.39 88.54,-351.53"/>
+<text text-anchor="middle" x="353" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">model retry (≤ 3)</text>
+</g>
+<!-- diag&#45;&gt;compile -->
+<g id="edge13" class="edge">
+<title>diag&#45;&gt;compile</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M308.9,-36.13C306.56,-40.49 304.38,-45.29 303,-50 295.62,-75.22 315.15,-88.27 299,-109 286.65,-124.85 274.64,-115.49 256,-123 247.08,-126.6 237.67,-130.86 228.84,-135.08"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="227.7,-133.11 222.84,-137.99 229.68,-137.2 227.7,-133.11"/>
+<text text-anchor="middle" x="348" y="-88.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">repair by edits (≤ 2)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>图 4 —— 三种得到程序的方式，共用同一道验证关口。组合优先的界面可能完全没有模型手写程序；surface/游戏或失败的 agent 最终会得到一份手写程序；所有程序都在设备上编译和检查。 <a class="fig-open" href="figures/4-generation.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<p>Jev 既可以是 TypeSafe System One（<code>api.typesafe.ai/v1/systemone</code>，[C] <code>JevSelector.ets:36</code>），也可以是进程内的 <strong>Jev proxy</strong>：后者用配置好的云端模型回答同一形状的问题，每个问题发一次聊天调用，读取模型给出的字母及其 logprob 作为 choice/confidence（[C] <code>JevProxy.ets:1-35</code>、<code>:462</code>；<code>SettingsStore.useJevProxy</code>，[C] <code>SettingsStore.ets:245-264</code>）。</p>
+<h3 id="56">5.6 组装、检查与重试循环</h3>
+<ul>
+<li>组合器的 <strong>parts</strong>（输入、数字、时钟、列表、effect）与目录的 <strong>sections</strong> 都采用同一种 block 格式（<code>FragmentSpec</code>：状态字段、handler、view、tokens）（[D] <code>docs/agent.md:138</code>；[C] <code>VeraTemplates.ets</code>、<code>VeraLayouts.ets</code>、<code>VeraHoles.ets</code>）。</li>
+<li>当正式交付的界面可以完全由计划重建时，会保留一份<strong>组合记录</strong>（composition record）（[C] <code>VeraComposition.ets:69</code>、<code>:260</code>）；有了它，新增、删除、替换、移动这类请求无需模型即可完成（<code>tryStructuralEdit</code>，[C] <code>GeneratePage.ets:2093-2150</code>；<code>editComposition</code>，<code>VeraComposition.ets:551</code>）。</li>
+<li><code>settleProgram</code> 会编译、启动、绘制、运行所有 handler，并用 SEARCH/REPLACE 编辑修复，最多两次（[C] <code>agent/AgentRepair.ets:57</code>；<code>VeraSmoke.ets</code>）。每个正式交付的程序都要经过它。</li>
+<li>在模型写程序的路径里，<code>runAttempt</code> 在手机上编译、运行 <code>smokeRun</code>，并把诊断回传给模型，最多 <code>MAX_RETRIES</code>（3）次尝试；修复可以要求以编辑形式完成修复，而不是整篇重写（[C] <code>GeneratePage.ets:1579-1808</code>；<code>VeraRepair.ets</code>）。失控的回复会在 32,768 个输出 token 处截断（<code>DEEPSEEK_GENERATION_MAX_TOKENS</code>，[C] <code>DeepSeekEngine.ets:56</code>）。</li>
+</ul>
+<h3 id="57">5.7 精修</h3>
+<p><code>doRefine</code>（[C] <code>GeneratePage.ets:2071-2091</code>）按顺序选择：</p>
+<ol>
+<li>对组合式界面做结构化编辑（不需要模型；[C] <code>GeneratePage.ets:2093</code>）；</li>
+<li>对在 <code>ui.Surface</code> 上绘制的程序做 surface 编辑（<code>editSurfaceProgram</code>，<code>agent/AgentSurfaceEdit.ets</code>；[C] <code>GeneratePage.ets:2195</code>）：模型返回编辑，随后对结果做交互试跑，并继续通过编辑完成修复；</li>
+<li>Make widget 的仅 widget 写入（<code>writeWidget</code>，<code>agent/AgentWidget.ets:73</code>；[C] <code>GeneratePage.ets:2268</code>），再用 <code>spliceWidget</code> 拼回已保存的程序；</li>
+<li>否则进入通用模型精修，以上一次编译成功的源码为基准（[C] <code>GeneratePage.ets:2152-2194</code>）。</li>
+</ol>
+<h3 id="58-pr-55">5.8 指标与运行日志（PR #55）</h3>
+<p>页面维护两套指标：<strong>累计型</strong>的 <code>metricTotals</code> 供 Metrics 标签页和已保存版本使用（<code>runs</code>、<code>attempts</code>、tokens、USD），以及<strong>单次运行</strong>的 <code>runMetrics</code> 和 <code>runModelCalls</code>，供只追加的 run log（运行日志）使用（[C] <code>GeneratePage.ets:523-525</code>、<code>:650-678</code>）。<code>finishMetrics</code> 在运行进入终态后，通过 <code>VeraRunLog.appendRunLog</code> 写入一条 JSONL 记录（[C] <code>VeraRunLog.ets:15-66</code>）；日志写入失败永远不会影响生成流程。<code>modelCalls</code> 在模型请求的边界处计数：每次 <code>callModel</code>、工具往返、每个辅助 <code>SideCall</code>、每次 selector 调用（宿主的 <code>askJev</code> 被包装）、每次结构化 <code>selectEdit</code>，以及 server 的 <code>/compile</code> 请求（[C] <code>GeneratePage.ets:642-676</code>、<code>:1552</code>、<code>:1463</code>、<code>:1275</code>、<code>:2114</code>、<code>:2212</code>、<code>:2280</code>）。这正是 PR #55 评审与 §8 设备验证的主题。</p>
+<h3 id="59">5.9 模型编写代码的质量与性能保障</h3>
+<p>系统并不保证生成的程序一定正确。它保证的是：未经检查的程序不会被交给用户。对模型手写的代码——surface 程序、写出的 section、整屏兜底——有五道防线。</p>
+<table>
+<thead>
+<tr>
+<th>防线</th>
+<th>具体做法</th>
+<th>代码位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>约束模型输入</strong></td>
+<td>语言刻意做小，UI 词汇也是封闭的。surface/3D 编写器会拿到专用指南，其中逐字保留了一份完整示例；组件目录也会先裁剪到它被允许使用的范围。surface 指南明确列出了试跑时必须满足的限制。</td>
+<td><code>vera-surface-skill.txt</code>（219 行，含 194 行完整示例）、<code>vera-world-skill.txt</code>、<code>AgentSurface.ets:192</code>、<code>:27</code></td>
+</tr>
+<tr>
+<td><strong>编译期拦截</strong></td>
+<td>每条模型回复都会先解析，再按组件目录和静态 SDK 索引做类型检查；handler 角色、widget 契约、<code>sdk.call</code> 目标，以及 section 可调用的手机目标，都会被拦在执行之前。</td>
+<td><code>VeraCompiler.ets:3426</code>、<code>AgentCustom.ets:360</code></td>
+</tr>
+<tr>
+<td><strong>交付前先运行</strong></td>
+<td><code>smokeRun</code> 负责启动和绘制：每个 <code>ui.Surface</code> 都要绘制一遍，每个 <code>ui.World</code> 都要构建一遍，每个 handler 调用两次；节点少于 2 个判为空白，trap、失控 handler 和 widget 损坏都会被捕获。随后对 surface 做 240 帧交互试跑（脚本化的点按与拖动），world 在物理模拟下试跑 600 帧。写出的 section 还要由 Jev 逐项对照 need，判断是否完成。</td>
+<td><code>VeraSmoke.ets:21,60</code>、<code>VeraSurfacePlay.ets:20,106</code>、<code>VeraWorldPlay.ets:26</code>、<code>AgentCustom.ets:400</code></td>
+</tr>
+<tr>
+<td><strong>修复有次数上限</strong></td>
+<td>surface/3D：最多写两次（第二次开启 thinking），每次最多两轮 SEARCH/REPLACE 修复。section：最多询问 7 次、编辑 3 轮，检测截断和重复回复；最后开启 thinking 再试一次，token 预算最多放宽到 3 倍。整程序最多尝试 3 次。</td>
+<td><code>AgentSurface.ets:282</code>、<code>AgentRepair.ets:57</code>、<code>AgentCustom.ets:31-48</code>、<code>GeneratePage.ets:69,1579</code></td>
+</tr>
+<tr>
+<td><strong>预测并限制运行成本</strong></td>
+<td>每帧在手机上的耗时由 VM 步数和 shape 数量预测；试跑的 surface/world 必须满足帧预算，超出预算会被退回修复。生成过程本身也受 token、工具调用轮次和尝试次数上限约束。</td>
+<td><code>VeraBudget.ets:14-23,93</code>、<code>DeepSeekEngine.ets:56</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>这些限制在指南中写得很明确。</strong> surface 指南规定了程序结构（<code>draw</code>、<code>onFrame</code>、<code>onPointer</code>）、360×640 画布、逐帧状态的不可变更新、碰撞与控制的写法，以及试跑时必须满足的运行限制：约 <strong>200 个运动物体</strong>、每帧约 <strong>1,500 个 shape</strong>、右上角留空、控件放在拇指够得到的位置、不做逐像素计算（<code>vera-surface-skill.txt:55-56</code>）。world 指南规定以米为单位，刚体最多 300 个（约 100 个自由刚体就足够），并且只有状态变化时才重建 world，绝不逐帧重建。主提示词规定程序结构、状态不可变和受限语法；本地生成还会用 GBNF 语法（<code>vera.gbnf</code>）约束解码，但语义仍由编译器检查。</p>
+<p><strong>运行阶段的检查有明确规则。</strong> <code>smokeRun</code> 会把每个 handler 调用两次；某个 handler 在人为构造的值上陷入 trap 时，会跳过它继续检查，但启动或绘制时 trap、界面空白、handler 失控或 widget 损坏都会直接判为失败（<code>VeraSmoke.ets:21,60</code>）。surface 试跑持续 240 帧（每帧 16 ms），按脚本先点按中部，再沿底部拖动，然后点按右侧，最后从中部拖过；遇到 trap、surface 空白、有帧处理函数却毫无变化，或点按后仍不启动，都会失败。当这个 surface 只是屏幕里的一个 scene 时（<code>pressButtons</code> 为 true），如果手指操作没有带来任何变化，就依次按下界面上最多 6 个按钮，每个按钮后再跑 120 帧（<code>VeraSurfacePlay.ets</code>）。world 试跑另有 13 个专用修复码（P0002–P0014），加上共享的 P0001（过慢），覆盖“相机看不到内容”、重叠、离开世界、不运动或不静止、结果未被读取、轨道相交、物体过小、卡住、穿过障碍、区域不可达以及没有 travel（移动）等情况（<code>VeraWorldPlay.ets:36-48</code>）。section 编写器还会请 Jev 判断 section 是否完成了每个 need：Jev 判断为未完成的 need 会再问一次，模型明确拒绝的 need 会变成一条提示，只完成一部分的 section 会带着提示交付，而不是悄悄丢掉需求（<code>AgentCustom.ets:400</code>、<code>AgentHole.ets:112</code>）。</p>
+<p><strong>运行性能靠预测，而不是靠猜。</strong> <code>VeraBudget.ets</code> 把每帧耗时建模为 <code>3.6 ms + 0.31 µs × VM 步数 + 4 µs × 绘制的 shape 数</code>，并用手机上的八个程序校准，误差约 2 ms。试跑的 surface 中位帧耗时必须低于 <strong>12 ms</strong>，world 的事件处理与重建必须低于 <strong>8 ms</strong>。程序能跑但太慢，会收到 <code>P0001</code> 修复要求（“少画 shape，或少做每帧的工作”）——这正是指南给出的建议。手机上实测的砖块游戏为 <strong>50–56 fps</strong>，每帧的程序执行与绘制耗时 <strong>8–9 ms</strong>（<code>docs/agent.md:49</code>）。</p>
+<p><strong>这套机制不保证什么。</strong> 它不保证语义正确：Jev 读的是代码而不是实际行为，所以游戏规则仍可能出错，而所有检查都通过；<code>docs/agent.md:126</code> 记录了一个轮盘赌赔付的 bug。整屏空位是验证证据最少的路径（121 条基准提示词中没有一条由整屏交付，<code>docs/agent.md:248-260</code>）：它有同样的检查，但实测证据少于 surface 路由（16–33 秒、0–1 轮修复，<code>docs/agent.md:39-52</code>）。另外，帧模型是在一台手机上校准的，换设备就需要调整常量（<code>VeraBudget.ets:1-12</code>）。</p>
+<hr />
+<h2 id="6">6. 设备端执行与渲染</h2>
+<h3 id="61">6.1 宿主应用结构</h3>
+<p><code>EntryAbility.onCreate</code> 初始化存储、form 绑定、组件目录文件、电源键探针，并应用可信的启动参数（[C] <code>EntryAbility.ets:50-115</code>）；随后窗口阶段加载 <code>pages/AppShell</code>（[C] <code>EntryAbility.ets:555</code>）。<code>AppShell</code> 是一个 <code>Navigation</code> 栈，目标包括 <code>library</code>（<code>Index</code>）、<code>project</code>（<code>ProjectPage</code>）、<code>runner</code>（<code>RunnerPage</code>）、<code>generate</code>（<code>GeneratePage</code>）、<code>chat</code>/<code>chatList</code>、<code>apps</code>、<code>widgetBind</code>、<code>settings</code>（[C] <code>pages/AppShell.ets:14-69</code>）。<code>RunnerPage</code> 为已保存版本承载 <code>VeraPreview</code>，并传入持久化键（[C] <code>pages/RunnerPage.ets:1-45</code>）。</p>
+<h3 id="62">6.2 启动一个程序</h3>
+<p><code>VeraPreview.load</code>（[C] <code>components/VeraPreview.ets:680-715</code>）依次完成：</p>
+<ol>
+<li><code>deserializeVbc2(vbc2)</code> → <code>BytecodeModule</code>；</li>
+<li>用全新的 <code>UiHostEnvironment</code> 构造 <code>new VirtualMachine(module, host)</code>；</li>
+<li>如果 stamp 匹配，则恢复保存的状态（<code>restoreState</code>）；否则执行 <code>vm.execute('init')</code>；</li>
+<li><code>renderView()</code>：<code>vm.execute('view', [state])</code> → <code>decodeVeraUi</code> → reconcile 到 live tree（实时树）。</li>
+</ol>
+<p><code>decodeVeraUi</code> 只遍历节点实际携带的 <code>VeraObjectValue</code> 字段，填充带类型的 <code>VeraUiNode</code>（[C] <code>VeraUi.ets:1019-1120</code>，节点模型见 <code>:17-88</code>）。嵌套深度上限为 8；节点类型与样式的校验在此处以及编译器中完成。</p>
+<h3 id="63-arkui">6.3 三棵树与 ArkUI 协调</h3>
+<p>ArkUI 之所以重绘，是因为它观察的对象字段被写入，而不是因为整棵树被替换。因此 VERA 使用三棵树（该设计在 [D] <code>docs/architecture.html</code> 的 "Why there are three trees" 中也有图示）：</p>
+<ol>
+<li><strong>VM 的视图树</strong>——每帧都是新的 value object，用完即丢；</li>
+<li><strong>解码后的普通树</strong>（<code>VeraUiNode[]</code>）——每帧新建，用于决策；</li>
+<li><strong>被观察的 live tree（实时树）</strong>（带 <code>@Trace</code> 字段的 <code>LiveNode</code>，[C] <code>components/VeraLiveTree.ets:25-40</code>）——跨帧存活；<code>reconcile</code> 把新值逐字段写入，ArkUI 只重绘它正在观察的部分（[C] <code>VeraPreview.ets:209-230</code>、<code>:1092-1145</code>）。</li>
+</ol>
+<p>这三棵树是渲染器自己的数据结构，不是 ArkUI 的能力。ArkUI 提供的是观察机制（<code>@ObservedV2</code>/<code>@Trace</code>）以及组件、布局与绘制流水线；把新的解码树与持久树比较并写入变化字段，是 VERA 自己的 <code>reconcile</code>（<code>components/VeraLiveTree.ets:205</code>）。</p>
+<figure class="fig" id="fig-5"><div class="fig-frame"><svg class="fig-svg" width="239pt" height="335pt"
+ viewBox="0.00 0.00 238.80 334.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 320.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-320.4 224.4,-320.4 224.4,14.4 -14.4,14.4"/>
+<!-- frameN -->
+<g id="node1" class="node">
+<title>frameN</title>
+<path fill="#ffffff" stroke="transparent" stroke-width="1.1" d="M65,-306C65,-306 32,-306 32,-306 26,-306 20,-300 20,-294 20,-294 20,-282 20,-282 20,-276 26,-270 32,-270 32,-270 65,-270 65,-270 71,-270 77,-276 77,-282 77,-282 77,-294 77,-294 77,-300 71,-306 65,-306"/>
+<text text-anchor="middle" x="48.5" y="-285.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">FRAME N</text>
+</g>
+<!-- vmN -->
+<g id="node3" class="node">
+<title>vmN</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M85,-245C85,-245 12,-245 12,-245 6,-245 0,-239 0,-233 0,-233 0,-221 0,-221 0,-215 6,-209 12,-209 12,-209 85,-209 85,-209 91,-209 97,-215 97,-221 97,-221 97,-233 97,-233 97,-239 91,-245 85,-245"/>
+<text text-anchor="middle" x="48.5" y="-229.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">VM view tree</text>
+<text text-anchor="middle" x="48.5" y="-219.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- frameN&#45;&gt;vmN -->
+<!-- frameN1 -->
+<g id="node2" class="node">
+<title>frameN1</title>
+<path fill="#ffffff" stroke="transparent" stroke-width="1.1" d="M185,-306C185,-306 138,-306 138,-306 132,-306 126,-300 126,-294 126,-294 126,-282 126,-282 126,-276 132,-270 138,-270 138,-270 185,-270 185,-270 191,-270 197,-276 197,-282 197,-282 197,-294 197,-294 197,-300 191,-306 185,-306"/>
+<text text-anchor="middle" x="161.5" y="-285.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">FRAME N+1</text>
+</g>
+<!-- vmN1 -->
+<g id="node5" class="node">
+<title>vmN1</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M198,-245C198,-245 125,-245 125,-245 119,-245 113,-239 113,-233 113,-233 113,-221 113,-221 113,-215 119,-209 125,-209 125,-209 198,-209 198,-209 204,-209 210,-215 210,-221 210,-221 210,-233 210,-233 210,-239 204,-245 198,-245"/>
+<text text-anchor="middle" x="161.5" y="-229.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">VM view tree</text>
+<text text-anchor="middle" x="161.5" y="-219.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- frameN1&#45;&gt;vmN1 -->
+<!-- decN -->
+<g id="node4" class="node">
+<title>decN</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M85,-176C85,-176 12,-176 12,-176 6,-176 0,-170 0,-164 0,-164 0,-152 0,-152 0,-146 6,-140 12,-140 12,-140 85,-140 85,-140 91,-140 97,-146 97,-152 97,-152 97,-164 97,-164 97,-170 91,-176 85,-176"/>
+<text text-anchor="middle" x="48.5" y="-160.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">decoded tree</text>
+<text text-anchor="middle" x="48.5" y="-150.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- vmN&#45;&gt;decN -->
+<g id="edge1" class="edge">
+<title>vmN&#45;&gt;decN</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M48.5,-208.75C48.5,-200.91 48.5,-191.52 48.5,-183.01"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="50.78,-182.93 48.5,-176.43 46.23,-182.93 50.78,-182.93"/>
+<text text-anchor="middle" x="64" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">decode</text>
+</g>
+<!-- observed -->
+<g id="node7" class="node">
+<title>observed</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M154.5,-107C154.5,-107 54.5,-107 54.5,-107 48.5,-107 42.5,-101 42.5,-95 42.5,-95 42.5,-81 42.5,-81 42.5,-75 48.5,-69 54.5,-69 54.5,-69 154.5,-69 154.5,-69 160.5,-69 166.5,-75 166.5,-81 166.5,-81 166.5,-95 166.5,-95 166.5,-101 160.5,-107 154.5,-107"/>
+<text text-anchor="middle" x="104.5" y="-95.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">LIVE tree · LiveNode</text>
+<text text-anchor="middle" x="104.5" y="-85.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">@Trace fields</text>
+<text text-anchor="middle" x="104.5" y="-75.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(survives every frame)</text>
+</g>
+<!-- decN&#45;&gt;observed -->
+<g id="edge3" class="edge">
+<title>decN&#45;&gt;observed</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M62.63,-139.84C69.46,-131.55 77.75,-121.48 85.16,-112.49"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="87.02,-113.81 89.39,-107.35 83.5,-110.92 87.02,-113.81"/>
+<text text-anchor="middle" x="97.5" y="-121.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- decN1 -->
+<g id="node6" class="node">
+<title>decN1</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M198,-176C198,-176 125,-176 125,-176 119,-176 113,-170 113,-164 113,-164 113,-152 113,-152 113,-146 119,-140 125,-140 125,-140 198,-140 198,-140 204,-140 210,-146 210,-152 210,-152 210,-164 210,-164 210,-170 204,-176 198,-176"/>
+<text text-anchor="middle" x="161.5" y="-160.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">decoded tree</text>
+<text text-anchor="middle" x="161.5" y="-150.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- vmN1&#45;&gt;decN1 -->
+<g id="edge2" class="edge">
+<title>vmN1&#45;&gt;decN1</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M161.5,-208.75C161.5,-200.91 161.5,-191.52 161.5,-183.01"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="163.78,-182.93 161.5,-176.43 159.23,-182.93 163.78,-182.93"/>
+<text text-anchor="middle" x="177" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">decode</text>
+</g>
+<!-- decN1&#45;&gt;observed -->
+<g id="edge4" class="edge">
+<title>decN1&#45;&gt;observed</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M147.12,-139.84C140.17,-131.55 131.72,-121.48 124.19,-112.49"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="125.8,-110.87 119.88,-107.35 122.31,-113.79 125.8,-110.87"/>
+<text text-anchor="middle" x="155.5" y="-121.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- arkui -->
+<g id="node8" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M158,-36C158,-36 51,-36 51,-36 45,-36 39,-30 39,-24 39,-24 39,-12 39,-12 39,-6 45,0 51,0 51,0 158,0 158,0 164,0 170,-6 170,-12 170,-12 170,-24 170,-24 170,-30 164,-36 158,-36"/>
+<text text-anchor="middle" x="104.5" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+<text text-anchor="middle" x="104.5" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">subscribes and redraws</text>
+</g>
+<!-- observed&#45;&gt;arkui -->
+<g id="edge5" class="edge">
+<title>observed&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M104.5,-68.78C104.5,-60.83 104.5,-51.41 104.5,-42.91"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="106.78,-42.84 104.5,-36.34 102.23,-42.84 106.78,-42.84"/>
+<text text-anchor="middle" x="120" y="-50.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace</text>
+</g>
+</g>
+</svg>
+</div><figcaption>图 5 —— 渲染器为什么需要自己的一棵树：ArkUI 在观察对象被写入时重绘，而不是在接受替换时重绘。若替换节点而不是写入字段，VM 仍然正确，但屏幕会停留在旧帧。 <a class="fig-open" href="figures/5-three-trees.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<p><code>build()</code> 由 ArkUI 调用，渲染器从不主动调用 ArkUI 去渲染（[C] <code>VeraPreview.ets:2449</code>）。<code>renderNode</code> 及其分支把每种 node kind（节点类型）映射到 ArkUI 组件；渲染器维护一份显式的 <strong>65 个 node kind</strong> 清单，在挂载时与 <code>catalogKinds()</code> 比对，一旦缺少分支就报告（[C] <code>VeraPreview.ets:607-627</code>）。这道漂移防线保证：组件目录新增组件时，不会出现“能编译却画不出来”的空白区域。</p>
+<p>计时器、旋转与 motion 动画、3D 帧都独立于视图树协调：ticker 以程序自己给定的 id 作为身份，而不是按位置识别；spin 只是装饰，由宿主推进，而不是通过状态转换驱动（[C] <code>VeraPreview.ets:725-790</code>）。</p>
+<h3 id="631">6.3.1 组件映射：每种节点类型对应一个分支</h3>
+<p><code>renderNode</code>（<code>VeraPreview.ets:3606</code>）是一条按 <code>LiveNode.kind</code> 分派的 if/else 链，共 65 个分支，对应组件目录中的 65 种节点类型。每个分支都直接创建真实的 ArkUI 组件并设置 ArkUI 属性；渲染器并不另建一棵“虚拟 ArkUI 树”，组件实例、布局和像素都归 ArkUI 所有。</p>
+<table>
+<thead>
+<tr>
+<th>VERA 节点类型</th>
+<th>ArkUI 组件</th>
+<th>这样选择的原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>column</code>、<code>row</code></td>
+<td><code>Column</code>、<code>Row</code>、可换行的 <code>Flex</code></td>
+<td>包含 <code>cell</code>/<code>card</code> 的行按权重分配子项宽度；其余行用 <code>Flex</code> 换行，避免控件被挤出右边缘（<code>:3642-3674</code>）</td>
+</tr>
+<tr>
+<td><code>card</code></td>
+<td><code>Column</code></td>
+<td>主题填充、边框、圆角、阴影；在行内使用 <code>layoutWeight(1)</code></td>
+</tr>
+<tr>
+<td><code>scroll</code></td>
+<td><code>Scroll</code> + <code>Column</code></td>
+<td><code>maxHeight: 420</code>、自动滚动条、顶部对齐</td>
+</tr>
+<tr>
+<td><code>grid</code></td>
+<td>带百分比宽度的换行 <code>Flex</code></td>
+<td>ArkUI 的 <code>Grid</code> 需要显式高度，而生成树的高度由内容决定（<code>:4981</code>）</td>
+</tr>
+<tr>
+<td><code>adaptivecolumns</code></td>
+<td><code>Flex</code> 换行 + 实测宽度</td>
+<td>子项宽度由 <code>onAreaChange</code> 重新计算</td>
+</tr>
+<tr>
+<td><code>layers</code>、<code>transform</code></td>
+<td><code>Stack</code>、<code>Stack</code> + <code>transform</code></td>
+<td>叠放顺序与姿态</td>
+</tr>
+<tr>
+<td><code>apptheme</code></td>
+<td><code>Column</code></td>
+<td>绘制页面背景</td>
+</tr>
+<tr>
+<td><code>text</code>、<code>hero</code>、<code>header</code>、<code>section</code></td>
+<td><code>Text</code>、<code>Column</code></td>
+<td>字号、字重、颜色和渐变来自主题</td>
+</tr>
+<tr>
+<td><code>listgroup</code>、<code>listitem</code></td>
+<td><code>Column</code>、<code>Row</code></td>
+<td>分组统画一个边框/圆角和分隔线，组内行透明</td>
+</tr>
+<tr>
+<td><code>button</code>、<code>cell</code></td>
+<td><code>Button</code>（Capsule）、<code>Column</code> + <code>onClick</code></td>
+<td>触发 handler</td>
+</tr>
+<tr>
+<td><code>field</code></td>
+<td><code>TextInput</code></td>
+<td>提交时才提交编辑，不是每敲一个字都提交；用 <code>fieldGeneration</code> 作为 key 以便重建</td>
+</tr>
+<tr>
+<td><code>toggle</code>、<code>checkbox</code>、<code>slider</code></td>
+<td><code>Toggle(Switch)</code>、<code>Checkbox</code>、<code>Slider</code></td>
+<td>slider 拖动时持续派发，拖动结束才持久化</td>
+</tr>
+<tr>
+<td><code>select</code></td>
+<td><code>Row</code> + <code>bindMenu</code></td>
+<td>使用系统浮层菜单，而不是始终铺开的选项行</td>
+</tr>
+<tr>
+<td><code>tabs</code></td>
+<td>按钮 <code>Row</code> + <code>Scroll</code> 面板</td>
+<td>一次只显示一个面板；嵌套滚动会交还给页面</td>
+</tr>
+<tr>
+<td><code>progress</code>、<code>progressring</code></td>
+<td><code>Progress(Linear)</code>、<code>Progress(Ring)</code></td>
+<td>原生进度绘制</td>
+</tr>
+<tr>
+<td><code>timer</code>、<code>spinner</code></td>
+<td><code>TextTimer</code>、<code>LoadingProgress</code></td>
+<td>动画由 ArkUI 自己运行，不需要宿主计时器</td>
+</tr>
+<tr>
+<td><code>divider</code>、<code>spacer</code></td>
+<td><code>Divider</code>、<code>Blank</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>surface</code></td>
+<td><code>Canvas</code> + <code>CanvasRenderingContext2D</code></td>
+<td>由程序自行绘制（§6.3.3）</td>
+</tr>
+<tr>
+<td><code>world</code></td>
+<td><code>Component3D(SceneOptions)</code> + 背景 <code>Canvas</code></td>
+<td>ArkUI 的 3D 场景组件，物理在宿主侧</td>
+</tr>
+<tr>
+<td><code>canvas</code>、<code>path</code></td>
+<td>缩放到 100 单位坐标系的 <code>Stack</code>、<code>Path</code></td>
+<td>矢量绘制，path 使用 SVG 命令</td>
+</tr>
+<tr>
+<td><code>image</code></td>
+<td><code>Image</code></td>
+<td><code>ImageFit.Contain</code>，或带说明的占位框</td>
+</tr>
+<tr>
+<td>未知类型</td>
+<td><code>Text</code> 错误提示</td>
+<td>显示可见错误，而不是留白</td>
+</tr>
+</tbody>
+</table>
+<h3 id="632-arkui">6.3.2 布局：ArkUI 负责测量，主题决定尺寸与间距</h3>
+<p>普通内容的位置不由渲染器计算；ArkUI 的布局引擎负责测量和摆放。渲染器只决定用哪个组件、设置哪些属性。</p>
+<ul>
+<li><strong>主题 token。</strong> <code>ResolvedTheme</code> 保存调色板、字号、圆角、内边距、间距和控件高度；六种预设各填一套，深色版本跟随系统设置（<code>watchDarkMode</code>，<code>:654</code>）。<code>densityPad</code>/<code>densityGap</code> 把 <code>compact</code>/<code>spacious</code>/<code>joined</code> 等样式名映射为主题数值；<code>containerFill</code>、<code>toneFill</code>、<code>textInk</code>、<code>buttonFill</code>/<code>buttonInk</code> 把色调名映射为颜色。</li>
+<li><strong>结构性常量留在渲染器里。</strong> 画布带、图片框、滚动区域能有多高，属于“怎样适配手机”，而不是“看起来怎样”，因此这些数字是 <code>VeraPreview</code> 中的常量，不放进主题。</li>
+<li><strong>Flex 规则。</strong> 包含 cell/card 的行用 <code>Row</code> 并按权重分配宽度，棋盘和成对统计卡才能等宽；其余行用 <code>Flex(wrap)</code>，控件换行而不是被裁掉；行内文字会收缩（<code>flexShrink(1)</code>）并限制在行宽内；网格单元使用 1:1 宽高比；有填充的 section 用 <code>calc(100% - 2×pad)</code> 加外边距，让填充从屏幕边缘缩进。</li>
+<li><strong>嵌套滚动。</strong> 程序位于根 <code>Scroll</code>；<code>scroll</code> 节点增加一个有高度上限的 <code>Scroll</code>；<code>tabs</code> 面板有自己的 <code>Scroll</code>，并使用 <code>NestedScrollMode.SELF_FIRST</code>，面板滚到底后页面还能继续滚。snackbar 画在单独的覆盖 <code>Column</code> 中，其高度由 <code>onAreaChange</code> 测量。</li>
+<li><strong>实测宽度。</strong> <code>adaptivecolumns</code> 和 sparkline 的折线从 <code>onAreaChange</code> 读取实际宽度；根节点更新 <code>viewportWidth</code>（以 1 vp 为阈值避免抖动），列数据此适配。</li>
+<li><strong>ForEach 的 key。</strong> 子项以 <code>index:kind</code> 为 key：位置让保留组件继续读取同一个 live node，kind 让节点类型变化时 ArkUI 重建分支。柱状图的每个柱以数值/高度/标签为 key（0 高度的柱子也必须更新），tab 面板以当前选中项为 key，输入框以 generation 为 key。</li>
+</ul>
+<h3 id="633">6.3.3 绘制、动画与输入</h3>
+<ul>
+<li><strong>原生绘制。</strong> 文本、按钮、输入框、进度等由 ArkUI 直接绘制；渲染器只从主题取颜色、字体、边框、圆角和阴影。</li>
+<li><strong>Surface 绘制。</strong> <code>ui.Surface</code> 是真实的 ArkUI <code>Canvas</code>（<code>:5301</code>）。每次绘制都在 VM 中执行 <code>draw(state)</code>，解码返回的 <code>gfx.Shape[]</code>，再由 <code>paintGfx</code> 把程序的 360×640 单位适配到实测盒子（<code>gfxFit</code> 计算缩放与偏移，并裁剪到 surface 内）；背景默认是主题背景，除非 surface 样式为 <code>clear</code>。只有可见的 surface 才绘制；有运动部件播放时，用一个短定时器重绘。</li>
+<li><strong>帧循环。</strong> surface 带帧处理函数时，渲染器以 <code>displaySync.DisplaySync</code> 启动 60 fps（范围 30–120），失败则回退到 16 ms 定时器（<code>:1370-1395</code>）。每帧把经过的毫秒数（上限 100）交给帧处理函数，绘制所有 surface，每 100 ms 刷新一次视图，每 5 s 保存一次状态。帧处理函数可以排队平台 effect，<code>draw</code> 不可以；一旦 trap，循环停止，而不是每秒重复 60 次。</li>
+<li><strong>矢量绘制。</strong> <code>canvas</code> 节点把子项从 100×100 坐标系缩放到实测边长；<code>path</code> 使用 ArkUI <code>Path</code> 和 SVG 命令。独立的 <code>Path</code> 缩放到 240 vp 高的区域，并由宿主的 <code>@Trace</code> 角度旋转；canvas 内的 path 不再单独缩放，以保留各自的位置和大小。sparkline 的折线、网格、面积和圆点是由实测坐标生成的 <code>Shape</code>/<code>Path</code>，柱状图的柱子则是按 <code>layoutWeight</code> 均分的 flex 列。</li>
+<li><strong>3D。</strong> <code>ui.World</code> 是带 <code>SceneOptions</code> 的 ArkUI <code>Component3D</code>（<code>:5334</code>），背后叠一层绘制天空、星点和辉光的 <code>Canvas</code>；物理和刚体更新在宿主侧，组件接收用于相机/投掷手势的触摸。</li>
+<li><strong>动画。</strong> <code>motion</code> 与 <code>transform</code> 的姿态是 <code>@Trace</code> 字段，通过 <code>rotate</code>、<code>scale</code>、<code>translate</code> 和 <code>opacity</code> 应用；spin 每 50 ms 推进共享角度，motion 每 33 ms 推进时钟；<code>TextTimer</code> 和 <code>LoadingProgress</code> 由 ArkUI 原生播放；section 以 280 ms 的透明度/位移过渡进入。</li>
+<li><strong>输入。</strong> ArkUI 回调（<code>onClick</code>、<code>onChange</code>、<code>onSubmit</code>、<code>onTouch</code>）进入 dispatcher。<code>PanGesture</code> 配合 <code>onGestureJudgeBegin</code>，在程序接受手指时让 surface/world 接住拖动，页面不会在下面滚动。输入框提交时提交编辑，slider 在拖动结束时持久化；其他动作都按 §6.4 执行 handler、重绘、保存并清空 effect 队列。</li>
+</ul>
+<h3 id="64">6.4 输入、状态与持久化</h3>
+<p>ArkUI 的点击或输入变化会调用 <code>handleAction</code>/<code>handleStringAction</code>/<code>handleBoolAction</code>（[C] <code>VeraPreview.ets:2053-2070</code>），随后进入 <code>dispatch</code>（[C] <code>VeraPreview.ets:2236-2295</code>）：</p>
+<ol>
+<li>将 <code>effectsAllowed</code> 设为 <code>true</code>；</li>
+<li><code>vm.execute(action, [state, payload])</code>——执行一个 handler；</li>
+<li>将 <code>effectsAllowed</code> 设为 <code>false</code>；</li>
+<li>如果状态发生变化：<code>renderView()</code>（view → decode → reconcile）；</li>
+<li>持久化状态（通过 <code>ProjectStore.saveState</code> 原子替换，[C] <code>ProjectStore.ets:143-171</code>）；</li>
+<li>清空并执行排队的 effect。</li>
+</ol>
+<p>输入框编辑会做防抖，并按顺序处理；如果 handler 中途陷入 trap，它排队的 effect 会被丢弃，因为程序从未真正提交到那个状态（[C] <code>VeraPreview.ets:2274-2295</code>）。保存的状态通过 stamp（标记）与程序绑定，因此当精修改变了状态形状时，会从干净状态开始，而不是在第一次字段访问时陷入 trap。</p>
+<figure class="fig" id="fig-6"><div class="fig-frame"><svg class="fig-svg" width="361pt" height="503pt"
+ viewBox="0.00 0.00 360.80 502.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 488.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-488.4 346.4,-488.4 346.4,14.4 -14.4,14.4"/>
+<!-- vm -->
+<g id="node1" class="node">
+<title>vm</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M109.5,-474C109.5,-474 12.5,-474 12.5,-474 6.5,-474 0.5,-468 0.5,-462 0.5,-462 0.5,-450 0.5,-450 0.5,-444 6.5,-438 12.5,-438 12.5,-438 109.5,-438 109.5,-438 115.5,-438 121.5,-444 121.5,-450 121.5,-450 121.5,-462 121.5,-462 121.5,-468 115.5,-474 109.5,-474"/>
+<text text-anchor="middle" x="61" y="-458.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Virtual machine</text>
+<text text-anchor="middle" x="61" y="-448.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">state · handler · state</text>
+</g>
+<!-- decode -->
+<g id="node2" class="node">
+<title>decode</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M90.5,-401C90.5,-401 31.5,-401 31.5,-401 25.5,-401 19.5,-395 19.5,-389 19.5,-389 19.5,-377 19.5,-377 19.5,-371 25.5,-365 31.5,-365 31.5,-365 90.5,-365 90.5,-365 96.5,-365 102.5,-371 102.5,-377 102.5,-377 102.5,-389 102.5,-389 102.5,-395 96.5,-401 90.5,-401"/>
+<text text-anchor="middle" x="61" y="-380.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">decodeVeraUi</text>
+</g>
+<!-- vm&#45;&gt;decode -->
+<g id="edge1" class="edge">
+<title>vm&#45;&gt;decode</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-437.81C61,-428.74 61,-417.48 61,-407.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-407.53 61,-401.03 58.73,-407.53 63.28,-407.53"/>
+<text text-anchor="middle" x="84.5" y="-417.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">view(state)</text>
+</g>
+<!-- live -->
+<g id="node3" class="node">
+<title>live</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M110,-328C110,-328 12,-328 12,-328 6,-328 0,-322 0,-316 0,-316 0,-304 0,-304 0,-298 6,-292 12,-292 12,-292 110,-292 110,-292 116,-292 122,-298 122,-304 122,-304 122,-316 122,-316 122,-322 116,-328 110,-328"/>
+<text text-anchor="middle" x="61" y="-307.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">LiveNode @Trace tree</text>
+</g>
+<!-- decode&#45;&gt;live -->
+<g id="edge2" class="edge">
+<title>decode&#45;&gt;live</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-364.81C61,-355.74 61,-344.48 61,-334.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-334.53 61,-328.03 58.73,-334.53 63.28,-334.53"/>
+<text text-anchor="middle" x="80" y="-344.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- arkui -->
+<g id="node4" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M76,-255C76,-255 46,-255 46,-255 40,-255 34,-249 34,-243 34,-243 34,-231 34,-231 34,-225 40,-219 46,-219 46,-219 76,-219 76,-219 82,-219 88,-225 88,-231 88,-231 88,-243 88,-243 88,-249 82,-255 76,-255"/>
+<text text-anchor="middle" x="61" y="-234.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+</g>
+<!-- live&#45;&gt;arkui -->
+<g id="edge3" class="edge">
+<title>live&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-291.81C61,-282.74 61,-271.48 61,-261.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-261.53 61,-255.03 58.73,-261.53 63.28,-261.53"/>
+<text text-anchor="middle" x="76.5" y="-271.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace</text>
+</g>
+<!-- person -->
+<g id="node5" class="node">
+<title>person</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M47,-182C47,-182 17,-182 17,-182 11,-182 5,-176 5,-170 5,-170 5,-158 5,-158 5,-152 11,-146 17,-146 17,-146 47,-146 47,-146 53,-146 59,-152 59,-158 59,-158 59,-170 59,-170 59,-176 53,-182 47,-182"/>
+<text text-anchor="middle" x="32" y="-161.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Person</text>
+</g>
+<!-- arkui&#45;&gt;person -->
+<g id="edge4" class="edge">
+<title>arkui&#45;&gt;person</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M33.78,-224.76C25.61,-219.95 17.6,-213.45 13,-205 10.08,-199.65 10.8,-193.77 13.17,-188.21"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="15.25,-189.14 16.31,-182.34 11.24,-187 15.25,-189.14"/>
+<text text-anchor="middle" x="27" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">screen</text>
+</g>
+<!-- dispatch -->
+<g id="node6" class="node">
+<title>dispatch</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M140,-182C140,-182 106,-182 106,-182 100,-182 94,-176 94,-170 94,-170 94,-158 94,-158 94,-152 100,-146 106,-146 106,-146 140,-146 140,-146 146,-146 152,-152 152,-158 152,-158 152,-170 152,-170 152,-176 146,-182 140,-182"/>
+<text text-anchor="middle" x="123" y="-161.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">dispatch</text>
+</g>
+<!-- arkui&#45;&gt;dispatch -->
+<g id="edge6" class="edge">
+<title>arkui&#45;&gt;dispatch</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M80.45,-218.88C85.06,-214.52 89.84,-209.72 94,-205 98.68,-199.69 103.35,-193.65 107.54,-187.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="109.62,-188.89 111.55,-182.28 105.92,-186.25 109.62,-188.89"/>
+<text text-anchor="middle" x="116.5" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">onClick</text>
+</g>
+<!-- person&#45;&gt;arkui -->
+<g id="edge5" class="edge">
+<title>person&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M38.96,-182.03C42.69,-191.16 47.34,-202.55 51.41,-212.51"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="49.42,-213.66 53.98,-218.81 53.63,-211.94 49.42,-213.66"/>
+<text text-anchor="middle" x="69.5" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tap / field</text>
+</g>
+<!-- dispatch&#45;&gt;vm -->
+<g id="edge7" class="edge">
+<title>dispatch&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M149.74,-182.18C161.69,-191.48 174.52,-204.11 181,-219 187.39,-233.67 184.08,-239.3 181,-255 165.37,-334.61 164.64,-362.27 112,-424 108.9,-427.63 105.27,-430.96 101.39,-433.98"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="99.91,-432.24 95.98,-437.9 102.58,-435.92 99.91,-432.24"/>
+<text text-anchor="middle" x="209" y="-307.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">execute(handler)</text>
+</g>
+<!-- dispatch&#45;&gt;live -->
+<g id="edge8" class="edge">
+<title>dispatch&#45;&gt;live</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M133.14,-182.38C136.02,-189.36 137.92,-197.5 136,-205 131.41,-222.92 107.54,-263.54 96,-278 93.47,-281.16 90.6,-284.27 87.62,-287.23"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="86.02,-285.6 82.87,-291.73 89.15,-288.91 86.02,-285.6"/>
+<text text-anchor="middle" x="154.5" y="-234.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">renderView</text>
+</g>
+<!-- store -->
+<g id="node7" class="node">
+<title>store</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M113.5,-109C113.5,-109 62.5,-109 62.5,-109 56.5,-109 50.5,-103 50.5,-97 50.5,-97 50.5,-85 50.5,-85 50.5,-79 56.5,-73 62.5,-73 62.5,-73 113.5,-73 113.5,-73 119.5,-73 125.5,-79 125.5,-85 125.5,-85 125.5,-97 125.5,-97 125.5,-103 119.5,-109 113.5,-109"/>
+<text text-anchor="middle" x="88" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ProjectStore</text>
+<text text-anchor="middle" x="88" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">state.json</text>
+</g>
+<!-- dispatch&#45;&gt;store -->
+<g id="edge9" class="edge">
+<title>dispatch&#45;&gt;store</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M114.53,-145.81C109.97,-136.57 104.29,-125.04 99.35,-115.03"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="101.31,-113.85 96.39,-109.03 97.23,-115.86 101.31,-113.85"/>
+<text text-anchor="middle" x="122.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">persist</text>
+</g>
+<!-- effects -->
+<g id="node8" class="node">
+<title>effects</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M230,-109C230,-109 154,-109 154,-109 148,-109 142,-103 142,-97 142,-97 142,-85 142,-85 142,-79 148,-73 154,-73 154,-73 230,-73 230,-73 236,-73 242,-79 242,-85 242,-85 242,-97 242,-97 242,-103 236,-109 230,-109"/>
+<text text-anchor="middle" x="192" y="-88.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">HostEffect queue</text>
+</g>
+<!-- dispatch&#45;&gt;effects -->
+<g id="edge10" class="edge">
+<title>dispatch&#45;&gt;effects</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M139.7,-145.81C149.03,-136.22 160.74,-124.17 170.71,-113.91"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="172.55,-115.28 175.45,-109.03 169.29,-112.1 172.55,-115.28"/>
+<text text-anchor="middle" x="201.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">drain after handler</text>
+</g>
+<!-- platform -->
+<g id="node9" class="node">
+<title>platform</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M255,-36C255,-36 129,-36 129,-36 123,-36 117,-30 117,-24 117,-24 117,-12 117,-12 117,-6 123,0 129,0 129,0 255,0 255,0 261,0 267,-6 267,-12 267,-12 267,-24 267,-24 267,-30 261,-36 255,-36"/>
+<text text-anchor="middle" x="192" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">intent driver · SDK adapters</text>
+<text text-anchor="middle" x="192" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Calendar Kit</text>
+</g>
+<!-- effects&#45;&gt;platform -->
+<g id="edge11" class="edge">
+<title>effects&#45;&gt;platform</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M192,-72.81C192,-63.74 192,-52.48 192,-42.6"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="194.28,-42.53 192,-36.03 189.73,-42.53 194.28,-42.53"/>
+<text text-anchor="middle" x="222.5" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">after it returns</text>
+</g>
+<!-- platform&#45;&gt;dispatch -->
+<g id="edge12" class="edge">
+<title>platform&#45;&gt;dispatch</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M243.43,-36.21C248.79,-39.96 253.53,-44.5 257,-50 276.62,-81.1 271.01,-105.05 246,-132 234.25,-144.66 190.73,-153.44 158.78,-158.35"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="158.24,-156.13 152.15,-159.34 158.91,-160.63 158.24,-156.13"/>
+<text text-anchor="middle" x="300" y="-88.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">answer (string)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>图 6 —— 一个循环，一条分支。handler 内发起的平台调用在它返回后才执行，结果仍从与点击相同的 dispatcher 回到程序。 <a class="fig-open" href="figures/6-runtime-loop.svg" target="_blank" rel="noopener">查看大图 ↗</a></figcaption></figure>
+<h3 id="65-effectintentsdk-calendar">6.5 Effect：intent、SDK 适配器与 Calendar</h3>
+<p>handler 中的 <code>std/sdk.call</code> 会变成一个 <code>HostEffect {kind:'sdk', fn:'call', target, params, mode, resultHandler}</code>（[C] <code>VeraUi.ets:440-460</code>）。宿主先显示确认弹窗（发送之前把目标和参数展示给用户；[C] <code>VeraPreview.ets:2335-2465</code>），然后执行 <code>runEffect</code>（[C] <code>VeraPreview.ets:2423-2447</code>）：</p>
+<ul>
+<li><strong>intent 形式的目标</strong>交给 <code>runRawIntent</code> → <code>insightIntentDriver.execute</code>（[C] <code>VeraIntents.ets:65</code>）；</li>
+<li><strong>sdk 形式的目标</strong>在 <code>VeraSdkBackend.ets</code> 中有对应适配器时走真实适配器，否则返回一个明确的 stub（占位实现）结果；</li>
+<li>Calendar 操作直接使用 Calendar Kit（<code>VeraCalendarSdk.ets</code>），因为它是公开能力，不需要 system-intent 签名（[D] <code>docs/architecture.html</code>，"Intents are gated by signature, the calendar is not"）。</li>
+</ul>
+<p>适配器不必沿用原生签名：它可以通过 <code>sdkContract</code> 给出自己的参数、返回类型和说明，<code>find_sdk_function</code> 展示的正是这份契约（[C] <code>VeraSdkContracts.ets:19-22</code>、<code>DeepSeekEngine.ets:272-285</code>）。相机就是当前的例子。目标名是 <code>CameraKit.PhotoOutput.capture</code>，但适配器用系统相机选择器（<code>cameraPicker.pick</code>）实现，而不是自行搭建 <code>PhotoSession</code>：在验证机上，只有 <code>PhotoOutput</code> 的会话会接受 <code>capture()</code>，但在没有预览 surface 时始终不会回调 <code>photoAvailable</code>。选择器负责取景器、快门和确认；宿主把返回的媒体 URI 复制到 <code>{filesDir}/vera/photos/</code>，再把沙箱内的 <code>file://...</code> URI 交回程序，<code>ui.Image</code> 可直接显示（[C] <code>VeraSdkBackend.ets:213-260</code>、<code>:1384-1386</code>）。<code>ohos.permission.CAMERA</code> 是 user_grant 权限，带 reason 声明，并在第一次拍照时请求（[C] <code>module.json5:69-73</code>、<code>VeraPermissions.ets:36-63</code>；[E] §8.4 的设备弹窗）。</p>
+<p><code>ui.Camera</code> 是选择器在应用内的对应物：一个真正的 ArkUI <code>XComponent</code>，由 <code>VeraCamera</code> 支撑；它在 surface 上启动带 <code>PreviewOutput</code> 的 CameraKit <code>PhotoSession</code>，随组件出现/消失而启动/停止，快门拍下一张 JPEG 后把沙箱文件 URI dispatch 给 handler（[C] <code>VeraCamera.ets</code>、<code>VeraPreview.ets</code> 的 camera 分支）。这台设备通过 <code>photoAssetAvailable</code>（而不是 <code>photoAvailable</code>）交付拍摄结果；宿主先把媒体资源复制进 <code>{filesDir}/vera/photos/</code>，再返回 URI。该组件与其他组件一样是一行目录条目，因此编译器、提示词和渲染器会一起获知它（[C] <code>VeraUiCatalog.ets:183-191</code>）。相机 need 由固定 section（<code>cameraCaptureFragment</code>）填充，而不是让模型编写，这样就不会与屏幕自己的列表或时钟冲突（[C] <code>VeraTemplates.ets:4010-4045</code>、<code>agent/AgentHole.ets</code>）。两条路径都由同一个 CAMERA 授权把关。</p>
+<p>答案会以普通 dispatch 的形式回到程序指定的 handler，内容可能是目标的 JSON、字面量 <code>"ok"</code>、<code>"declined code=N"</code>，或 <code>"error N: ..."</code>。判断成功的唯一正确方式是否定式判断（[D] <code>docs/intent-call-contract.md:90-140</code>）。</p>
+<h3 id="66-surface3d">6.6 Surface、3D 与动画</h3>
+<ul>
+<li><code>ui.Surface</code> 通过 <code>std/gfx</code> 绘制：程序返回一组 shape，<code>paintGfx</code> 负责绘制；手机端 Canvas 与宿主端 SVG 证明共用同一个绘制器（painter）（[C] <code>VeraGfx.ets</code>、<code>GfxPaint.ets</code>；[D] <code>CLAUDE.md</code> 的 "Where the pieces are" 中 VeraGfx 一行）。surface 可见时每帧运行 frame handler（帧回调）；被覆盖或因滚动离开视口时停止运行或不绘制（[D] <code>docs/agent.md:75-78</code>）。</li>
+<li><code>ui.World</code> 是 3D 场景：<code>VeraScene</code>（pose、path、event）、<code>VeraPhysics</code>（Jolt 刚体）、<code>VeraWorld3D</code>/<code>VeraWorldPlay</code>（play code P0011–P0014）（[C] <code>VeraScene.ets</code>、<code>VeraPhysics.ets</code>、<code>VeraWorldPlay.ets</code>；[D] <code>CLAUDE.md</code>）。物理在独立线程上以两阶段步进运行（<code>phys_stepper.h</code>；[D] <code>CLAUDE.md</code>）。</li>
+<li>Motion 与 transform 动画预设由宿主驱动；程序也可以用 <code>spinPeriodMs</code> 让一个 <code>ui.Path</code> 旋转（[C] <code>VeraUiCatalog.ets:167</code> 的 Path 行；<code>VeraPreview.ets:780-900</code>）。</li>
+</ul>
+<h3 id="67-widget-form">6.7 Widget 与 Form</h3>
+<p><code>form_config.json</code> 声明了两张卡片：<code>widget</code>（项目启动器，2×2/2×4/4×4）与 <code>live</code>（某个项目的实时视图）（[C] <code>entry/src/main/resources/base/profile/form_config.json</code>）。<code>VeraFormAbility</code> 实现 <code>onAddForm</code>、<code>onUpdateForm</code>、<code>onFormEvent</code> 和 <code>onRemoveForm</code>（[C] <code>formability/VeraFormAbility.ets:8-60</code>）；<code>LiveFormService</code> 负责运行卡片，只有重绘成功后才提交，并按周期刷新（[C] <code>LiveFormService.ets:8-160</code>；[D] <code>docs/live-widget-proof.md</code>）。<code>VeraLiveWidget.WidgetSession</code> 运行 <code>widget(state)</code>，按卡片预算检查（深度、文本、命令、shape、计时器），再转换成卡片绘制的普通节点（[C] <code>VeraLiveWidget.ets:17-72</code>；<code>widget/CardView.ets</code>、<code>CardModel.ets</code>）。Make widget 只写 widget，再把它拼进已保存的程序（<code>spliceWidget</code>，[C] <code>agent/AgentWidget.ets:73</code>）。</p>
+<h3 id="68">6.8 存储布局</h3>
+<p><code>ProjectStore</code> 使用 <code>{filesDir}/vera</code>（[C] <code>ProjectStore.ets:124-146</code>）：</p>
+<pre><code>{filesDir}/vera/
+  index.json                     项目列表（id、name、icon、createdAt）
+  &lt;projectId&gt;/&lt;versionId&gt;.json   版本：source、vbc2、prompt、origin、composition、metrics...
+  &lt;projectId&gt;/&lt;versionId&gt;.state.json  保存的程序状态 + stamp（原子替换）
+  settings.json                  key、base URL、model、server、flags（日志中脱敏）
+  run-log.jsonl                  每次完成的运行一条 JSON 记录
+  models/                        EmbeddingGemma（236 MB）、本地 Qwen（使用时的 ~1.9 GB）
+</code></pre>
+<p>一个 <code>Version</code> 保存源码、编译后的 VBC2、完整提示词、组合记录及其指标（[C] <code>ProjectStore.ets:35-66</code>）。应用从不记录 API 密钥（key）；界面上只会出现 <code>sk-...abcd</code> 这种形式（[C] <code>SettingsStore.ets:373-379</code>）。</p>
+<h3 id="69-chat">6.9 Chat 与其他宿主界面</h3>
+<p>应用还有第二个生成入口：Chat（<code>ChatPage</code>、<code>VeraChat</code>、<code>ChatStore</code>）。它复用同一套引擎、提示词和路由：助手的回复可以把 <code>&lt;&lt;app: ...&gt;&gt;</code> 交给 widget 构建器，后者在 chat 的本次操作上下文中调用 <code>buildScreen</code>，并把生成的程序渲染在该条聊天消息中（[C] <code>pages/ChatPage.ets:22</code>、<code>:1083</code>；[D] <code>docs/chat-widget-verification.md</code>）。Settings 页面负责服务商/模型选择器和脱敏后的密钥显示；项目库（<code>Index</code>）、项目页（<code>ProjectPage</code>）和应用页（<code>AppsPage</code>）读取同一个 <code>ProjectStore</code>。</p>
+<h3 id="610-usb">6.10 USB 网络（可选的宿主能力）</h3>
+<p><code>UsbNetAbility</code> 是一个 VPN 扩展，<code>libusbnet.so</code> 在 tun 设备与电脑上的中继之间复制 IPv4 数据包（<code>usb-net.sh</code> 加上 gnirehtet 在 127.0.0.1:31416 的中继；手机通过 <code>hdc rport</code> 以 127.0.0.1:28416 访问它）。这项能力存在的原因是手机 Wi-Fi 可能很差；它默认关闭，需要用户在应用设置中确认后才会启动（[D] <code>CLAUDE.md</code> 的 "Internet through the computer"；[C] <code>usbnetability/UsbNetAbility.ets</code>、<code>vera/UsbNet.ets</code>、<code>entry/src/main/cpp/usbnet_tunnel.h</code>）。</p>
+<hr />
+<h2 id="7">7. 原生层与验证</h2>
+<h3 id="71">7.1 原生模块</h3>
+<p>ArkTS 宿主之下有三个 C++ 模块（[C] <code>entry/src/main/cpp/CMakeLists.txt</code>）：</p>
+<ul>
+<li><code>libllama.so</code> —— 供本地生成引擎与 embedding 模型使用的 llama.cpp NAPI（[C] <code>napi_llama.cpp</code>、<code>LlamaEngine.ets</code>、<code>VeraEmbeddings.ets</code>）。</li>
+<li><code>libphys.so</code> —— 通过 NAPI 承载 Jolt Physics，为 3D world 提供刚体（[C] <code>napi_phys.cpp</code>、<code>VeraPhysics.ets</code>、<code>phys_stepper.h</code>）。</li>
+<li><code>libusbnet.so</code> —— VPN 扩展使用的 USB 隧道（§6.10）（[C] <code>napi_usbnet.cpp</code>）。</li>
+</ul>
+<p>llama.cpp 与 Jolt 的源码是可选的：缺少它们时，相应模块会退化为 stub（占位实现），应用会明确降级——embedding 检索与本地生成退回关键词检索/无模型，<code>physInit()</code> 返回 0（[C] <code>CMakeLists.txt</code>）。在本次验证的应用中，这两个模块都是 stub（§8.5）。</p>
+<h3 id="72">7.2 宿主验证</h3>
+<p><code>tools/vera-harness/source-loader.js</code> 用 TypeScript 把 <code>.ets</code> 模块转成 CommonJS，并在 Node 下加载，同时为平台 kit 提供 stub（[C] <code>source-loader.js:1-80</code>）。约七十项检查覆盖编译器、VM、UI 解码、gfx、模板、组合、agent 的 plan/choose/align/hole、实时数据、widget 和物理。针对 run-log 语义，还用一个临时测试装置（harness）抽取了 <code>GeneratePage.ets</code> 中的真实指标方法并执行；结果见 §8。</p>
+<h2 id="8">8. 真实设备上的端到端验证</h2>
+<h3 id="81">8.1 设备与运行环境</h3>
+<table>
+<thead>
+<tr>
+<th>事实</th>
+<th>值</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设备型号</td>
+<td><code>SGT-AL10</code></td>
+<td><code>[E] param get const.product.model</code></td>
+</tr>
+<tr>
+<td>系统认证</td>
+<td><code>OpenHarmony 7.0</code></td>
+<td><code>[E] param get const.ohos.version.certified</code></td>
+</tr>
+<tr>
+<td>API 级别</td>
+<td><code>26</code></td>
+<td><code>[E] param get const.ohos.apiversion</code></td>
+</tr>
+<tr>
+<td>软件版本</td>
+<td><code>SGT-AL10 7.0.0.125(SP51DEMC735E123R3P1log)</code></td>
+<td><code>[E] param get const.product.software.version</code></td>
+</tr>
+</tbody>
+</table>
+<p>运行时配置为 dashscope 的 OpenAI 兼容端点、模型 <code>deepseek-v4.1-flash-1017</code>，并开启 Jev proxy。下面的运行全部通过应用自己的 Generate 界面用 <code>uitest</code> 驱动（提示词使用英文，这也是该界面的预期输入）。</p>
+<h3 id="82-1">8.2 运行 1 —— 组合路径（没有模型手写程序）</h3>
+<p>提示词（通过 <code>uitest</code> 以英文输入）：<strong>“a packing checklist for a weekend trip”</strong>。</p>
+<p>hilog（[E]）：</p>
+<pre><code>VERA-T mark gen-start at=… chars=38
+VERA-COMPOSE sketch ms=3197
+VERA-COMPOSE ready.0 &quot;A packing checklist … -&gt; checklist {&quot;choice&quot;:&quot;checklist&quot;,&quot;confidence&quot;:1}
+VERA-COMPOSE served composed: 0 inputs, 0 values, sections checklist; content: title=filled eyebrow=default supporting=default s1_items=7
+</code></pre>
+<p>设备端 run-log 记录（<code>{filesDir}/vera/run-log.jsonl</code>，[E]）：</p>
+<pre><code class="language-json">{&quot;ts&quot;:1794966280907,&quot;prompt&quot;:&quot;a packing checklist for a weekend trip&quot;,&quot;mode&quot;:&quot;deepseek&quot;,
+ &quot;provider&quot;:&quot;DashScope&quot;,&quot;model&quot;:&quot;deepseek-v4.1-flash-1017&quot;,&quot;path&quot;:&quot;compose&quot;,&quot;compiled&quot;:true,
+ &quot;verdict&quot;:&quot;Ready in 6.6 s&quot;,&quot;elapsedMs&quot;:6589,&quot;attempts&quot;:0,&quot;modelCalls&quot;:5,
+ &quot;inputTokens&quot;:3542,&quot;cacheHitTokens&quot;:0,&quot;outputTokens&quot;:292,&quot;estimatedUsd&quot;:-1,&quot;partial&quot;:true}
+</code></pre>
+<p>随后截取的屏幕截图显示：标题 <strong>“Weekend Packing”</strong>、副标题 “Tick off what goes in the bag”、一张包含 T-shirts/Sweater/Socks/… 行的 checklist 卡片，以及 “0 of 7 done” 一行。这说明组装出的程序确实经过设备端编译器编译、由 VM 执行，并作为原生 ArkUI 绘制出来。</p>
+<p>这次运行也暴露了验证版本中预期内的能力降级：hilog 出现 <code>VERA-EMBED model unavailable: …</code>——llama.cpp 是 stub，embedding 模型下载失败，于是发现流程退回关键词检索；本次组合运行在无 embedding 的情况下仍然成功。</p>
+<h3 id="83-2">8.3 运行 2 —— 精修（模型写程序）</h3>
+<p>提示词：<strong>“change the title to Weekend Packing List”</strong>。</p>
+<p>hilog：<code>VERA-T mark gen-compiled … attempt=1</code>。run-log 记录：</p>
+<pre><code class="language-json">{&quot;ts&quot;:1794966367365,&quot;prompt&quot;:&quot;change the title to Weekend Packing List&quot;,&quot;mode&quot;:&quot;deepseek&quot;,
+ &quot;provider&quot;:&quot;DashScope&quot;,&quot;model&quot;:&quot;deepseek-v4.1-flash-1017&quot;,&quot;path&quot;:&quot;generate&quot;,&quot;compiled&quot;:true,
+ &quot;verdict&quot;:&quot;Compiled successfully on attempt 1&quot;,&quot;elapsedMs&quot;:7325,&quot;attempts&quot;:1,&quot;modelCalls&quot;:2,
+ &quot;inputTokens&quot;:16033,&quot;cacheHitTokens&quot;:0,&quot;outputTokens&quot;:1242,&quot;estimatedUsd&quot;:-1,&quot;partial&quot;:true}
+</code></pre>
+<p>截图显示同一份 checklist，标题变为 <strong>“Weekend Packing List”</strong>，并新增一张进度卡片（“Packed 0 of 7 / Left 7 still to go”）。模型精修出的程序在设备上完成编译并渲染。</p>
+<p><strong>这两条记录证明了什么</strong>（对应 PR #55 的评审 要点）：</p>
+<ul>
+<li>单次运行指标：记录 2 的 16,033 输入 token 和 7,325 ms 都是它自己的，而不是累计的 19,575 token / 13,914 ms；<code>modelCalls</code> 为 2，而不是 7；</li>
+<li>终态：判定结果（verdict）都是最终结果（<code>Ready in 6.6 s</code>、<code>Compiled successfully on attempt 1</code>），<code>path</code>/<code>compiled</code> 与实际交付的程序一致；</li>
+<li><code>modelCalls</code> 统计的是真实模型请求：组合运行为 5，精修为 2（一次结构化 selector 决策加一次模型编写），而不是 1。</li>
+</ul>
+<h3 id="84-3">8.4 运行 3 —— 上游合并之后</h3>
+<p>在合并上游 <code>main</code>（<code>6c70d37</code>，PR #56 world-3d）之后的代码树上，又运行了一次生成：<strong>“a shopping checklist”</strong>。</p>
+<p>hilog：<code>VERA-COMPOSE sketch ms=1770</code>、<code>served composed … checklist … s1_items=8</code>。记录：</p>
+<pre><code class="language-json">{&quot;ts&quot;:1794967982130,&quot;prompt&quot;:&quot;a shopping checklist&quot;,&quot;mode&quot;:&quot;deepseek&quot;,&quot;provider&quot;:&quot;DashScope&quot;,
+ &quot;model&quot;:&quot;deepseek-v4.1-flash-1017&quot;,&quot;path&quot;:&quot;compose&quot;,&quot;compiled&quot;:true,&quot;verdict&quot;:&quot;Ready in 4.9 s&quot;,
+ &quot;elapsedMs&quot;:4945,&quot;attempts&quot;:0,&quot;modelCalls&quot;:5,&quot;inputTokens&quot;:3457,&quot;cacheHitTokens&quot;:0,
+ &quot;outputTokens&quot;:185,&quot;estimatedUsd&quot;:-1,&quot;partial&quot;:true}
+</code></pre>
+<p>这也说明：本次合并的冲突解决（在保留上游 <code>host.worldGuide</code> 的同时保留 run-log 计数包装）没有扰乱已测量的流水线。</p>
+<p><strong>相机（运行 4）。</strong> 在同一台设备上另做了一次运行，提示词为 <strong>“a button that takes a photo with the camera and shows the photo”</strong>。组合路径用 <strong>11.1 秒</strong>交付了 <strong>“Camera Snap”</strong> 界面，上面只有一个 <strong>“Take a photo”</strong> 按钮（<code>modelCalls 8</code>，51,663 输入 / 731 输出 token）。点击按钮产生 <code>VERA-ACTION c_takePhoto</code> 与 <code>VERA-EFFECT sdk.call -&gt; c_onPhoto</code>。相机功能第一次尝试时（在本次运行之前、适配器还在调试阶段）弹出过 CAMERA 权限弹窗，理由为“Take a photo when a generated app asks”；授权之后，本次运行点击按钮直接打开带实时取景器的系统相机选择器，不再重复弹窗。确认拍摄后日志为 <code>VERA-CAMERA saved file://…/vera/photos/1795070860397.jpg</code>，该文件是 7,471,379 字节的 JPEG；随后的截图显示照片出现在程序的 <code>ui.Image</code> 卡片里，并带有生成的 <strong>“Take another”/“Clear”</strong> 控件。这完整验证了 SDK 适配器路径：生成的 <code>sdk.call</code> → 平台相机 UI → 沙箱照片 → VERA 渲染器。</p>
+<p>适配器里还记录了一处设备修正：如果把 <code>PickerProfile.saveUri</code> 直接指向沙箱文件，这个厂商版本会失败（<code>PickerFileWorkerService: saveImageToUri err: 13900012</code>，权限被拒绝）。因此适配器不设置 <code>saveUri</code>，而是取选择器返回的媒体 URI（选择器已授予读权限），由宿主自己复制到 <code>{filesDir}/vera/photos/</code>（[C] <code>VeraSdkBackend.ets:213-260</code>）。</p>
+<p><strong>应用内预览（运行 5）。</strong> Exam Prep 启动需求要求一个拍摄复习材料并据此建立题库的工具。加入 camera 组件和固定 camera section 后，同一提示词生成了 <strong>“Photograph — Use the live preview, then tap Capture”</strong> section。设备启动了 1440×1080 的实时预览（<code>VERA-CAMERA started 1440x1080 photo=1440x1080</code>），点击 <strong>Capture page</strong> 后得到：</p>
+<pre><code>VERA-CAMERA photo asset file://media/Photo/13/IMG_1795076917_010/IMG_20261119_162657.jpg
+VERA-CAMERA saved asset /data/storage/el2/base/haps/entry/files/vera/photos/camera-1795076817724.jpg
+VERA-CAMERAUI captured file://com.vera.probe.dyn/data/storage/el2/base/haps/entry/files/vera/photos/camera-1795076817724.jpg
+</code></pre>
+<p>文件是 1,696,832 字节的 JPEG，截图显示它出现在仍然运行的预览下方。这正是之前版本缺失的路径：生成的应用现在拥有应用内的实时相机画面，拍摄过程也不离开应用。题库本身仍需手动填写；把拍摄页面转换成问题（OCR）不属于该组件的范围。</p>
+<h3 id="85">8.5 已验证与未覆盖的内容</h3>
+<p><strong>设备上已验证：</strong> 组合路径端到端（云端计划 → Jev proxy 选择 → 设备端组装 → 设备端编译 → VM → ArkUI）；模型精修路径端到端（云端程序 → 设备端编译 → VM → ArkUI，首次尝试即成功）；设备端 run log 中的单次运行指标、终态判定（verdict）与模型调用计数；渲染器的 65 种 node kind 清单与编译器保持一致；相机 SDK 适配器路径（生成的 <code>sdk.call</code> → 系统相机选择器 → 沙箱 JPEG → <code>ui.Image</code>，运行 4）；应用内实时相机路径（<code>ui.Camera</code> → CameraKit 预览 → <code>photoAssetAvailable</code> → 沙箱 JPEG → <code>ui.Image</code>，运行 5）。</p>
+<p><strong>以下内容在本次运行中未被触发（如实说明边界）：</strong></p>
+<ul>
+<li><strong>服务端模式</strong>（没有配置 <code>veraServer</code>）。</li>
+<li><strong>本地生成</strong>——验证版本中缺少 llama.cpp 支持，因此本地生成不可用。</li>
+<li><strong>Embedding 检索</strong>——运行时 EmbeddingGemma 模型不可用（<code>VERA-EMBED model unavailable</code>），使用了关键词回退。</li>
+<li><strong>Intent 与 Calendar effect</strong>——§8.2–§8.4 的三个生成界面都没有这类控件，因此 <code>runRawIntent</code> 和 Calendar 适配器没有被调用。（相机 SDK 适配器与应用内 <code>ui.Camera</code> 预览已在上方单独验证。）</li>
+<li><strong>3D/物理</strong>——验证版本中缺少 Jolt 支持，因此物理运行在 stub 上。</li>
+<li><strong>桌面 widget</strong>——这三次生成没有添加或刷新卡片。此后在修复 <code>ets/widgets.abc</code> 打包问题后已单独验证：桌面卡片能显示项目内容（例如 每日吃药 08:00、今天没有更多课程）（[D] <code>docs/live-widget-proof.md</code>；[E]）。</li>
+<li><strong>应用重启后的状态持久化</strong>——未专门验证；其设计依据来自代码（<code>state.json</code> 的 stamp，[C] <code>ProjectStore.ets:143-171</code>）。</li>
+</ul>
+<p>这些边界不影响核心结论：本次被测路径就是应用的主路径；以占位实现（stub）降级的能力，其行为也与设计描述完全一致。</p>
+<hr />
+<h2 id="9">9. 发现、文档漂移与风险</h2>
+<ol>
+<li><strong>设计确实是“在设备上”的。</strong> 提示词在手机上组装，编译器和 VM 在手机上运行，界面是原生 ArkUI；被测路径中唯一的云端依赖是 chat-completions 模型（如果使用 TypeSafe，则还有 Jev；Jev proxy 可以把这一步也移到同一个云端模型）。这与仓库自己的描述（[D] <code>docs/architecture.html:154-179</code>）以及设备证据一致。</li>
+<li><strong>组件目录—编译器—渲染器三角是最有力的不变量。</strong> 65 个组件、65 个由目录生成的编译签名、65 个渲染器 node kind（挂载时检查）。新增一个组件就是增加一行目录条目再加一个渲染分支；编译器接口与提示词会自动跟上（[C] <code>VeraUiCatalog.ets</code>、<code>VeraCompiler.ets:1231</code>、<code>VeraPreview.ets:607-627</code>；[D] <code>CLAUDE.md</code>）。</li>
+<li><strong>文档漂移是真实存在且被明确承认的。</strong> <code>docs/vera-ui-architecture.md</code> 开头就声明它早于 <code>VeraPreview</code> 与 <code>std/intent</code>（[D] <code>docs/vera-ui-architecture.md:1-8</code>）。<code>docs/architecture.html</code> 写的是 38 种组件类型，描述的是 API 22 时代的测量；组件目录目前包含 65 个组件（[C] <code>VeraUiCatalog.ets:167</code>）。<code>README.md</code> 描述的是更早的测量产品。<code>docs/intent-call-contract.md</code> 声称字符串字面量无法转义引号，但当前词法分析器支持 <code>\n \t \\ \" \uXXXX</code>（[C] <code>VeraCompiler.ets:505-537</code>）——该文档关于 payload（负载）的建议仍然正确，词法层面的说法已经过时。<code>docs/agent.md</code>、<code>docs/std-ui.md</code> 和 <code>CLAUDE.md</code> 与代码一致；文中凡两者一致之处，以它们为准。</li>
+<li><strong>可选的原生能力会明确降级。</strong> 缺少 llama.cpp 或 Jolt 时，embedding 与本地生成不可用，3D 物理不产生刚体；应用会在状态行和日志里说明这一点。降级是刻意设计的，但一个降级后的应用仍然可能看起来“在正常工作”。</li>
+<li><strong>边界很窄，这是设计使然，也有代价。</strong> <code>std/sdk.call</code> 用带类型的 intent 参数换取了覆盖范围；编译器把这一点记录为可接受的代价（[C] <code>VeraCompiler.ets:1368-1389</code>）。Jev proxy 的校准注意事项记录在 <code>JevProxy.ets:30-35</code>。这些都是有意识的工程取舍，不是意外。</li>
+<li><strong>指标与日志的语义现在是一致的。</strong> PR #55 的修复把会话累计值与单次运行值分开，在快照前完成终态设置，并在边界处统计模型请求。§8 的设备记录就是证明；抽取真实方法执行的宿主测试装置（harness）（运行 1：3 次尝试 / 4 次模型调用 / 350 token；运行 2：1 / 1 / 100；会话累计仍为 4 / 2 / 450、模型为 “Mixed”）也在宿主侧确认了同一逻辑。</li>
+</ol>
+<hr />
+<h2 id="a">附录 A —— 关键行号索引</h2>
+<table>
+<thead>
+<tr>
+<th>主题</th>
+<th>参考</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>语言关键字</td>
+<td><code>entry/src/main/ets/vera/VeraCompiler.ets:422</code></td>
+</tr>
+<tr>
+<td>编译入口</td>
+<td><code>VeraCompiler.ets:3426</code></td>
+</tr>
+<tr>
+<td>由目录生成的编译器接口</td>
+<td><code>VeraCompiler.ets:1231</code></td>
+</tr>
+<tr>
+<td>VBC2 格式</td>
+<td><code>VeraCompiler.ets:2921-2967</code></td>
+</tr>
+<tr>
+<td>VM 类 / execute</td>
+<td><code>VeraInterpreter.ets:133</code>、<code>:163</code></td>
+</tr>
+<tr>
+<td>VM 操作码</td>
+<td><code>VeraInterpreter.ets:186-458</code></td>
+</tr>
+<tr>
+<td>UI 节点模型 / 解码</td>
+<td><code>VeraUi.ets:17</code>、<code>:1019</code></td>
+</tr>
+<tr>
+<td>Effect 队列</td>
+<td><code>VeraUi.ets:440-470</code></td>
+</tr>
+<tr>
+<td>目录</td>
+<td><code>VeraUiCatalog.ets:167</code>（组件）、<code>:84</code>（样式）、<code>:703</code>（核心）、<code>:811</code>（提示词文本）</td>
+</tr>
+<tr>
+<td>主题预设</td>
+<td><code>VeraTheme.ets:7</code></td>
+</tr>
+<tr>
+<td>图标</td>
+<td><code>VeraIcons.ets:39</code>（16 个）</td>
+</tr>
+<tr>
+<td>渲染 node kind / 漂移检查</td>
+<td><code>VeraPreview.ets:607-627</code></td>
+</tr>
+<tr>
+<td>渲染循环</td>
+<td><code>VeraPreview.ets:1092</code></td>
+</tr>
+<tr>
+<td>Dispatch</td>
+<td><code>VeraPreview.ets:2236</code></td>
+</tr>
+<tr>
+<td>Effect 执行</td>
+<td><code>VeraPreview.ets:2423</code></td>
+</tr>
+<tr>
+<td>启动</td>
+<td><code>VeraPreview.ets:680</code></td>
+</tr>
+<tr>
+<td>生成入口</td>
+<td><code>GeneratePage.ets:1188</code></td>
+</tr>
+<tr>
+<td>路由</td>
+<td><code>agent/VeraBuildRoute.ets:164</code></td>
+</tr>
+<tr>
+<td>Agent</td>
+<td><code>agent/VeraAgent.ets:133</code></td>
+</tr>
+<tr>
+<td>需求计划 / choose</td>
+<td><code>NeedsChoose.ets:341</code>、<code>:99</code>、<code>:377</code></td>
+</tr>
+<tr>
+<td>Settle/repair</td>
+<td><code>agent/AgentRepair.ets:57</code></td>
+</tr>
+<tr>
+<td>组合记录</td>
+<td><code>VeraComposition.ets:69</code>、<code>:260</code>、<code>:551</code></td>
+</tr>
+<tr>
+<td>云端引擎</td>
+<td><code>DeepSeekEngine.ets:683</code>、<code>:1199</code>、<code>:214</code></td>
+</tr>
+<tr>
+<td>本地引擎</td>
+<td><code>LlamaEngine.ets:99</code></td>
+</tr>
+<tr>
+<td>组件选择</td>
+<td><code>VeraUiSelect.ets:34</code></td>
+</tr>
+<tr>
+<td>Embedding</td>
+<td><code>VeraEmbeddings.ets:1-70</code></td>
+</tr>
+<tr>
+<td>Intent 分发</td>
+<td><code>VeraIntents.ets:65</code></td>
+</tr>
+<tr>
+<td>Intent 契约</td>
+<td><code>docs/intent-call-contract.md</code></td>
+</tr>
+<tr>
+<td>存储</td>
+<td><code>ProjectStore.ets:124-171</code></td>
+</tr>
+<tr>
+<td>Run log</td>
+<td><code>VeraRunLog.ets:15-66</code>、<code>GeneratePage.ets:523-700</code></td>
+</tr>
+<tr>
+<td>Widget</td>
+<td><code>VeraLiveWidget.ets:17-72</code>、<code>formability/VeraFormAbility.ets:8-60</code></td>
+</tr>
+<tr>
+<td>原生模块</td>
+<td><code>entry/src/main/cpp/CMakeLists.txt</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="b">附录 B —— 证据命令（本次会话）</h2>
+<pre><code class="language-bash"># 设备信息与 run log
+hdc shell &quot;param get const.product.model; param get const.ohos.version.certified; param get const.ohos.apiversion&quot;
+hdc shell &quot;cat /data/app/el2/100/base/com.vera.probe.dyn/haps/entry/files/vera/run-log.jsonl&quot;
+
+# 通过 UI 驱动生成
+hdc shell &quot;uitest uiInput inputText 660 2354 \&quot;a packing checklist for a weekend trip\&quot;&quot;
+hdc shell &quot;uitest uiInput click 1170 1597&quot;
+hdc shell snapshot_display -f /data/local/tmp/after.jpeg
+</code></pre>
+<h2 id="c">附录 C —— 证据质量说明</h2>
+<ul>
+<li>所有代码引用都在分析所用的提交上重新核对过；行号对该提交稳定，但后续编辑后可能移动。</li>
+<li>三条 run-log 记录逐字引自设备；截图是运行后的真实画面。</li>
+<li>当文档与代码不一致时，以代码为准，并在文中标注该文档已漂移。</li>
+<li>本文刻意把<strong>已验证</strong>的行为（§8）与从代码路径推断、但未在设备上触发的<strong>设计意图</strong>（服务端模式、本地模型、intent、3D、widget）区分开来。</li>
+</ul>
+      <footer>VERA Studio 架构分析 · 由 <code>docs/architecture-analysis.zh-CN.md</code> 生成 · 图表位于 <code>docs/figures/</code> · 行号以提交 <code>d6d9797</code> 为准，后续编辑可能移动。</footer>
+    </article>
+  </div>
+</div>
+</body>
+</html>

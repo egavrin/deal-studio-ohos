@@ -1,165 +1,98 @@
 /**
- * The one description of the std/intent vocabulary.
+ * Intents checked by hand on a phone: their addresses, the parameters they
+ * really read and the values those take, with the evidence in a comment on each
+ * row. find_intent_function searches them in one pool with celia's index and
+ * the phone's own registry (VeraIntentIndex.ets), ranked by similarity like the
+ * rest, and offers each as an sdk.call with its real platform keys and values.
+ * celia's or the registry's copy of an intent is left out only when a row is
+ * the same call: it fixes no parameter and defaults none, names every key the
+ * live entry declares, and its address and mode are the live registry's
+ * (VeraIntentIndex.catalogCovers). A row for one case of an intent (itemName
+ * "bluetooth", fixed or by default) and a row whose address an update has moved
+ * are offered beside the live entry, never in place of it.
  *
- * Same arrangement as VeraUiCatalog and for the same reason: the compiler's
- * module interface, the host's call to the platform, and the prose in
- * vera-skill.txt all read this table, so adding an intent is one row rather
- * than four edits that nothing cross-checks.
+ * Why a hand-made table at all: most installed intents declare no parameter
+ * contract anywhere machine-readable, the platform validates none, and a target
+ * is free to answer 0 while ignoring what it was sent. celia's tool catalogue
+ * mostly describes calls to the assistant's own dispatch service, not to the
+ * app, so its keys are leads rather than contracts (StartNavigate: celia writes
+ * dstLoaction, Petal Maps reads dstLocation). What a row says here was watched
+ * working (IntentProbe.ets).
  *
- * It also settles a question the intent framework makes unavoidable. On a real
- * device roughly 95% of installed intents declare no parameter contract
- * anywhere machine-readable, so an agent that fills the gap from imagination
- * writes plausible code that fails at runtime. Here the contract lives in this
- * table, taken from the standard-intent catalogue, and the generated program
- * only picks values. It cannot name a parameter, because it never sees one:
- * `platformName` and `valueMap` keep the platform's own spelling -- and its
- * Chinese literals -- on this side of the bridge.
+ * More rows can come from {filesDir}/vera/intent-catalog.json on one phone
+ * (VeraCatalogFile.ets), never from this repository.
  *
- * Pure data. Carries kinds as strings rather than compiler types, so it does
- * not import the compiler and there is no cycle.
+ * Pure data, so it imports nothing.
  */
 
 export class IntentParam {
-  /** Field name in the record the program writes. */
+  /** Program-level name of the field; only the row uses it. */
   name: string
   /** 'string' | 'int' */
   kind: string
+  /** Key this field becomes in insightIntentParam; a dotted key nests (VeraIntents.ets). */
+  platformName: string
   /** Closed set of accepted values; empty when unconstrained. */
   values: string[]
-  /** Key this field becomes in insightIntentParam. */
-  platformName: string
-  /** Value translation on the way out; empty map means identity. */
+  /** Value translation on the way out ("work" -> the platform's own literal); empty map means identity. */
   valueMap: Map<string, string>
-  /** One line for the prompt. */
-  summary: string
   /**
-   * Sent when the program leaves this field empty.
-   *
-   * An empty string means "omit", which is how a language with no optional
-   * record fields spells an optional parameter -- but some parameters are
-   * optional to the program and mandatory to the target. GetSettingSeekBar
-   * wants an itemName whether or not the person named a kind of volume, so the
-   * row carries the sensible one and the program may honestly write "".
-   *
-   * Empty here keeps the old behaviour: an empty field is not sent.
+   * What to send when the program has nothing better: a field the target needs even then (GetSettingSeekBar answers
+   * 10010003 without an itemName). Written into the suggested call; '' when the field may be left out.
    */
   defaultValue: string
   constructor(name: string, kind: string, platformName: string, values: string[] = [],
-      valueMap: Map<string, string> = new Map<string, string>(), summary: string = '',
-      defaultValue: string = '') {
+      valueMap: Map<string, string> = new Map<string, string>(), defaultValue: string = '') {
     this.name = name; this.kind = kind; this.platformName = platformName
-    this.values = values; this.valueMap = valueMap; this.summary = summary
-    this.defaultValue = defaultValue
+    this.values = values; this.valueMap = valueMap; this.defaultValue = defaultValue
   }
 }
 
 export class IntentSpec {
-  /** Name in the language: intent.<name> */
+  /** An internal name for the row; never shown to the model. */
   name: string
-  /** Name of the generated parameter class: intent.<paramsClass> */
-  paramsClass: string
   /** Where the intent lives, read from the device -- never guessed. */
   bundle: string
   moduleName: string
   ability: string
-  /** The platform's own intent name. */
+  /** The platform's own intent name; '' for a 'launch' row. */
   intentName: string
   params: IntentParam[]
+  /** What it does, in plain words: what find_intent_function embeds and shows. */
   summary: string
   /**
-   * How the contract was established, in the vocabulary of the caller
-   * workflow: 'catalog' -- the standard-intent specification; 'probed' -- the
-   * target answered; 'schema' -- the device record declared it.
+   * How the contract was established: 'catalog' -- the standard-intent
+   * specification; 'probed' -- the target answered and did it; 'schema' -- the
+   * device record declared it; 'ignored' -- the target answers 0 and does not
+   * act on what it was sent, so the row is never offered (ignoredIntent).
    */
   tier: string
   /**
-   * 'foreground' or 'background'.
-   *
-   * Not a preference -- the target declares which modes it supports and asking
-   * for one it does not is an error. Within what it supports, the choice is
-   * about whether the person should be looking at that app: navigation is
-   * useless off-screen, music is worse on it, because coming to the front tears
-   * the calling app away for something the user only wanted to hear.
-   *
-   * Background dispatch goes through the Call mechanism rather than starting a
-   * page, and needs ohos.permission.ABILITY_BACKGROUND_COMMUNICATION.
+   * 'foreground' or 'background': the target declares which it supports, and
+   * within that the choice is whether the person should be looking at the app
+   * (navigation yes, music no).
    */
   mode: string
   /**
-   * How the target is reached: 'intent' through insightIntentDriver, or
-   * 'launch' by simply starting its ability.
-   *
-   * Launching is the honest answer when a target has nothing to be told. The
-   * calendar app's ViewCalendarEvent declares no parameters and refuses an
-   * empty payload with its own code 10020012, so there is a contract there that
-   * cannot be guessed -- while "open the calendar" needs no contract at all.
-   * startAbility is public API and needs no system signature.
+   * 'intent' through insightIntentDriver, or 'launch' by starting the ability
+   * with nothing to tell it -- the honest answer when a target has nothing to be
+   * told (the calendar's ViewCalendarEvent refuses an empty payload with 10020012).
    */
   via: string
   /**
-   * Platform parameters this row always sends, which the program never writes
-   * and the model never sees.
-   *
-   * The device has no "turn Bluetooth on" intent. It has one SetSettingSwitch
-   * in the settings app, and itemName says which switch: bluetooth,
-   * personal_hotspot, battery_saving_mode. Holding itemName here is what turns
-   * one generic intent into several named functions a model can choose between
-   * without inventing a platform string -- and inventing one is exactly the
-   * failure this catalogue exists to prevent, because the platform does not
-   * validate parameters and an unknown itemName fails silently.
-   *
-   * Keyed by platform name, like platformName on a parameter, so a dotted key
-   * nests the same way.
+   * Platform parameters this row always sends, keyed by platform name, which
+   * the model never has to invent: one SetSettingSwitch becomes "turn Bluetooth
+   * on" by itemName "bluetooth", and an unknown itemName fails silently.
    */
   fixed: Map<string, string>
-  /**
-   * What calling this row does to the phone: 'read', 'navigate', 'act' or
-   * 'critical'.
-   *
-   * Recorded when the row is added, while the contract and the probe are in
-   * front of whoever adds it. Nothing enforces it yet -- the confirmation
-   * dialog is the next step -- so for now safety comes from which rows are
-   * admitted at all. A row is never given a milder class than its verb and its
-   * target suggest.
-   */
-  risk: string
-  /** One word, used to pick the rows a request needs: maps, calendar, clock... */
-  domain: string
-  /** The line a person reads in the confirmation dialog: "Turn Bluetooth on". */
-  titleForUser: string
-  /** The target's versionCode when the row was last probed; '' when unknown. */
-  verifiedVersion: string
-  /**
-   * The one field of the target's answer the program is given, by platform name.
-   *
-   * A reading intent is pointless unless its answer comes back, and the answer
-   * arrives as an object: GetSettingSeekBar replies
-   * {"itemName":"media_volume","seekBarValue":32,"targetValue":32}. The language
-   * cannot take an object apart -- there is no JSON in it and no way to add one
-   * -- so the row names the field that matters and the host hands over that
-   * value alone, as a string. Empty means the handler gets 'ok', as before.
-   */
-  resultField: string
-  /**
-   * Platform answer -> the word the program uses, the reverse of valueMap.
-   *
-   * Without it a reading row would leak the platform's own spelling back into
-   * the program: bluetooth answers switchFlag 0 for ON, and a generated program
-   * comparing against "0" would be writing platform values in all but name.
-   */
-  resultMap: Map<string, string>
-  constructor(name: string, paramsClass: string, bundle: string, moduleName: string,
+  constructor(name: string, bundle: string, moduleName: string,
       ability: string, intentName: string, params: IntentParam[], summary: string,
       tier: string, mode: string, via: string = 'intent',
-      fixed: Map<string, string> = new Map<string, string>(), risk: string = '',
-      domain: string = '', titleForUser: string = '', verifiedVersion: string = '',
-      resultField: string = '', resultMap: Map<string, string> = new Map<string, string>()) {
-    this.name = name; this.paramsClass = paramsClass; this.bundle = bundle
+      fixed: Map<string, string> = new Map<string, string>()) {
+    this.name = name; this.bundle = bundle
     this.moduleName = moduleName; this.ability = ability; this.intentName = intentName
     this.params = params; this.summary = summary; this.tier = tier; this.mode = mode
-    this.via = via; this.fixed = fixed; this.risk = risk; this.domain = domain
-    this.titleForUser = titleForUser; this.verifiedVersion = verifiedVersion
-    this.resultField = resultField; this.resultMap = resultMap
+    this.via = via; this.fixed = fixed
   }
 }
 
@@ -186,7 +119,9 @@ const DESTINATIONS: Map<string, string> = new Map<string, string>([
  * phone: on one test phone it gave 33 decorator intents and none of the
  * profile intents, Petal Maps' StartNavigate among them, so every navigation
  * search came back empty and the navigation widgets stopped working. A row here
- * is typed and was checked on a device; it ranks first when it fits.
+ * is typed and was checked on a device; it is offered in place of celia's or
+ * the registry's copy of the same intent when it is the same call at the same
+ * live address (see the top of this file).
  */
 export const INTENT_CATALOG: IntentSpec[] = [
   // Contract: the standard-intent catalogue (sceneType is a closed set there);
@@ -197,12 +132,12 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // and the bundle is installed here (`bm dump -n com.huawei.hmsapp.music`).
   // Background, because it supports it: nobody asking for driving music wants
   // the music app to take over the screen.
-  new IntentSpec('playMusicList', 'MusicParams',
+  new IntentSpec('playMusicList',
     'com.huawei.hmsapp.music', 'phone', 'MainAbility', 'PlayMusicList',
     [new IntentParam('scene', 'string', 'sceneType', MUSIC_SCENES,
-      new Map<string, string>(), 'which moment of the day the music is for')],
+      new Map<string, string>())],
     'puts on a playlist chosen for a moment of the day', 'catalog', 'background', 'intent',
-    new Map<string, string>(), 'act', 'music', 'Play music', ''),
+    new Map<string, string>()),
 
   // Contract: the standard-intent catalogue. Parameters are all optional there,
   // so the record carries the two that need no coordinates -- a destination by
@@ -214,15 +149,14 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // route the driver cannot see is no route. com.amap.hmapp declares the same
   // intent on entry/EntryAbility and is installed too, so a second row pointing
   // there is a one-line change if the Huawei one refuses.
-  new IntentSpec('startNavigate', 'NavigateParams',
+  new IntentSpec('startNavigate',
     'com.huawei.hmos.maps.app', 'entry', 'EntryAbility', 'StartNavigate',
     [new IntentParam('destination', 'string', 'dstLocationType', ['home', 'work'],
-      DESTINATIONS, 'where to go'),
+      DESTINATIONS),
      new IntentParam('traffic', 'string', 'trafficType',
-      ['Drive', 'Walk', 'Cycle', 'Bus', 'Subway'], new Map<string, string>(),
-      'how to travel')],
+      ['Drive', 'Walk', 'Cycle', 'Bus', 'Subway'], new Map<string, string>())],
     'starts navigation to a named place', 'catalog', 'foreground', 'intent',
-    new Map<string, string>(), 'navigate', 'maps', 'Start navigation', ''),
+    new Map<string, string>()),
 
   // The same intent as startNavigate, aimed at a place instead of at "home".
   //
@@ -253,14 +187,14 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // Worth keeping straight: the map app ignoring `query` was about that one
   // intent, not about the app. Given parameters it understands, it acts on
   // them.
-  new IntentSpec('navigateTo', 'NavigateToParams',
+  new IntentSpec('navigateTo',
     'com.huawei.hmos.maps.app', 'entry', 'EntryAbility', 'StartNavigate',
     [new IntentParam('place', 'string', 'dstLocation.locationName', [],
-      new Map<string, string>(), 'name of the place to go to'),
+      new Map<string, string>()),
      new IntentParam('latitude', 'string', 'dstLocation.latitude', [],
-      new Map<string, string>(), 'latitude, or "" to leave it out'),
+      new Map<string, string>()),
      new IntentParam('longitude', 'string', 'dstLocation.longitude', [],
-      new Map<string, string>(), 'longitude, or "" to leave it out'),
+      new Map<string, string>()),
      // Where the journey starts. Leave all three empty and the map uses wherever
      // the phone is, which is right for one-off navigation and wrong for a
      // planned day: the second leg starts where the first one ended, not where
@@ -289,16 +223,15 @@ export const INTENT_CATALOG: IntentSpec[] = [
      // the day it describes stays correct even when the map redraws the first
      // leg from wherever the phone happens to be.
      new IntentParam('fromPlace', 'string', 'srcLocation.locationName', [],
-      new Map<string, string>(), 'name of the place to start from, or "" for where the phone is'),
+      new Map<string, string>()),
      new IntentParam('fromLatitude', 'string', 'srcLocation.latitude', [],
-      new Map<string, string>(), 'latitude of the starting place, or ""'),
+      new Map<string, string>()),
      new IntentParam('fromLongitude', 'string', 'srcLocation.longitude', [],
-      new Map<string, string>(), 'longitude of the starting place, or ""'),
+      new Map<string, string>()),
      new IntentParam('traffic', 'string', 'trafficType',
-      ['Drive', 'Walk', 'Cycle', 'Bus', 'Subway'], new Map<string, string>(),
-      'how to travel')],
+      ['Drive', 'Walk', 'Cycle', 'Bus', 'Subway'], new Map<string, string>())],
     'starts navigation between two places given by name and coordinates', 'probed', 'foreground',
-    'intent', new Map<string, string>(), 'navigate', 'maps', 'Start navigation', ''),
+    'intent', new Map<string, string>()),
 
   // Opens one section of the music app.
   //
@@ -310,15 +243,14 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // localSongs is the one that matters here -- music already on the phone, no
   // account and no network. The rest of the declared set is kept because a row
   // costs nothing and the values are the device's own.
-  new IntentSpec('openMusicPage', 'MusicPageParams',
+  new IntentSpec('openMusicPage',
     'com.huawei.hmsapp.music', 'phone', 'MainAbility', 'JumpFunctionPage',
     [new IntentParam('page', 'string', 'pageId',
       ['localSongs', 'recentPlay', 'favoriteSongs', 'privateFM', 'heartBeat',
        'daily30', 'hotSongs', 'newSongs', 'ringTone'],
-      new Map<string, string>(),
-      'which section: localSongs is music already on the phone')],
+      new Map<string, string>())],
     'opens a section of the music app', 'schema', 'foreground', 'intent',
-    new Map<string, string>(), 'navigate', 'music', 'Open the music app', ''),
+    new Map<string, string>()),
 
   // Opens the phone's Calendar app -- by launching it, not through an intent.
   //
@@ -327,10 +259,10 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // standard intent name, so whatever it wants cannot be established without
   // guessing. "Open the calendar" needs nothing said, so the row launches the
   // ability directly: public API, no system signature, no contract to get wrong.
-  new IntentSpec('openCalendar', 'CalendarViewParams',
+  new IntentSpec('openCalendar',
     'com.huawei.hmos.calendar', 'phone', 'MainAbility', '',
     [], 'opens the phone\'s calendar app', 'probed', 'foreground', 'launch',
-    new Map<string, string>(), 'navigate', 'calendar', 'Open the calendar', ''),
+    new Map<string, string>()),
 
   // The one target here that needs no account, which is why it exists.
   //
@@ -356,12 +288,11 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // does honour it (see searchInMusic below), so the key is right and this
   // implementation is the problem. Kept as a row because the failure is worth
   // having on record, not because it is useful.
-  new IntentSpec('searchOnMap', 'MapSearchParams',
+  new IntentSpec('searchOnMap',
     'com.huawei.hmos.maps.app', 'entry', 'EntryAbility', 'ViewSearchPageLocal',
-    [new IntentParam('query', 'string', 'query', [], new Map<string, string>(),
-      'what to look for')],
+    [new IntentParam('query', 'string', 'query', [], new Map<string, string>())],
     'opens the map search page for a place', 'ignored', 'foreground', 'intent',
-    new Map<string, string>(), 'navigate', 'maps', 'Search the map', ''),
+    new Map<string, string>()),
 
   // The same standard intent, implemented by a second app -- which is the point
   // of the row, because it is the only way left to find out whether `query` is
@@ -386,73 +317,13 @@ export const INTENT_CATALOG: IntentSpec[] = [
   // Which is the standing warning about this tier made concrete: a result code
   // is chosen by the target's developer, so a zero is the target talking, not
   // proof that the call did anything.
-  new IntentSpec('searchInMusic', 'MusicSearchParams',
+  new IntentSpec('searchInMusic',
     'com.huawei.hmsapp.music', 'phone', 'MainAbility', 'ViewSearchPageLocal',
-    [new IntentParam('query', 'string', 'query', [], new Map<string, string>(),
-      'what to look for')],
+    [new IntentParam('query', 'string', 'query', [], new Map<string, string>())],
     'opens the music search page for a song or artist', 'catalog', 'foreground', 'intent',
-    new Map<string, string>(), 'navigate', 'music', 'Search music', ''),
+    new Map<string, string>()),
 
 ]
-
-/** The spec behind intent.<name>, or null when there is none. */
-export function intentByName(name: string): IntentSpec | null {
-  for (let spec of INTENT_CATALOG) { if (spec.name === name) { return spec } }
-  return null
-}
-
-/** Accepted values for one field of one intent's record; empty if unconstrained. */
-export function intentValuesFor(intentFunction: string, field: string): string[] {
-  let spec = intentByName(intentFunction)
-  if (spec === null) { return [] }
-  for (let p of spec!.params) { if (p.name === field) { return p.values } }
-  return []
-}
-
-/** Every domain the catalogue uses, in the order the rows were written. */
-export function intentDomains(): string[] {
-  let seen: string[] = []
-  for (let spec of INTENT_CATALOG) {
-    if (spec.domain.length === 0) { continue }
-    if (seen.indexOf(spec.domain) < 0) { seen.push(spec.domain) }
-  }
-  return seen
-}
-
-/**
- * The intent section of the model's prompt, generated so it cannot drift from
- * what the compiler accepts and the host sends.
- *
- * With a list of domains, only those rows are described. That is how the
- * catalogue stays affordable as it grows: a request about a day out has no use
- * for sixty rows about phone settings, and every row costs about 185 characters
- * of a prompt that is 20 KB before any of them.
- *
- * An empty list means all of them, which is also what the caller falls back to
- * whenever the selection step cannot answer. Erring wide is deliberate: an
- * extra row wastes prompt, a missing one silently removes a feature from the
- * generated app, and the person cannot see which happened.
- *
- * A row with no domain is always described: it has not been sorted yet, and
- * dropping it would hide it for no reason anyone could act on.
- */
-export function describeIntentsForPrompt(domains: string[] = []): string {
-  let lines: string[] = []
-  for (let spec of INTENT_CATALOG) {
-    if (domains.length > 0 && spec.domain.length > 0 && domains.indexOf(spec.domain) < 0) {
-      continue
-    }
-    if (spec.tier === 'ignored') { continue }
-    let fields: string[] = []
-    for (let p of spec.params) { fields.push(p.name) }
-    lines.push('  intent.' + spec.name + '({ ' + fields.join(', ') + ' }, result)  -- ' + spec.summary)
-    for (let p of spec.params) {
-      let allowed = p.values.length > 0 ? p.values.join(' ') : 'any ' + p.kind
-      lines.push('      ' + p.name + ': ' + allowed)
-    }
-  }
-  return lines.join('\n')
-}
 
 /**
  * Apps that answer a call from this app and then do nothing, so offering them only makes widgets that fail
@@ -462,7 +333,6 @@ export function describeIntentsForPrompt(domains: string[] = []): string {
  */
 const UNREACHABLE_BUNDLES: string[] = ['com.huawei.hmos.clock']
 
-/** Whether `target` (bundle, or bundle/module/ability[/IntentName]) is one of those apps. */
 /**
  * Whether `bundle`/`intentName` is a target known to answer "ok" and do nothing it was asked: tier 'ignored'
  * in the catalogue above. It is never offered to the model, from the catalogue, the device's own descriptions or
@@ -475,6 +345,7 @@ export function ignoredIntent(bundle: string, intentName: string): boolean {
   return false
 }
 
+/** Whether `target` (bundle, or bundle/module/ability[/IntentName]) is one of those apps. */
 export function unreachableTarget(target: string): boolean {
   return UNREACHABLE_BUNDLES.indexOf(target.split('/')[0].trim()) >= 0
 }

@@ -1,0 +1,57 @@
+{
+  "sources": {
+    "corpus-v3-train.jsonl.gz": {
+      "original": "corpus-v3-train.jsonl",
+      "sha256": "4a489dea7e7e98d4430225bbcc34c040744789587ced700584a5a716d1cba465"
+    },
+    "cycle3-train.jsonl.gz": {
+      "original": "mmbert-small-v1/half-q4/cycle3/train.jsonl",
+      "sha256": "359dc574cc52930bafc3d6c4b7f8f7223208c334be1b49a84bb899d556c0a3e0"
+    },
+    "corpus-v3-calibration.jsonl.gz": {
+      "original": "corpus-v3-calibration.jsonl",
+      "sha256": "e867b610160bc2cc1771c4f030523c9373da78544968bfe22a2b562aef8f02c0"
+    },
+    "cycle3-calibration.jsonl.gz": {
+      "original": "mmbert-small-v1/half-q4/cycle3/calibration.jsonl",
+      "sha256": "fe4df7011bd2fd33034fc93bee5fe93a95c01b84d9cfee92aeed4f3059a94661"
+    },
+    "corpus-v3-test.jsonl.gz": {
+      "original": "corpus-v3-test.jsonl",
+      "sha256": "8d9bd4c51d07d1d966db338e16a180fd40e452d298143e402a2fd2100841230f"
+    },
+    "requests.json": {
+      "original": "mmbert-small-v1/perf-7/requests.json",
+      "sha256": "3abe1815fd636235965483e476d9af6d777a81c919fad3f31c78f79dcbf5c621"
+    }
+  },
+  "splits": {
+    "fit.jsonl": {
+      "requests": 3090,
+      "labeled_decisions": 15399,
+      "sha256": "0779bf31ac146bea39b03646c8b717cad54c4d228613a3a6a11577dfa54fb744"
+    },
+    "selection1.jsonl": {
+      "requests": 645,
+      "labeled_decisions": 2745,
+      "sha256": "b569cac6110710d42ef8a99df623eb1d982448badb3e822496a1330e3c48ae50"
+    },
+    "selection2.jsonl": {
+      "requests": 69,
+      "labeled_decisions": 354,
+      "sha256": "31b031bf7806450c2aaaf76a23d7797b7e577321fb98063c527e9644f4ac5d32"
+    },
+    "test.jsonl": {
+      "requests": 702,
+      "labeled_decisions": 3084,
+      "sha256": "8d9bd4c51d07d1d966db338e16a180fd40e452d298143e402a2fd2100841230f"
+    }
+  },
+  "fit_explicit_noul": 297,
+  "benchmark": {
+    "requests": 7,
+    "questions": 22,
+    "request_sha256": "64a420c4b4f334c52a9f7ffa5531ad4462798ac12b5bd5510723fa3b3d482d9c",
+    "saved_jev_sha256": "2b403c97e840b6e59d0e588a9cbbdccf8085341ff994768ef4c78b29067651ee"
+  }
+}

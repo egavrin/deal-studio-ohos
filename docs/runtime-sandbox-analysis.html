@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERA Studio — Runtime Sandbox Analysis</title>
+<meta name="description" content="A read-only security and resource-control review of the runtime sandbox for generated VBC2 programs in VERA Studio.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#F4F6F3; --surface:#FFFFFF; --ink:#14181C; --muted:#5B6670;
+  --line:#D9E0D9; --signal:#0E6E63; --fill:#ECF1EC; --warn:#8F5A13;
+  --display:Archivo,"Helvetica Neue",Arial,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light dark;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0F1419; --surface:#161D24; --ink:#E4EAE6; --muted:#94A1A8;
+    --line:#263139; --signal:#45C3B7; --fill:#1B242C; --warn:#D9A441;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0; background:var(--paper); color:var(--ink);
+  font-family:var(--body); font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased}
+a{color:var(--signal); text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{border-bottom:1px solid var(--line); background:var(--surface);
+  padding:14px 24px; display:flex; gap:18px; align-items:baseline; flex-wrap:wrap;
+  position:sticky; top:0; z-index:10}
+.topbar .brand{font-family:var(--display); font-weight:700; letter-spacing:-.01em}
+.topbar .meta{font-family:var(--mono); font-size:11px; color:var(--muted); letter-spacing:.04em}
+.wrap{max-width:1400px; margin:0 auto; padding:40px 24px 96px}
+header.page{display:flex; flex-direction:column; gap:12px; margin-bottom:40px}
+.eyebrow{font-family:var(--mono); font-size:12px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--signal)}
+header.page h1{font-family:var(--display); font-weight:700; font-size:clamp(30px,4.4vw,44px);
+  line-height:1.08; letter-spacing:-.02em; margin:0; text-wrap:balance}
+header.page .meta{color:var(--muted); font-size:14px; max-width:78ch}
+header.page .meta code{font-size:.92em}
+.layout{display:grid; grid-template-columns:230px minmax(0,1fr); gap:40px}
+nav.toc{position:sticky; top:76px; align-self:start; max-height:calc(100vh - 96px);
+  overflow:auto; font-size:13px; line-height:1.45; border-left:1px solid var(--line); padding-left:18px}
+nav.toc .toc-label{font-family:var(--mono); font-size:10px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--muted); margin-bottom:10px}
+nav.toc ul{list-style:none; margin:0; padding:0}
+nav.toc ul ul{margin:2px 0 8px 12px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted)}
+nav.toc a:hover{color:var(--ink); text-decoration:none}
+article{min-width:0; max-width:none}
+article p,article ul,article ol,article blockquote{max-width:88ch}
+article h1,article h2,article h3,article h4{font-family:var(--display);
+  letter-spacing:-.01em; line-height:1.18; text-wrap:balance; scroll-margin-top:88px}
+article h2{font-size:26px; margin:52px 0 16px; padding-top:18px; border-top:1px solid var(--line)}
+article h3{font-size:19px; margin:32px 0 10px}
+article h4{font-size:16px; margin:24px 0 8px}
+article p{margin:0 0 13px}
+article ul,article ol{margin:0 0 14px; padding-left:24px}
+article li{margin:4px 0}
+article li>ul,article li>ol{margin:4px 0}
+article hr{border:0; border-top:1px solid var(--line); margin:40px 0}
+article blockquote{margin:0 0 14px; padding:10px 16px; border-left:3px solid var(--signal);
+  background:var(--fill); color:var(--muted)}
+code{font-family:var(--mono); font-size:.89em; background:var(--fill); padding:1px 5px;
+  border-radius:3px; overflow-wrap:anywhere}
+pre{background:var(--surface); border:1px solid var(--line); padding:14px 16px;
+  overflow:auto; margin:0 0 16px; line-height:1.5}
+pre code{background:none; padding:0; font-size:12.5px; white-space:pre}
+table{border-collapse:collapse; width:100%; margin:0 0 18px; font-size:14px;
+  display:block; overflow-x:auto}
+thead th{background:var(--fill); text-align:left}
+th,td{border:1px solid var(--line); padding:7px 10px; vertical-align:top}
+tbody tr:nth-child(even){background:color-mix(in srgb, var(--fill) 45%, transparent)}
+article table code{font-size:.86em}
+footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--line);
+  color:var(--muted); font-size:12.5px}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr; gap:24px}
+  nav.toc{position:static; max-height:none; border-left:0; border-top:1px solid var(--line);
+    border-bottom:1px solid var(--line); padding:12px 0}
+  .wrap{padding:24px 16px 64px}
+}
+@media print{
+  .topbar,nav.toc{display:none}
+  body{background:#fff; color:#000; font-size:10.5pt}
+  .wrap{max-width:none; padding:0}
+  .layout{display:block}
+  article{max-width:none}
+  a{color:#000}
+  pre,table{break-inside:avoid}
+  article h2{break-after:avoid}
+}
+
+figure.fig{margin:26px 0 32px}
+figure.fig .fig-frame{background:#F4F6F3; border:1px solid var(--line); padding:12px; overflow-x:auto}
+figure.fig svg{max-width:100%; height:auto; display:block; margin:0 auto}
+figure.fig figcaption{margin-top:9px; font-size:13px; color:var(--muted); line-height:1.5; max-width:88ch}
+figure.fig .fig-open{font-family:var(--mono); font-size:11px; white-space:nowrap; margin-left:6px}
+@media print{ figure.fig{break-inside:avoid} }
+</style>
+</head>
+<body>
+<div class="topbar"><span class="brand">VERA Studio · runtime sandbox</span><span class="meta">current tree · 2026-11-19 · read-only audit</span></div>
+<div class="wrap">
+  <header class="page">
+    <div class="eyebrow">VERA · generated-code runtime</div>
+    <h1>VERA Studio — Runtime Sandbox Analysis</h1>
+    <p class="meta">A read-only review of the VM, host-effect path, compiler checks, permission manifest, SDK adapter surface, renderer budgets and generation-time checks. Read-only · 2026-11-19 · Source: <a href="runtime-sandbox-analysis.md"><code>docs/runtime-sandbox-analysis.md</code></a>.</p>
+  </header>
+  <div class="layout">
+    <nav class="toc" aria-label="Contents"><div class="toc-label">Contents</div><div class="toc">
+<ul>
+<li><a href="#executive-summary">Executive summary</a></li>
+<li><a href="#1-how-the-sandbox-is-constructed">1. How the sandbox is constructed</a><ul>
+<li><a href="#11-the-vm-boundary">1.1 The VM boundary</a></li>
+<li><a href="#12-effects-are-data-not-synchronous-platform-calls">1.2 Effects are data, not synchronous platform calls</a></li>
+<li><a href="#13-compile-time-checks">1.3 Compile-time checks</a></li>
+</ul>
+</li>
+<li><a href="#2-permission-model">2. Permission model</a><ul>
+<li><a href="#21-the-host-is-the-security-principal">2.1 The host is the security principal</a></li>
+<li><a href="#22-consent-infrastructure-exists-but-is-disabled">2.2 Consent infrastructure exists but is disabled</a></li>
+<li><a href="#23-per-adapter-permission-checks-are-partial">2.3 Per-adapter permission checks are partial</a></li>
+</ul>
+</li>
+<li><a href="#3-capability-surface">3. Capability surface</a><ul>
+<li><a href="#31-530-adapters-mechanically-selected">3.1 530 adapters, mechanically selected</a></li>
+<li><a href="#32-examples-of-high-risk-reachable-adapters">3.2 Examples of high-risk reachable adapters</a></li>
+<li><a href="#33-intent-targets-are-not-allowlisted">3.3 Intent targets are not allowlisted</a></li>
+<li><a href="#34-dynamic-targets-bypass-the-literal-only-check">3.4 Dynamic targets bypass the literal-only check</a></li>
+<li><a href="#35-network-side-channels-outside-the-effect-layer">3.5 Network side channels outside the effect layer</a></li>
+</ul>
+</li>
+<li><a href="#4-resource-controls">4. Resource controls</a><ul>
+<li><a href="#41-vm-and-value-limits">4.1 VM and value limits</a></li>
+<li><a href="#42-drawing-and-world-limits">4.2 Drawing and world limits</a></li>
+<li><a href="#43-cardwidget-limits">4.3 Card/widget limits</a></li>
+<li><a href="#44-generation-time-checks-are-not-runtime-enforcement">4.4 Generation-time checks are not runtime enforcement</a></li>
+<li><a href="#45-the-app-renderer-has-no-widget-equivalent-caps">4.5 The app renderer has no widget-equivalent caps</a></li>
+<li><a href="#46-storage-growth">4.6 Storage growth</a></li>
+</ul>
+</li>
+<li><a href="#5-effect-and-network-resource-controls">5. Effect and network resource controls</a></li>
+<li><a href="#6-findings-by-severity">6. Findings by severity</a><ul>
+<li><a href="#critical">Critical</a></li>
+<li><a href="#high">High</a></li>
+<li><a href="#medium">Medium</a></li>
+<li><a href="#low-defense-in-depth">Low / defense-in-depth</a></li>
+</ul>
+</li>
+<li><a href="#7-what-is-already-good">7. What is already good</a></li>
+<li><a href="#8-recommendations-in-priority-order">8. Recommendations, in priority order</a></li>
+<li><a href="#appendix-key-files">Appendix — key files</a></li>
+</ul>
+</div>
+</nav>
+    <article>
+<h2 id="executive-summary">Executive summary</h2>
+<p>The generated program runs inside a <strong>genuine language-level sandbox</strong>, but not inside an OS-level sandbox.</p>
+<ul>
+<li><strong>Strong:</strong> the VM has no native handles, no file/socket API and no reflection. It produces data values and, from handlers only, queues <code>std/sdk.call</code> effects. The host is the only code that crosses into the platform.</li>
+<li><strong>Weak:</strong> the host is one system-signed app. Generated programs inherit its UID and permissions. The SDK adapter table contains <strong>530 entries</strong>, including destructive system operations, and the per-call consent control is <strong>currently disabled</strong>. Intent targets are checked for shape, not allowlisted. Compile-time target checks do not cover dynamically built targets.</li>
+<li><strong>Resource controls exist</strong>, but most are generation-time gates or per-execute traps, not a runtime CPU/memory/effect quota. The app renderer has no node/timer/surface cap equivalent to the widget renderer's.</li>
+</ul>
+<p>In short: <strong>the VM is a good containment boundary against accidental code behavior; it is not yet a security boundary against a hostile generated program.</strong></p>
+<hr />
+<h2 id="1-how-the-sandbox-is-constructed">1. How the sandbox is constructed</h2>
+<h3 id="11-the-vm-boundary">1.1 The VM boundary</h3>
+<p><code>VirtualMachine</code> (<code>entry/src/main/ets/vera/VeraInterpreter.ets</code>) executes a closed instruction set over plain value classes (<code>VeraNumberValue</code>, <code>VeraStringValue</code>, <code>VeraArrayValue</code>, <code>VeraObjectValue</code>, closures). It has no file descriptor, socket, ArkUI object or native pointer.</p>
+<p>The only external call path is <code>HostEnvironment.invoke</code>.</p>
+<p><code>UiHostEnvironment</code> (<code>entry/src/main/ets/vera/VeraUi.ets:473-1018</code>) exposes only:</p>
+<ul>
+<li><code>std/time</code>, <code>std/math</code>, <code>std/strings</code></li>
+<li><code>std/gfx</code>, <code>std/scene</code></li>
+<li><code>std/ui</code> constructors</li>
+<li><code>std/sdk.call</code></li>
+</ul>
+<p>An unknown module or function traps with <code>R0015</code>. A crafted VBC2 can name a module/function through <code>load-external</code>, but the host still has to recognize it; there is no generic reflection path.</p>
+<h3 id="12-effects-are-data-not-synchronous-platform-calls">1.2 Effects are data, not synchronous platform calls</h3>
+<p><code>std/sdk.call</code> does not execute inside the VM. It records a <code>HostEffect</code> (<code>VeraUi.ets:440-470</code>) and returns an effect id:</p>
+<ul>
+<li><code>UiHostEnvironment.effectsAllowed</code> is true only while a handler runs (<code>VeraPreview.ets:2305-2345</code>).</li>
+<li><code>queueSdk</code> traps if called from <code>view()</code> with <code>R0026</code> (<code>VeraUi.ets:995-1004</code>).</li>
+<li>After the handler, the renderer drains the queue (<code>VeraPreview.ets:2365-2393</code>).</li>
+</ul>
+<p>The effect is then routed by target shape (<code>VeraPreview.ets:2492-2510</code>):</p>
+<ul>
+<li>a target containing <code>/</code> goes to <code>runRawIntent</code> (<code>entry/src/main/ets/vera/VeraIntents.ets</code>);</li>
+<li>a dot-separated target goes to a curated adapter (<code>entry/src/main/ets/vera/VeraSdkBackend.ets</code>);</li>
+<li>its answer is dispatched back to the named result handler.</li>
+</ul>
+<p>This is a sound design: <code>view</code> stays pure, handlers are the only effect origin, and a handler that traps clears its pending effects (<code>VeraPreview.ets:2336-2345</code>).</p>
+<h3 id="13-compile-time-checks">1.3 Compile-time checks</h3>
+<p>For <strong>literal</strong> targets, the compiler checks:</p>
+<ul>
+<li>intent targets have the shape <code>bundle/module/ability/IntentName</code> or <code>bundle/module/ability</code> (<code>VeraCompiler.ets:2279-2286</code>);</li>
+<li>SDK targets must exist in the static SDK index, except <code>Vera.Live.fetch</code>, <code>Vera.Source.fetch</code> and <code>Vera.Ask.text</code> (<code>VeraCompiler.ets:2287-2291</code>);</li>
+<li>parameter arrays are name/value pairs (<code>VeraCompiler.ets:2310-2320</code>);</li>
+<li>the result handler takes <code>(state, value: string)</code> (<code>VeraCompiler.ets:2337-2341</code>).</li>
+</ul>
+<p>This is a model-guidance and accidental-error check. It is not a runtime capability boundary (see §4.4).</p>
+<hr />
+<h2 id="2-permission-model">2. Permission model</h2>
+<h3 id="21-the-host-is-the-security-principal">2.1 The host is the security principal</h3>
+<p>The generated program is not a separate app, UID or process. It runs inside VERA's UI process; widgets run in the form extension process but use the same bundle and card-only VM.</p>
+<p><code>entry/src/main/module.json5:51-86</code> declares:</p>
+<table>
+<thead>
+<tr>
+<th>Permission</th>
+<th>Type</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>INTERNET</code></td>
+<td>normal</td>
+<td>model, live data, network media</td>
+</tr>
+<tr>
+<td><code>VIBRATE</code></td>
+<td>normal</td>
+<td>haptics</td>
+</tr>
+<tr>
+<td><code>READ_CALENDAR</code>, <code>WRITE_CALENDAR</code></td>
+<td>user_grant</td>
+<td>calendar adapters</td>
+</tr>
+<tr>
+<td><code>MICROPHONE</code></td>
+<td>user_grant</td>
+<td>audio recorder</td>
+</tr>
+<tr>
+<td><code>CAMERA</code></td>
+<td>user_grant</td>
+<td>in-app preview and picker</td>
+</tr>
+<tr>
+<td><code>EXECUTE_INSIGHT_INTENT</code></td>
+<td>system_grant / ACL</td>
+<td>intent execution</td>
+</tr>
+<tr>
+<td><code>START_INVISIBLE_ABILITY</code></td>
+<td>system_grant / ACL</td>
+<td>background intent targets</td>
+</tr>
+<tr>
+<td><code>ABILITY_BACKGROUND_COMMUNICATION</code></td>
+<td>system_grant / ACL</td>
+<td>background execution mode</td>
+</tr>
+<tr>
+<td><code>GET_BUNDLE_INFO_PRIVILEGED</code></td>
+<td>system_grant / ACL</td>
+<td>intent metadata</td>
+</tr>
+<tr>
+<td><code>STORAGE_MANAGER</code></td>
+<td>system_grant / ACL</td>
+<td>storage statistics</td>
+</tr>
+<tr>
+<td><code>GET_WIFI_INFO</code>, <code>SET_WIFI_INFO</code></td>
+<td>system_grant / ACL</td>
+<td>WiFi adapters</td>
+</tr>
+<tr>
+<td><code>GET_TELEPHONY_STATE</code>, <code>SET_TELEPHONY_STATE</code></td>
+<td>system_grant / ACL</td>
+<td>telephony adapters</td>
+</tr>
+<tr>
+<td><code>NOTIFICATION_CONTROLLER</code></td>
+<td>system_grant / ACL</td>
+<td>notification adapters</td>
+</tr>
+<tr>
+<td><code>GET_NETWORK_INFO</code></td>
+<td>system_grant / ACL</td>
+<td>network state adapters</td>
+</tr>
+<tr>
+<td><code>MANAGE_SHORTCUTS</code></td>
+<td>system_grant / ACL</td>
+<td>shortcut adapters</td>
+</tr>
+<tr>
+<td><code>INPUT_MONITORING</code></td>
+<td>system_grant / ACL</td>
+<td>input-monitor adapter</td>
+</tr>
+</tbody>
+</table>
+<p>Calendar and microphone are requested at startup (<code>EntryAbility.ets:581-583</code>, <code>VeraPermissions.ets:25-80</code>); camera is requested on first camera use (<code>VeraPermissions.ets:44-60</code>). These grants belong to <strong>VERA</strong>, not to an individual generated program. A generated app that reaches a calendar adapter inherits the user's grant to VERA.</p>
+<p>The intent path is gated twice at the OS level: the signing profile must carry <code>hos_system_app</code>, and <code>EXECUTE_INSIGHT_INTENT</code> must be granted (<code>VeraIntents.ets:1-15</code>). The validated engineering build is system-signed, so that gate is satisfied.</p>
+<h3 id="22-consent-infrastructure-exists-but-is-disabled">2.2 Consent infrastructure exists but is disabled</h3>
+<p>The renderer has a consent sheet, a queue and a remembered-grant store:</p>
+<ul>
+<li><code>ASK_BEFORE_CALLS</code> — <code>VeraPreview.ets:231</code>, currently <code>false</code></li>
+<li><code>needsConsent</code> — <code>VeraPreview.ets:2404-2418</code></li>
+<li><code>ConsentStore</code> — <code>entry/src/main/ets/vera/VeraConsentStore.ets</code></li>
+<li>consent sheet — <code>VeraPreview.ets:2520+</code></li>
+</ul>
+<p>The code comment at <code>VeraPreview.ets:2405-2418</code> is explicit:</p>
+<blockquote>
+<p>“the phone accepts Pay and SendTextMessage as readily as OpenFlashlight, and the person sees neither.”</p>
+</blockquote>
+<p>With the current constant, <code>needsConsent</code> returns <code>false</code> for every effect, and <code>runQueued</code> runs it immediately (<code>VeraPreview.ets:2379-2393</code>). The consent sheet and store are dead code in this build.</p>
+<p>If enabled, the store is well designed: per program, per version and per target. Two details still need attention:</p>
+<ul>
+<li><strong>Grant key is target-only</strong> (<code>VeraPreview.ets:2426-2428</code>; <code>ConsentStore.key</code>). Approving <code>makeCall</code> once approves any number passed later; the values shown at first approval are not bound to the grant.</li>
+<li><strong>The program fingerprint is weak</strong> (<code>VeraStateStamp.ets:2-4</code>): <code>length + first 64 characters of VBC2</code>, not a cryptographic hash. Different programs with the same length and header share state/consent keys.</li>
+</ul>
+<h3 id="23-per-adapter-permission-checks-are-partial">2.3 Per-adapter permission checks are partial</h3>
+<p>Some adapters do real checks:</p>
+<ul>
+<li>camera: <code>ensureCameraPermission</code> (<code>VeraSdkBackend.ets:213-216</code>, <code>VeraCamera.ets</code>)</li>
+<li>microphone/recorder: <code>checkAccessToken('ohos.permission.MICROPHONE')</code> (<code>VeraSdkBackend.ets:651-654</code>)</li>
+<li>audio volume/mute: <code>requireAudioPermission</code> (<code>VeraSdkBackend.ets:304-315</code>)</li>
+<li>calendar: startup <code>READ/WRITE_CALENDAR</code> request (<code>VeraPermissions.ets:25-43</code>)</li>
+</ul>
+<p>Many adapters have no check at all. <code>runSdkAdapter</code> (<code>VeraSdkBackend.ets:5442-5459</code>) is a plain map lookup; there is no central permission gate.</p>
+<hr />
+<h2 id="3-capability-surface">3. Capability surface</h2>
+<h3 id="31-530-adapters-mechanically-selected">3.1 530 adapters, mechanically selected</h3>
+<p><code>ADAPTERS</code> starts at <code>entry/src/main/ets/vera/VeraSdkBackend.ets:1368</code> and contains <strong>530 entries</strong>. Most are generated by <code>tools/generate-sdk-backend.py</code> from <code>tools/select-sdk-backend-candidates.py</code>. That selector's criteria are mechanical:</p>
+<ul>
+<li>namespace-level function;</li>
+<li>at most a few simple-typed parameters;</li>
+<li>primitive or void return;</li>
+<li>no permission that is not already granted.</li>
+</ul>
+<p>It is not a risk classification. The selector explicitly added WiFi, telephony and notification permissions “to reach 500 candidates” (<code>tools/select-sdk-backend-candidates.py:113-134</code>). The generated table is therefore broad by construction.</p>
+<h3 id="32-examples-of-high-risk-reachable-adapters">3.2 Examples of high-risk reachable adapters</h3>
+<p>These are real rows in the generated table:</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th style="text-align: right;">Line</th>
+<th>What it can do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ArkTS.process.abort</code></td>
+<td style="text-align: right;"><code>VeraSdkBackend.ets:2241</code></td>
+<td>terminates the host process</td>
+</tr>
+<tr>
+<td><code>BasicServicesKit.screenLock.unlock</code></td>
+<td style="text-align: right;"><code>:2782</code></td>
+<td>attempts to unlock the screen</td>
+</tr>
+<tr>
+<td><code>ConnectivityKit.wifiManager.factoryReset</code></td>
+<td style="text-align: right;"><code>:3149</code></td>
+<td>resets WiFi state</td>
+</tr>
+<tr>
+<td><code>TelephonyKit.call.makeCall</code></td>
+<td style="text-align: right;"><code>:5117</code></td>
+<td>places a call</td>
+</tr>
+<tr>
+<td><code>TelephonyKit.radio.factoryReset</code></td>
+<td style="text-align: right;"><code>:5254</code></td>
+<td>resets radio state</td>
+</tr>
+<tr>
+<td><code>BasicServicesKit.selectionManager.getSelectionContent</code></td>
+<td style="text-align: right;"><code>:2789</code></td>
+<td>reads selected content</td>
+</tr>
+<tr>
+<td><code>CoreFileKit.keyManager.deactivateUserKey</code></td>
+<td style="text-align: right;">near <code>:3433</code></td>
+<td>deactivates a user key</td>
+</tr>
+<tr>
+<td><code>MediaKit.AVPlayer.play</code></td>
+<td style="text-align: right;"><code>:1512</code></td>
+<td>streams arbitrary HTTP(S) media</td>
+</tr>
+<tr>
+<td><code>MediaKit.AVRecorder.start</code></td>
+<td style="text-align: right;"><code>:1521</code></td>
+<td>records microphone audio (permission-checked, no duration cap)</td>
+</tr>
+</tbody>
+</table>
+<p><code>find_sdk_function</code> returns entries marked <code>implemented</code>; it does not attach a risk class. A model following a user prompt can discover these, and a crafted VBC can name any adapter key directly.</p>
+<h3 id="33-intent-targets-are-not-allowlisted">3.3 Intent targets are not allowlisted</h3>
+<p>For a slash-separated target, the compiler checks only the number of parts (<code>VeraCompiler.ets:2279-2286</code>). <code>runRawIntent</code> then executes it (<code>VeraIntents.ets:65-100</code>); a three-part target calls <code>context.startAbility</code> (<code>:118-133</code>).</p>
+<p>The only runtime exclusion is <code>com.huawei.hmos.clock</code> (<code>VeraIntentCatalog.ets:463-480</code>), which exists because that app answers success and does nothing — not because it is a security boundary. Any other exported ability/intent is reachable if the phone exposes it. With <code>ASK_BEFORE_CALLS=false</code>, there is no per-call prompt.</p>
+<h3 id="34-dynamic-targets-bypass-the-literal-only-check">3.4 Dynamic targets bypass the literal-only check</h3>
+<p>The compiler validates the target only when the first argument is a string literal:</p>
+<pre><code class="language-ts">if (expr.argumentsList.length &gt; 0 &amp;&amp; expr.argumentsList[0] instanceof StringExpression) { ... }
+</code></pre>
+<p>(<code>VeraCompiler.ets:2275</code>). A target held in a variable, field or concatenation is not checked. <code>UiHostEnvironment.queueSdk</code> accepts any string (<code>VeraUi.ets:995-1024</code>), and <code>runEffect</code> routes it (<code>VeraPreview.ets:2492-2510</code>) with no runtime <code>isValidSdkTarget</code>/allowlist call.</p>
+<p>This means the “targets must be returned by <code>find_sdk_function</code>” rule is a model-guidance/compile-time rule, not a capability boundary. The same applies to the literal-only rule for <code>Vera.Source.fetch</code>/<code>Vera.Live.fetch</code> (<code>VeraCompiler.ets:2297-2306</code>); <code>Vera.Source</code> still validates the URL, but <code>Vera.Live</code> can receive a dynamically built query.</p>
+<h3 id="35-network-side-channels-outside-the-effect-layer">3.5 Network side channels outside the effect layer</h3>
+<p>Two UI/media paths bypass the effect queue entirely:</p>
+<ul>
+<li><strong><code>ui.Image</code></strong> renders <code>Image(node.source)</code> directly (<code>VeraPreview.ets:5560</code>). The catalogue only says “https image” (<code>VeraUiCatalog.ets:180-181</code>); there is no URL validation, consent or rate limit. A generated program can build a URL from state and cause an outbound HTTPS request in the host process. This is also a data-exfiltration path for state placed in the query string.</li>
+<li><strong><code>AVPlayer.play</code></strong> accepts arbitrary <code>http(s)</code> URLs (<code>VeraSdkBackend.ets:430-470</code>). Local files are correctly restricted to <code>filesDir</code> with no <code>..</code>, but remote media has no consent or size/rate control.</li>
+</ul>
+<p><code>Vera.Source.fetch</code> itself has good defenses: HTTPS only, no credentials, no numeric host, no local suffix, address resolution rejects private ranges, no redirects, 400k character ceiling, 3s/4s timeouts (<code>VeraSource.ets:30</code>, <code>:69-112</code>, <code>:158-186</code>). The residual issue is DNS-rebinding TOCTOU: the host is resolved for the check, then the HTTP client resolves again. Pinning the resolved address would close it.</p>
+<hr />
+<h2 id="4-resource-controls">4. Resource controls</h2>
+<h3 id="41-vm-and-value-limits">4.1 VM and value limits</h3>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th style="text-align: right;">Value</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VM steps per <code>execute</code></td>
+<td style="text-align: right;">5,000,000</td>
+<td><code>VeraInterpreter.ets:141</code>, <code>:183-185</code></td>
+</tr>
+<tr>
+<td>Array <code>push</code> limit</td>
+<td style="text-align: right;">4,096</td>
+<td><code>VeraInterpreter.ets:266</code></td>
+</tr>
+<tr>
+<td>Array literal (<code>make-array</code>)</td>
+<td style="text-align: right;">no cap</td>
+<td><code>VeraInterpreter.ets:260</code></td>
+</tr>
+<tr>
+<td>String length</td>
+<td style="text-align: right;">no cap</td>
+<td><code>VeraInterpreter.ets</code></td>
+</tr>
+<tr>
+<td>Call depth</td>
+<td style="text-align: right;">no explicit cap</td>
+<td>recursive <code>this.run</code> at <code>:363</code></td>
+</tr>
+<tr>
+<td>Total heap / state size</td>
+<td style="text-align: right;">no cap</td>
+<td><code>VeraInterpreter.ets</code>, state encoding</td>
+</tr>
+</tbody>
+</table>
+<p>Nested calls share the step counter because <code>steps</code> is reset only at <code>execute</code>, not at each <code>run</code>; that part is sound. But the budget is per invocation, not a wall-clock or memory budget, and recursive Vera calls use the JavaScript stack. A deep recursion or a very large state can surface as a generic <code>RangeError</code>, not a dedicated <code>RuntimeTrap</code>.</p>
+<p><code>encodeRuntimeValue</code>/<code>decodeRuntimeValue</code> (<code>VeraInterpreter.ets:480-524</code>) recursively serialize arrays and records with no depth or total-size cap. A large or deeply nested state can throw during persistence.</p>
+<h3 id="42-drawing-and-world-limits">4.2 Drawing and world limits</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ui.Surface</code> shapes</td>
+<td>4,000 per frame (<code>VeraGfx.ets:30-31</code>, <code>:219-220</code>)</td>
+</tr>
+<tr>
+<td><code>ui.Surface</code> group depth</td>
+<td>12 (<code>VeraGfx.ets:33</code>, <code>:216-217</code>)</td>
+</tr>
+<tr>
+<td>Polyline/polygon points</td>
+<td>2,000 (<code>VeraGfx.ets:35</code>, <code>:174-175</code>)</td>
+</tr>
+<tr>
+<td><code>gfx.repeat</code> copies</td>
+<td>400 (<code>GfxPaint.ets:120</code>)</td>
+</tr>
+<tr>
+<td><code>ui.World</code> bodies</td>
+<td>300 (<code>VeraScene.ets:32</code>, <code>:993-994</code>)</td>
+</tr>
+<tr>
+<td><code>ui.World</code> zones</td>
+<td>32 (<code>VeraScene.ets:49</code>, <code>:961-962</code>)</td>
+</tr>
+<tr>
+<td>Sky stars</td>
+<td>3,000 (<code>VeraScene.ets:35</code>, <code>:528</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>These are enforced inside decoded graphics/scene data, not merely in the editor. They are real runtime caps.</p>
+<h3 id="43-cardwidget-limits">4.3 Card/widget limits</h3>
+<p><code>WidgetSession</code> is the strongest runtime sandbox in the app:</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th style="text-align: right;">Value</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VM steps</td>
+<td style="text-align: right;">100,000</td>
+<td><code>VeraLiveWidget.ets:74</code>, <code>:381</code></td>
+</tr>
+<tr>
+<td>Encoded card JSON</td>
+<td style="text-align: right;">8,000 chars</td>
+<td><code>VeraLiveWidget.ets:76</code></td>
+</tr>
+<tr>
+<td>Timers</td>
+<td style="text-align: right;">3</td>
+<td><code>CardModel.ets:17</code>, <code>:70</code></td>
+</tr>
+<tr>
+<td>Pictures</td>
+<td style="text-align: right;">5</td>
+<td><code>CardModel.ets:14</code></td>
+</tr>
+<tr>
+<td>Shapes per picture</td>
+<td style="text-align: right;">60</td>
+<td><code>CardModel.ets:15</code></td>
+</tr>
+<tr>
+<td>Motions</td>
+<td style="text-align: right;">5</td>
+<td><code>CardModel.ets:10</code></td>
+</tr>
+<tr>
+<td>Node count / depth</td>
+<td style="text-align: right;">40–80 nodes, depth 4</td>
+<td><code>CardModel.ets:30-56</code>, <code>VeraLiveWidget.ets:17</code></td>
+</tr>
+<tr>
+<td>Settle</td>
+<td style="text-align: right;">600 steps / 6,000,000 work</td>
+<td><code>VeraLiveWidget.ets:36</code>, <code>:60</code></td>
+</tr>
+</tbody>
+</table>
+<p>Widget frames run with effects disabled (<code>VeraLiveWidget.ets:501</code>); a handler that asks for a phone action is rejected (<code>:943-951</code>); the settle loop discards pending effects. Cards cannot reach the effect/adapter surface.</p>
+<h3 id="44-generation-time-checks-are-not-runtime-enforcement">4.4 Generation-time checks are not runtime enforcement</h3>
+<ul>
+<li><code>VeraSmoke</code> runs <code>init</code>, <code>view</code> and every handler twice with synthetic values (<code>VeraSmoke.ets:60-110</code>). It drops <code>pendingEffects</code>, so no platform call is made; it checks traps, blank screens and runaway loops.</li>
+<li><code>VeraSurfacePlay</code> plays 240 frames (<code>VeraSurfacePlay.ets:20</code>) and predicts a 12 ms frame budget (<code>VeraBudget.ets:21</code>, <code>:30</code>).</li>
+<li><code>VeraWorldPlay</code> plays 600 frames (<code>VeraWorldPlay.ets:26</code>) and checks an 8 ms build/event budget (<code>VeraBudget.ets:23</code>).</li>
+</ul>
+<p>These gates are useful, but they are <strong>generation-time</strong>. A saved VBC can run much slower on a later frame or path; the app renderer has no watchdog. The surface loop logs frame timing (<code>VeraPreview.ets:1429-1513</code>) but never aborts or skips work.</p>
+<h3 id="45-the-app-renderer-has-no-widget-equivalent-caps">4.5 The app renderer has no widget-equivalent caps</h3>
+<p>The card renderer limits nodes, timers, shapes and motion. The app renderer does not:</p>
+<ul>
+<li><code>collectTickers</code>/<code>startTimer</code> (<code>VeraPreview.ets:942-985</code>) accepts any number of tickers; only the minimum interval is clamped to 16 ms;</li>
+<li>surfaces, worlds, images, <code>ForEach</code> rows and the overall UI tree have no node-count cap;</li>
+<li><code>persistState</code> (<code>VeraPreview.ets:1087</code>) runs after normal dispatch and after fast ticker dispatch (<code>:976-983</code>, <code>:2331</code>); there is no debounce or state-size cap;</li>
+<li><code>notifyStateSnapshot</code> re-encodes the state on every dispatch.</li>
+</ul>
+<p>A generated view can build a large tree or many tickers within the 5M-step budget. A 16 ms ticker can write the full state JSON every 16 ms.</p>
+<h3 id="46-storage-growth">4.6 Storage growth</h3>
+<ul>
+<li><code>ui.Camera</code> writes one JPEG per shutter and keeps a <code>photos</code> list; <code>VeraCamera</code> has a 15 s capture timeout but no lifetime quota or cleanup.</li>
+<li><code>AVRecorder</code> starts a microphone recording with a permission check, but no duration or file-size cap (<code>VeraSdkBackend.ets:574-690</code>).</li>
+<li><code>AVPlayer</code> streams remote media; local paths are correctly confined to <code>filesDir</code>.</li>
+<li>The VM cannot delete files; storage can grow until the app's data is cleared.</li>
+</ul>
+<hr />
+<h2 id="5-effect-and-network-resource-controls">5. Effect and network resource controls</h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Control</th>
+<th>Gap</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Vera.Ask.text</code></td>
+<td>6 calls/min, prompt 2,000 chars, 300 words, 3 s reuse, 30-answer cache (<code>VeraAsk.ets:19-22</code>, <code>:58</code>, <code>:111-131</code>)</td>
+<td>no per-program consent; sends state-derived prompt to configured model</td>
+</tr>
+<tr>
+<td><code>Vera.Live.fetch</code></td>
+<td>30 s answer cache, 20 entries, 3 labels, 5 s/15 s timeouts (<code>VeraLive.ets:195-228</code>)</td>
+<td>no per-minute limit; a ticker/frame can spend search+model budget every 30 s</td>
+</tr>
+<tr>
+<td><code>Vera.Source.fetch</code></td>
+<td>HTTPS/public-host checks, private-address rejection, no redirects, 400k chars, 3 s/4 s timeouts (<code>VeraSource.ets:69-112</code>, <code>:158-186</code>)</td>
+<td><strong>no cache and no rate limit</strong>; a frame/ticker can issue a GET every 16 ms</td>
+</tr>
+<tr>
+<td><code>ui.Image</code></td>
+<td>none</td>
+<td>arbitrary HTTPS request, no consent or rate</td>
+</tr>
+<tr>
+<td><code>AVPlayer</code></td>
+<td>local file confinement</td>
+<td>arbitrary HTTP(S) stream, no consent/size/rate</td>
+</tr>
+<tr>
+<td>effect queue</td>
+<td>one-at-a-time only if consent is enabled</td>
+<td>with consent off, unbounded concurrent effects; no queue cap, parameter-size cap, per-program budget or central timeout</td>
+</tr>
+</tbody>
+</table>
+<p><code>runQueued</code> (<code>VeraPreview.ets:2379-2393</code>) calls <code>runEffect</code> without awaiting it. A handler can queue thousands of calls; each adapter starts independently. <code>runRawIntent</code> has no timeout. The effect queue is the main availability/cost risk after consent.</p>
+<hr />
+<h2 id="6-findings-by-severity">6. Findings by severity</h2>
+<h3 id="critical">Critical</h3>
+<ol>
+<li>
+<p><strong>Per-call consent is disabled.</strong>
+   <code>ASK_BEFORE_CALLS=false</code> (<code>VeraPreview.ets:231</code>) makes <code>needsConsent</code> return false for every effect (<code>:2404-2418</code>). The consent sheet/store are dead code. A generated program can auto-run state-changing SDK/intent calls from a handler, ticker or surface frame.</p>
+</li>
+<li>
+<p><strong>The adapter surface is broad and not risk-classified.</strong>
+   530 mechanically selected adapters (<code>VeraSdkBackend.ets:1368</code>) include destructive system operations: <code>process.abort</code>, screen-lock unlock, WiFi/radio factory reset, telephony calls, key operations and selection reading. The selection script's criteria are syntactic, not semantic (<code>tools/select-sdk-backend-candidates.py:113-134</code>, <code>:177-190</code>).</p>
+</li>
+<li>
+<p><strong>Intent targets have no allowlist.</strong>
+   Slash-separated targets are shape-checked only (<code>VeraCompiler.ets:2279-2286</code>); <code>runRawIntent</code> executes any exposed target (<code>VeraIntents.ets:65-100</code>); the only exclusion is the clock bundle (<code>VeraIntentCatalog.ets:463-480</code>).</p>
+</li>
+</ol>
+<h3 id="high">High</h3>
+<ol start="4">
+<li>
+<p><strong>Literal-only compile checks do not cover dynamic targets.</strong>
+   The target check is inside an <code>instanceof StringExpression</code> branch (<code>VeraCompiler.ets:2275</code>); <code>queueSdk</code> accepts any string (<code>VeraUi.ets:995-1024</code>); runtime has no allowlist. A program can construct a target from state and reach any adapter or intent shape.</p>
+</li>
+<li>
+<p><strong>Effect queue is unbounded and concurrent.</strong>
+   No max queue, no per-program effect budget, no concurrency cap, no parameter-size cap, no central timeout (<code>VeraPreview.ets:2365-2393</code>, <code>:2492-2510</code>). With consent off, calls start immediately.</p>
+</li>
+<li>
+<p><strong><code>ui.Image</code> and <code>AVPlayer</code> are unmediated network paths.</strong>
+   <code>Image(node.source)</code> (<code>VeraPreview.ets:5560</code>) and <code>AVPlayer</code> HTTP URLs (<code>VeraSdkBackend.ets:430-470</code>) bypass <code>Vera.Source</code>'s SSRF controls and the effect queue. State can be placed in a URL query; no consent or rate limit.</p>
+</li>
+</ol>
+<h3 id="medium">Medium</h3>
+<ol start="7">
+<li>
+<p><strong>No runtime CPU watchdog/per-frame budget.</strong>
+   Limits are per <code>execute</code> (5M steps) and generation-time plays; the app runtime only logs frame timing (<code>VeraPreview.ets:1429-1513</code>). A slow frame or handler can freeze the UI.</p>
+</li>
+<li>
+<p><strong>No app-level node/timer/surface cap.</strong>
+   Widgets have hard caps; the app renderer does not (<code>VeraPreview.ets:942-985</code>). A generated tree can be large within the step budget.</p>
+</li>
+<li>
+<p><strong>State persistence is unbounded and fast-ticker driven.</strong>
+   <code>persistState</code> on every dispatch/ticker (<code>VeraPreview.ets:1087</code>, <code>:976-983</code>, <code>:2331</code>); no debounce/size cap; <code>notifyStateSnapshot</code> also re-encodes.</p>
+</li>
+<li>
+<p><strong>Storage quotas are absent.</strong>
+    Camera photos and <code>AVRecorder</code> output grow in the app sandbox without a lifetime or file-size cap; recordings have no duration limit.</p>
+</li>
+<li>
+<p><strong><code>Vera.Source.fetch</code> has no rate limit; <code>Vera.Live.fetch</code> has no per-minute limit.</strong>
+    Source has good SSRF/size/timeout controls but no cache/rate; a frame/ticker can issue a GET every 16 ms. Live caches for 30 s but has no call-per-minute cap. Ask is rate-limited at 6/min.</p>
+</li>
+<li>
+<p><strong>VM memory/depth controls are incomplete.</strong>
+    <code>array-push</code> is capped at 4,096 (<code>VeraInterpreter.ets:266</code>), but <code>make-array</code> (<code>:260</code>) has no cap, strings have no cap, recursive calls use the JS stack (<code>:363</code>), and state encoding has no depth/size cap.</p>
+</li>
+</ol>
+<h3 id="low-defense-in-depth">Low / defense-in-depth</h3>
+<ol start="13">
+<li>
+<p><strong>Consent key does not bind parameters.</strong>
+    A grant is keyed by target only (<code>VeraPreview.ets:2426-2428</code>, <code>ConsentStore.key</code>); after approving one call, later calls to the same target with different values are not re-prompted.</p>
+</li>
+<li>
+<p><strong>Program stamp is weak.</strong>
+    <code>length + first 64 characters of VBC2</code> (<code>VeraStateStamp.ets:2-4</code>) is used for state and consent; a collision can carry state/grants to a different program. <code>stateDigest</code> is stronger but is not used for this key.</p>
+</li>
+<li>
+<p><strong>SDK index validation fails open before load.</strong>
+    <code>isValidSdkTarget</code> returns true while the SDK index cache is empty (<code>VeraSdkIndex.ets:200-203</code>), so an invented literal target can compile if the index has not loaded. The runtime adapter map/allowlist is the real boundary.</p>
+</li>
+<li>
+<p><strong>DNS-rebinding TOCTOU in <code>Vera.Source</code>.</strong>
+    <code>publicHostError</code> resolves and rejects private addresses (<code>VeraSource.ets:103-112</code>), but the HTTP client resolves again. Pinning the checked address would close this.</p>
+</li>
+</ol>
+<hr />
+<h2 id="7-what-is-already-good">7. What is already good</h2>
+<ul>
+<li>The VM has no native object model; external values are a closed host interface.</li>
+<li><code>view()</code> cannot emit effects; <code>R0026</code> enforces this (<code>VeraUi.ets:995-1004</code>).</li>
+<li>A trapping handler clears its pending effects (<code>VeraPreview.ets:2336-2345</code>), so a half-run handler cannot leave queued calls.</li>
+<li>Literal SDK targets are checked against a real static index; malformed intent shapes are rejected; result-handler signatures are checked.</li>
+<li>GFX, World, card and widget limits are real and enforced at runtime.</li>
+<li>Widget code cannot invoke phone effects (<code>VeraLiveWidget.ets:943-951</code>).</li>
+<li><code>Vera.Source.fetch</code> has serious SSRF/size/timeout protections.</li>
+<li><code>Vera.Ask.text</code> has a real rate limit and bounded prompt/output sizes.</li>
+<li>Camera, microphone, audio and calendar have permission checks; camera preview/session lifecycle is explicit.</li>
+<li>Smoke and play runs do not perform platform effects; they are safe verification, not side-effecting tests.</li>
+</ul>
+<h2 id="8-recommendations-in-priority-order">8. Recommendations, in priority order</h2>
+<ol>
+<li><strong>Turn consent back on or replace it with a per-target risk policy.</strong> Start with <code>ASK_BEFORE_CALLS=true</code>; bind grants to target <strong>and</strong> parameter values; make the program stamp a cryptographic hash.</li>
+<li><strong>Split the adapter table by risk.</strong> Keep read-only/safe adapters in the generated-program surface; move destructive/system operations (<code>process.abort</code>, screen-lock unlock, WiFi/radio factory reset, telephony calls, key/DLP operations, selection reading) to a separately authorized capability. Do not let a syntactic candidate selector define the generated-code allowlist.</li>
+<li><strong>Enforce a runtime target allowlist.</strong> Validate <code>rawTarget</code> in <code>queueSdk</code>/<code>runEffect</code>, not only literal targets at compile time. Replace shape-only intent validation with a curated intent allowlist.</li>
+<li><strong>Bound effects.</strong> Add a per-program effect budget, max queue length, concurrency cap, parameter-size cap, per-target rate limits and timeouts. Keep the existing one-at-a-time consent queue when consent is on.</li>
+<li><strong>Add runtime CPU and UI limits.</strong> A wall-clock/frame watchdog, lower per-frame step budgets, app-level node/timer/surface caps, and explicit handling for slow or runaway frames.</li>
+<li><strong>Mediate network paths.</strong> Validate <code>ui.Image</code> and <code>AVPlayer</code> URLs through the same public-host/SSRF policy as <code>Vera.Source</code>, or restrict them to a safe scheme/host policy. Add rate limits/caching to <code>Vera.Source</code> and <code>Vera.Live</code>.</li>
+<li><strong>Cap state, storage and recordings.</strong> Debounce <code>persistState</code>, cap encoded state size, cap camera/recording storage, and cap <code>make-array</code>/string/state depth or add a dedicated trap.</li>
+<li><strong>If genuine isolation is required, move the runtime.</strong> Run generated programs in a separate UIAbility/process with a least-privilege manifest and only a deliberately small adapter set. The current VM is a language-level containment boundary, not an OS sandbox for untrusted code.</li>
+</ol>
+<hr />
+<h2 id="appendix-key-files">Appendix — key files</h2>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Files</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VM and values</td>
+<td><code>entry/src/main/ets/vera/VeraInterpreter.ets</code></td>
+</tr>
+<tr>
+<td>Host environment / effects</td>
+<td><code>entry/src/main/ets/vera/VeraUi.ets</code></td>
+</tr>
+<tr>
+<td>Renderer / effect queue / consent</td>
+<td><code>entry/src/main/ets/components/VeraPreview.ets</code></td>
+</tr>
+<tr>
+<td>Compiler target checks</td>
+<td><code>entry/src/main/ets/vera/VeraCompiler.ets</code></td>
+</tr>
+<tr>
+<td>SDK adapters</td>
+<td><code>entry/src/main/ets/vera/VeraSdkBackend.ets</code></td>
+</tr>
+<tr>
+<td>Adapter selection/generation</td>
+<td><code>tools/select-sdk-backend-candidates.py</code>, <code>tools/generate-sdk-backend.py</code></td>
+</tr>
+<tr>
+<td>Intent execution</td>
+<td><code>entry/src/main/ets/vera/VeraIntents.ets</code></td>
+</tr>
+<tr>
+<td>Permissions</td>
+<td><code>entry/src/main/ets/vera/VeraPermissions.ets</code>, <code>entry/src/main/module.json5</code></td>
+</tr>
+<tr>
+<td>Source / Live / Ask</td>
+<td><code>entry/src/main/ets/vera/VeraSource.ets</code>, <code>VeraLive.ets</code>, <code>VeraAsk.ets</code></td>
+</tr>
+<tr>
+<td>Graphics/world limits</td>
+<td><code>entry/src/main/ets/vera/VeraGfx.ets</code>, <code>VeraScene.ets</code>, <code>GfxPaint.ets</code></td>
+</tr>
+<tr>
+<td>Card/widget sandbox</td>
+<td><code>entry/src/main/ets/vera/VeraLiveWidget.ets</code>, <code>entry/src/main/ets/widget/CardModel.ets</code></td>
+</tr>
+<tr>
+<td>Build/play gates</td>
+<td><code>entry/src/main/ets/vera/VeraSmoke.ets</code>, <code>VeraSurfacePlay.ets</code>, <code>VeraWorldPlay.ets</code>, <code>VeraBudget.ets</code></td>
+</tr>
+<tr>
+<td>State/consent keys</td>
+<td><code>entry/src/main/ets/vera/VeraStateStamp.ets</code>, <code>VeraConsentStore.ets</code></td>
+</tr>
+</tbody>
+</table>
+      <footer>VERA Studio runtime sandbox analysis · generated from <code>docs/runtime-sandbox-analysis.md</code> · 2026-11-19</footer>
+    </article>
+  </div>
+</div>
+</body>
+</html>

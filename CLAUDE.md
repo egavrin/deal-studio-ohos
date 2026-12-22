@@ -32,8 +32,14 @@ One more thing is not in this repo and is not checked by that command:
 **llama.cpp**, under `entry/src/main/cpp/llama.cpp` (git-ignored). Fetch the commit
 pinned in `entry/src/main/cpp/CMakeLists.txt` -- the exact commands are in the
 comment at its top. Without it the build still succeeds but produces a stub with
-no model support: embedding search for SDK functions and intents falls back to
-keywords, and the Generate and Chat screens say so in their status line. After
+no model support: the phone's functions (SDK and intents) cannot be searched --
+there is no keyword search to fall back on -- and the Generate and Chat screens
+say so in their status line. A search that cannot answer (this, a model download
+that failed, an index not read) does not stop a generation: the tool tells the
+model why, and the Metrics tab shows the call and the "Phone search" service as
+failed, with the reason; the next search tries again. A build that is not system-signed
+cannot read the phone's intents: `find_intent_function` says so, `find_sdk_function` still
+searches. After
 fetching it, delete `entry/.cxx` once so CMake sees it.
 
 Physics is the same kind of thing: **Jolt** (v5.6.0) under `entry/src/main/cpp/JoltPhysics` (git-ignored),
@@ -129,9 +135,41 @@ the composer's selector calls through the in-process proxy (`JevProxy.ets`) so
 they are answered by the configured cloud model instead of TypeSafe, reusing the
 same `apiBase` / `apiModel` / `cloudKey`.
 
-The same goes for `vera-server`, if the Server generation mode is wanted:
-`--ps veraServer http://host:port`. None of these has a default, and none
-belongs in the source.
+`--ps localModel 1` answers every one of those requests on the phone instead (`--ps localModel 0` goes back; also
+the gear > Writer > the option marked **On the phone**): the model `rawfile/local-model.json` describes, run by llama.cpp on the CPU, now
+VERA v4, Qwen3.5-2B fully fine-tuned on vera-tuning's data/v4 -- one set, `language`, so one file and no LoRA adapter:
+the phone writes and answers, it does not edit or repair (Hugging Face `egavrin/vera-v2-qwen3.5-0.8b-base`, branch
+`v4-full-epoch-2`, pinned to one revision; 1.27 GB, downloaded once into `{filesDir}/models` and checked against its SHA-256;
+epoch 2 is the checkpoint kept, its validation loss 0.3950 against epoch 3's 0.4706). A new model, or
+one published elsewhere, is a change of that file only: name, label, chat
+template, `nCtx`, `requestsV2` with the `requestIndex` it was trained with, `formOnly`, `rewrites`, and `files` (`base`, and
+`refine` and `repair` for a model that has them: https URL, bytes, sha256). It ships in the HAP and is never fetched, because its hashes are what vouch for the
+download. `LocalModelConfig.ets` reads it and refuses it whole, naming the field, for a template or adapter the code does
+not know or any value missing or malformed; the phone then has no on-device model and says why. Three in four
+of Qwen3.5's layers are recurrent, so a shared prompt beginning is kept only up to a checkpoint of their state, taken
+every 512 tokens (`llama_chat.h`, at most 12 of ~19 MB). The plan of needs stays with the cloud model. The pipeline does not change, only the transport: `LocalModel.ets` takes the
+chat-completions payload DeepSeekEngine, VeraChat, VeraAsk and VeraLive already build, renders it in the model's chat
+template (`QwenTemplate.ets`: Qwen2.5's and Qwen3.5's) and hands back SSE lines or a response body. A new screen still needs the cloud key for its plan;
+JevProxy still asks the cloud (it reads logprobs), Jev and Exa are not model calls. `VERA-LOCAL` in hilog.
+
+What the local model is sent differs from the cloud's on the way out, and only there (the cloud's requests do not change):
+for a model with `formOnly` (which needs `requestsV2`; a model without it gets the cloud's system prompt, rules kept), a
+system prompt of the answer's form alone (`LocalPrompt.ets`: `LOCAL_SECTION_SYSTEM`, the app's form, `LOCAL_WIDGET_SYSTEM`; the
+rules are learned from the cloud's answers, and a widget's card constructors go in its request);
+the signatures it may need, by past requests like this one (`LocalSignatures.ets`, `rawfile/local-requests.json`, the same
+index as vera-tuning's `data/v4/request-index.json`); programs to edit or repair collapsed, with `__PASSTHROUGH__` for the fields a handler keeps
+(`LocalPassthrough.ets`, filled out before they are checked or kept). vera-tuning's examples are rendered by this same code,
+for the model trained on `data/v4`: they apply only to a model with `requestsV2` (`LocalRequest.ets`), which VERA v2, v3 and v4
+have and the earlier epoch2, trained on the requests without them, did not; `local-model-check.js` holds its `requestIndex` to
+`local-requests.json`'s version. LoRA adapters are still read for a model whose `files` name them (`adapterFor`): `refine`
+answers a change, `repair` a quoted failure, the model alone the rest; `adapter=` in the `VERA-LOCAL` line says which.
+Changing the adapter drops the kept prompt. VERA v4 has none, so every request goes to the one model. The whole
+program written again after failed edits is offered only by a model with `rewrites` (none yet). Checks:
+`local-signatures-check.js`, `local-passthrough-check.js`,
+`tools/vera-harness/qwen-template-check.js` (with `VERA_TUNING_DIR=~/work/vera/vera-tuning` it renders the held-out
+splits through transformers too and needs the same bytes), `local-model-check.js`, and the native side on the host
+against a real GGUF: `cmake -S tools/llama-chat-test -B /tmp/llama-chat-test-build && cmake --build
+/tmp/llama-chat-test-build -j && /tmp/llama-chat-test-build/llama_chat_test MODEL.gguf` (with `REFINE=A.gguf REPAIR=B.gguf`, adapters of that model too).
 
 Development launch parameters are ignored when another app starts the ability; only native callers such as `hdc shell aa start` are honoured (see `LaunchTrust.ets`).
 
@@ -215,8 +253,8 @@ minute-long generations does not converge — that mistake has been made here.
 | `entry/src/main/ets/vera/VeraIcons.ets` | sixteen icons as path data, normalised to one optical size |
 | `entry/src/main/resources/rawfile/vera-skill.txt` | the prompt, with `{{UI_CATALOG}}` spliced in |
 | `docs/demo-prompts.md` | the prompts this is demonstrated with, and what to check in the output |
-| `docs/prompts/intent-coverage.md` | 59 prompts that between them reach 596 of the 640 intents this phone has, each with the addresses it should pull in and a table to record what the phone actually did. `tools/prompt-coverage.py` checks it against the pulled `insight_intent.db` on the host — run that before editing a prompt, because the wording is what decides which addresses the model is shown |
-| `docs/prompts/block-composition.md` | prompts for the composed blocks (record_log and the readers that take their data from its ports), the layout and blocks each should give, and a column for what the phone did. Blocks, ports, layouts, holes and the composition record are in `VeraTemplates.ets`, `VeraLayouts.ets`, `VeraHoles.ets`, `VeraComposition.ets`; host checks are `tools/vera-harness/{ledger,itinerary,timer,reminders,composition,hole,port-bind,section-pick,verify}-check.js` |
+| `docs/prompts/intent-coverage.md` | 59 prompts that between them reach 596 of the 640 intents this phone has, each with the addresses it should pull in and a table to record what the phone actually did. Its notes on wording measure the keyword selection that has been removed; intents are found by embeddings now |
+| `docs/prompts/block-composition.md` | prompts for the composed blocks (record_log and the readers that take their data from its ports), the layout and blocks each should give, and a column for what the phone did. Blocks, ports, layouts, holes and the composition record are in `VeraTemplates.ets`, `VeraLayouts.ets`, `VeraHoles.ets`, `VeraComposition.ets`; host checks are `tools/vera-harness/{ledger,itinerary,timer,reminders,composition,hole,port-bind}-check.js` |
 | `docs/agent.md` | how a new screen is built now: the route (`vera/agent/VeraBuildRoute.ets`: the agent, then the whole screen as one hole), the agent (`vera/agent/VeraAgent.ets`, which draws the plan of needs the model writes knowing neither parts nor catalogue, `NeedsPlan.ets`, then chooses the composer's parts and the catalogue's sections for each need, `NeedsChoose.ets`, `chooseSections` in `VeraCompose.ets`, `agent/AgentAlign.ets`), the plan format (`vera/ScreenPlan.ets`), holes the model writes (`vera/agent/AgentHole.ets`, `AgentCustom.ets`), the terms, the measured results and the switches. Host checks `tools/vera-harness/{agent,plan,parts,compose,merge,needs-plan,needs-choose,length-feeders}-check.js` (they need `VERA_TYPESCRIPT_PATH`); live runs `tools/vera-harness/agent-run.js` |
 | `docs/prompts/needs-plan-25.md` | 25 fixed short prompts and the first phone run of the old path against the plan of needs, with a verdict for each. The list is fixed: do not reword or add to it after a run, and do not tune a threshold on it |
 | `docs/examples/shanghai-layover.vera` | a program the model actually wrote, kept verbatim |

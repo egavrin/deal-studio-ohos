@@ -1,10 +1,10 @@
 // The phone's function lookup (find_intent_function / find_sdk_function, DeepSeekEngine.ets's discoveryToolResult) on the
-// host: the app's own index, embedding and merge code, with stand-ins only for what a phone alone has.
+// host: the app's own index and embedding code, with stand-ins only for what a phone alone has.
 //
 //   const lookup = require('./host-lookup')
 //   lookup.install({phoneFiles, llamaEmbedding})   // before the first loadVera of anything
 //   await lookup.ready()
-//   const text = await lookup.find('find_sdk_function', need, false)
+//   const text = await lookup.find('find_sdk_function', need)
 //
 // Stand-ins (source-loader.js's globalThis.__veraModules):
 //   libllama.so          a query is embedded by the host build of llama-embedding with the phone's own model, mean pooling
@@ -158,38 +158,42 @@ function install(options) {
 }
 
 let readiness = null
-/** Loads what the phone loads before a lookup (VeraDiscovery.ets, then VeraCapabilities.ets's warmEmbeddings). */
+/** Makes the search ready as the phone does (VeraCapabilities.ets): indexes, the model (already pulled), the vectors. */
 function ready() {
   if (readiness !== null) return readiness
   const {loadVera} = require('./source-loader')
   readiness = (async () => {
-    await loadVera('VeraDiscovery').loadDiscovery(FILES_DIR, resourceManager)
-    if (!await loadVera('VeraEmbeddings').loadEmbeddingModel(FILES_DIR)) throw Error('host-lookup: the embedding model did not load')
-    await Promise.all([
-      loadVera('VeraSdkEmbeddingCache').ensureSdkEmbeddings(FILES_DIR, resourceManager),
-      loadVera('VeraIntentEmbeddingCache').ensureIntentEmbeddings(FILES_DIR, resourceManager),
-      loadVera('VeraCeliaIntentEmbeddingCache').ensureCeliaIntentEmbeddings(FILES_DIR, resourceManager),
-    ])
-    const state = {
-      sdk: loadVera('VeraSdkEmbeddingCache').sdkEmbeddingsReady(),
-      intent: loadVera('VeraIntentEmbeddingCache').intentEmbeddingsReady(),
-      celia: loadVera('VeraCeliaIntentEmbeddingCache').celiaIntentEmbeddingsReady(),
-      registry: loadVera('VeraIntentRegistry').registrySize(),
-    }
-    if (!state.sdk || !state.intent || !state.celia || state.registry === 0) throw Error('host-lookup: not ready ' + JSON.stringify(state))
-    return state
+    const capabilities = loadVera('VeraCapabilities')
+    capabilities.ensureCapabilities({filesDir: FILES_DIR, resourceManager})
+    await capabilities.searchReady()
+    return {registry: loadVera('VeraIntentRegistry').registrySize(), intents: loadVera('VeraIntentIndex').allEntries().length}
   })()
   return readiness
 }
 
 /** What the phone's lookup answers for one query, as DeepSeekEngine.ets's discoveryToolResult gives it. */
-async function find(tool, query, both) {
+async function find(tool, query) {
   await ready()
   const {loadVera} = require('./source-loader')
-  return loadVera('DeepSeekEngine').discoveryToolResult(tool, query, 0, both)
+  return loadVera('DeepSeekEngine').discoveryToolResult(tool, query, 0)
 }
 
-module.exports = {install, ready, find}
+/**
+ * The functions an answer names, in its order: an SDK result's `target`, an intent result's address (its `call`, as
+ * DeepSeekEngine.ets's intentResultsJson writes it, kind first). [] for an answer without results.
+ */
+function answerTargets(text) {
+  let body
+  try { body = JSON.parse(text) } catch (_e) { return [] }
+  if (body === null || !Array.isArray(body.results)) return []
+  return body.results.map(r => {
+    if (typeof r.target === 'string') return r.target
+    const m = /sdk\.call\("([^"]+)"/.exec(typeof r.call === 'string' ? r.call : '')
+    return (r.kind || '?') + ':' + (m !== null ? m[1] : '?')
+  })
+}
+
+module.exports = {install, ready, find, answerTargets}
 
 if (require.main === module) {
   const args = process.argv.slice(2)
@@ -201,14 +205,14 @@ if (require.main === module) {
     .flatMap(e => e.isDirectory() ? traces(path.join(p, e.name)) : e.name === 'trace.jsonl' ? [path.join(p, e.name)] : [])
   const cases = args.slice(check + 1).filter(a => a !== args[at + 1] && a !== '--phone-files').flatMap(traces)
     .flatMap(f => fs.readFileSync(f, 'utf8').split('\n').filter(l => l.includes('"event":"lookup"')).map(l => JSON.parse(l)))
-  const targets = text => (text.match(/"target"\s*:\s*"([^"]+)"/g) || []).map(m => m.replace(/.*"([^"]+)"$/, '$1'))
+  const targets = text => answerTargets(text)
   ;(async () => {
     console.log('ready', JSON.stringify(await ready()))
     // The phone embeds on ARM and the host on x86: near-tied scores can swap places, so besides identical text the
     // check counts the same first answer and how much of the list is the same.
     let same = 0, sameOrder = 0, sameFirst = 0, overlap = 0
     for (const c of cases) {
-      const text = await find(c.tool, c.query, c.both)
+      const text = await find(c.tool, c.query)
       const a = targets(c.text), b = targets(text)
       if (text === c.text) same++
       if (JSON.stringify(a) === JSON.stringify(b)) sameOrder++

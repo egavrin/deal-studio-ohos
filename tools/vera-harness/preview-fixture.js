@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require(process.env.VERA_TYPESCRIPT_PATH || 'typescript')
 const { loadSource, sourceRoot } = require('./source-loader')
+const compiledPreviewCode = new Map()
 
 function declaration(source, prefix) {
   const start = source.indexOf(prefix)
@@ -34,9 +35,14 @@ function extractPreview(source) {
     .replace(/@(Component|ObservedV2|Trace|Prop|State)\b/g, '')
 }
 
-function createPreview({ runtime, HostOperationFailure, HostEffectsBridge, mocks = {}, askBeforeCalls = false }) {
-  const file = path.join(sourceRoot, 'components/VeraPreview.ets')
-  const renderer = fs.readFileSync(file, 'utf8')
+function compilePreview(renderer, file, askBeforeCalls) {
+  const options = {
+    fileName: file.replace(/\.ets$/, '.ts'),
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true },
+    reportDiagnostics: true
+  }
+  const key = JSON.stringify([renderer, file, options, askBeforeCalls])
+  if (compiledPreviewCode.has(key)) return compiledPreviewCode.get(key)
   const slider = renderer.slice(renderer.indexOf("} else if (node.kind === 'slider') {"), renderer.indexOf("} else if (node.kind === 'select') {"))
   const field = renderer.slice(renderer.indexOf("} else if (node.kind === 'field') {"), renderer.indexOf("} else if (node.kind === 'toggle' || node.kind === 'checkbox') {"))
   const callbacks = 'sliderChange(node: LiveNode) { return ' + declaration(slider, '.onChange(').slice('.onChange('.length) + ' }\n' +
@@ -44,13 +50,16 @@ function createPreview({ runtime, HostOperationFailure, HostEffectsBridge, mocks
       name + '(node: LiveNode, generation: number) { return ' + declaration(field, prefix).slice(prefix.length) + ' }').join('\n')
   const source = extractPreview(renderer).replace('export class VeraPreview {', 'export class VeraPreview {\n' + callbacks)
     .replace(/const ASK_BEFORE_CALLS: boolean = (true|false)/, 'const ASK_BEFORE_CALLS: boolean = ' + askBeforeCalls)
-  const compiled = ts.transpileModule(source, {
-    fileName: file.replace(/\.ets$/, '.ts'),
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true },
-    reportDiagnostics: true
-  })
+  const compiled = ts.transpileModule(source, options)
   const errors = (compiled.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error)
   assert.equal(errors.length, 0, errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')).join('\n'))
+  compiledPreviewCode.set(key, compiled.outputText)
+  return compiled.outputText
+}
+
+function createPreview({ runtime, HostOperationFailure, HostEffectsBridge, mocks = {}, askBeforeCalls = false }) {
+  const file = path.join(sourceRoot, 'components/VeraPreview.ets')
+  const code = compilePreview(fs.readFileSync(file, 'utf8'), file, askBeforeCalls)
   const platform = {
     Scroller: class {}, TextInputController: class { getText() { return '' } }, TextTimerController: class {},
     XComponentController: class {},
@@ -74,7 +83,7 @@ function createPreview({ runtime, HostOperationFailure, HostEffectsBridge, mocks
     return Object.fromEntries(Object.entries(loaded).map(([key, value]) => [key, Object.hasOwn(mocks, key) ? mocks[key] : value]))
   }
   const mod = { exports: {} }
-  new Function('require', 'module', 'exports', ...Object.keys(platform), compiled.outputText)(importer, mod, mod.exports, ...Object.values(platform))
+  new Function('require', 'module', 'exports', ...Object.keys(platform), code)(importer, mod, mod.exports, ...Object.values(platform))
   const probe = new mod.exports.VeraPreview()
   probe.getUIContext = () => ({ vp2px: value => value,
     getMediaQuery: () => ({ matchMediaSync: () => ({ matches: false, on() {}, off() {} }) }) })

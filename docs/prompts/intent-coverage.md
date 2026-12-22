@@ -30,6 +30,12 @@ on `startNavigate`).
 
 ## How the wording was arrived at, and why it matters
 
+> Historical. Intents are now found by `find_intent_function`, an embedding search over the
+> registry (`VeraIntentEmbeddingCache.ets`); `describeTargetsForPrompt` and `tools/prompt-coverage.py`,
+> which this section and "If the selector changes" below measure against, have been removed. The prompts and
+> their expected addresses are still the worklist; the word costs, the four-character rule and the
+> 596-of-640 count describe the old keyword selection only.
+
 A prompt does not see the registry. It sees what `describeTargetsForPrompt`
 (`entry/src/main/ets/vera/VeraIntentRegistry.ets`) lets through: at most four
 addresses from Jev, then everything whose `intentName` or bundle contains a word

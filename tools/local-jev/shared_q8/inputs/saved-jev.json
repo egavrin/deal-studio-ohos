@@ -1,0 +1,265 @@
+{
+  "sha256": "64a420c4b4f334c52a9f7ffa5531ad4462798ac12b5bd5510723fa3b3d482d9c",
+  "answers": {
+    "theme": {
+      "type": "choice",
+      "choice": "technical",
+      "confidence": 0.64,
+      "probabilities": {
+        "clean": 0.27,
+        "soft": 0.02,
+        "expressive": 0,
+        "technical": 0.71,
+        "playful": 0
+      }
+    },
+    "widget.billAmount": {
+      "type": "choice",
+      "choice": "typed_number",
+      "confidence": 1,
+      "probabilities": {
+        "typed_number": 1,
+        "slider": 0
+      }
+    },
+    "asked.billAmount": {
+      "type": "choice",
+      "choice": "asked",
+      "confidence": 0.98,
+      "probabilities": {
+        "asked": 0.99,
+        "added": 0.01
+      }
+    },
+    "widget.tipPercent": {
+      "type": "choice",
+      "choice": "typed_number",
+      "confidence": 0.5,
+      "probabilities": {
+        "typed_number": 0.67,
+        "stepper": 0.09,
+        "slider": 0.24
+      }
+    },
+    "asked.tipPercent": {
+      "type": "choice",
+      "choice": "asked",
+      "confidence": 1,
+      "probabilities": {
+        "asked": 1,
+        "added": 0
+      }
+    },
+    "widget.people": {
+      "type": "choice",
+      "choice": "typed_number",
+      "confidence": 0.37,
+      "probabilities": {
+        "typed_number": 0.58,
+        "stepper": 0.42,
+        "slider": 0
+      }
+    },
+    "asked.people": {
+      "type": "choice",
+      "choice": "asked",
+      "confidence": 1,
+      "probabilities": {
+        "asked": 1,
+        "added": 0
+      }
+    },
+    "asked.value.tipAmount": {
+      "type": "choice",
+      "choice": "asked",
+      "confidence": 1,
+      "probabilities": {
+        "asked": 1,
+        "added": 0
+      }
+    },
+    "written.tipAmount": {
+      "type": "choice",
+      "choice": "right",
+      "confidence": 1,
+      "probabilities": {
+        "right": 1,
+        "wrong": 0
+      }
+    },
+    "expr.tipAmount": {
+      "type": "choice",
+      "choice": "percent_of:billAmount:tipPercent",
+      "confidence": 1,
+      "probabilities": {
+        "copy:billAmount:": 0,
+        "multiply:billAmount:people": 0,
+        "divide:billAmount:people": 0,
+        "divide_up:billAmount:people": 0,
+        "percent_of:billAmount:tipPercent": 1,
+        "add_percent:billAmount:tipPercent": 0,
+        "subtract_percent:billAmount:tipPercent": 0,
+        "round_up:billAmount:": 0,
+        "unavailable": 0
+      }
+    },
+    "steps.tipAmount": {
+      "type": "choice",
+      "choice": "one",
+      "confidence": 0.92,
+      "probabilities": {
+        "one": 0.96,
+        "more": 0.04
+      }
+    },
+    "show.tipAmount": {
+      "type": "choice",
+      "choice": "stat",
+      "confidence": 0.98,
+      "probabilities": {
+        "stat": 0.99,
+        "hero": 0.01,
+        "progress": 0
+      }
+    },
+    "asked.value.totalAmount": {
+      "type": "choice",
+      "choice": "asked",
+      "confidence": 1,
+      "probabilities": {
+        "asked": 1,
+        "added": 0
+      }
+    },
+    "written.totalAmount": {
+      "type": "choice",
+      "choice": "right",
+      "confidence": 1,
+      "probabilities": {
+        "right": 1,
+        "wrong": 0
+      }
+    },
+    "expr.totalAmount": {
+      "type": "choice",
+      "choice": "add:billAmount:tipAmount",
+      "confidence": 0.97,
+      "probabilities": {
+        "copy:billAmount:": 0,
+        "copy:tipAmount:": 0,
+        "add:billAmount:tipAmount": 0.97,
+        "subtract:billAmount:tipAmount": 0,
+        "subtract:tipAmount:billAmount": 0,
+        "multiply:billAmount:people": 0,
+        "divide:billAmount:people": 0,
+        "divide:tipAmount:people": 0,
+        "divide_up:billAmount:people": 0,
+        "divide_up:tipAmount:people": 0,
+        "percent_of:billAmount:tipPercent": 0,
+        "percent_of:tipAmount:tipPercent": 0,
+        "add_percent:billAmount:tipPercent": 0.03,
+        "add_percent:tipAmount:tipPercent": 0,
+        "subtract_percent:billAmount:tipPercent": 0,
+        "subtract_percent:tipAmount:tipPercent": 0,
+        "round_up:billAmount:": 0,
+        "round_up:tipAmount:": 0,
+        "unavailable": 0
+      }
+    },
+    "steps.totalAmount": {
+      "type": "choice",
+      "choice": "one",
+      "confidence": 1,
+      "probabilities": {
+        "one": 1,
+        "more": 0
+      }
+    },
+    "show.totalAmount": {
+      "type": "choice",
+      "choice": "stat",
+      "confidence": 0.88,
+      "probabilities": {
+        "stat": 0.92,
+        "hero": 0.08,
+        "progress": 0
+      }
+    },
+    "asked.value.perPerson": {
+      "type": "choice",
+      "choice": "asked",
+      "confidence": 1,
+      "probabilities": {
+        "asked": 1,
+        "added": 0
+      }
+    },
+    "written.perPerson": {
+      "type": "choice",
+      "choice": "right",
+      "confidence": 1,
+      "probabilities": {
+        "right": 1,
+        "wrong": 0
+      }
+    },
+    "expr.perPerson": {
+      "type": "choice",
+      "choice": "divide:totalAmount:people",
+      "confidence": 0.82,
+      "probabilities": {
+        "copy:billAmount:": 0,
+        "copy:tipAmount:": 0,
+        "copy:totalAmount:": 0,
+        "add:billAmount:tipAmount": 0,
+        "add:billAmount:totalAmount": 0,
+        "add:tipAmount:totalAmount": 0,
+        "subtract:billAmount:tipAmount": 0,
+        "subtract:billAmount:totalAmount": 0,
+        "subtract:tipAmount:billAmount": 0,
+        "subtract:tipAmount:totalAmount": 0,
+        "subtract:totalAmount:billAmount": 0,
+        "subtract:totalAmount:tipAmount": 0,
+        "multiply:billAmount:people": 0,
+        "divide:billAmount:people": 0,
+        "divide:tipAmount:people": 0,
+        "divide:totalAmount:people": 0.83,
+        "divide_up:billAmount:people": 0,
+        "divide_up:tipAmount:people": 0,
+        "divide_up:totalAmount:people": 0.16,
+        "percent_of:billAmount:tipPercent": 0,
+        "percent_of:tipAmount:tipPercent": 0,
+        "percent_of:totalAmount:tipPercent": 0,
+        "add_percent:billAmount:tipPercent": 0,
+        "add_percent:tipAmount:tipPercent": 0,
+        "add_percent:totalAmount:tipPercent": 0,
+        "subtract_percent:billAmount:tipPercent": 0,
+        "subtract_percent:tipAmount:tipPercent": 0,
+        "subtract_percent:totalAmount:tipPercent": 0,
+        "round_up:billAmount:": 0,
+        "round_up:tipAmount:": 0,
+        "round_up:totalAmount:": 0,
+        "unavailable": 0.01
+      }
+    },
+    "steps.perPerson": {
+      "type": "choice",
+      "choice": "one",
+      "confidence": 0.96,
+      "probabilities": {
+        "one": 0.98,
+        "more": 0.02
+      }
+    },
+    "show.perPerson": {
+      "type": "choice",
+      "choice": "stat",
+      "confidence": 0.96,
+      "probabilities": {
+        "stat": 0.97,
+        "hero": 0.03,
+        "progress": 0
+      }
+    }
+  }
+}

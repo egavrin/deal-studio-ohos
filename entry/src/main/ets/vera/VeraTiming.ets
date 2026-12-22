@@ -45,11 +45,10 @@ export function trace(event: string, fields: Record<string, Object>): void {
  * One answer of the phone's function lookup (find_intent_function / find_sdk_function) as a hole writer is shown it: what
  * the host replays when it writes holes without the phone's index (vera-tuning's lookup cache).
  */
-export function traceLookup(tool: string, query: string, both: boolean, text: string): void {
+export function traceLookup(tool: string, query: string, text: string): void {
   let fields: Record<string, Object> = {}
   fields['tool'] = tool
   fields['query'] = query
-  fields['both'] = both
   fields['text'] = text
   trace('lookup', fields)
 }
@@ -107,7 +106,7 @@ function rel(at: number, from: number): string {
   return at > 0 ? (at - from).toString() : '-'
 }
 
-/** One line per model request: `src` says who asked (gen, chat, uineeds), `round` which round of its loop. */
+/** One line per model request: `src` says who asked (gen, chat, sketch), `round` which round of its loop. */
 export function logTurn(src: string, round: number, t: TurnTiming): void {
   console.info('VERA-T turn src=' + src + ' round=' + round.toString() +
     ' firstByte=' + rel(t.firstByteAt, t.sentAt) +

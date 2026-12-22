@@ -207,7 +207,7 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
 | **ScreenPlan** | the one plan format both paths give: the screen's *state* (named values), its *slots* (each thing it does, with what it reads and writes, and whether it is a phone action) and the *components* that fill them. A slot is *open* until something fills it; a plan with an open slot is not served | `ScreenPlan.ets` |
 | **effect** | one of six phone actions the composer wires itself: vibrate, beep, add to calendar, navigate, clear calendar, open calendar | `EFFECTS` in `VeraCompose.ets` |
 | **hole** | what the model writes for slots nothing ready fills. A *catalogue hole* is one function body inside a section; a **section hole** is a whole section for the open slots; the **whole-screen hole** is the screen as one section | `VeraHoles.ets`, `agent/AgentHole.ets`, `agent/AgentCustom.ets` |
-| ~~blocks~~ (removed) | Jev's pick of a layout and sections straight from the request, without a sketch; `VeraTemplatePipeline.ets` and the request rewrite it used (`VeraRequestExpand.ets`) are deleted; the alignment harness (`align-lib.js`) asks Jev for the pick itself | |
+| ~~blocks~~ (removed) | Jev's pick of a layout and sections straight from the request, without a sketch; `VeraTemplatePipeline.ets` and the request rewrite it used (`VeraRequestExpand.ets`) are deleted, and so is the pick itself (`selectSections`, `readSectionPick` in `VeraSectionCompose.ets`) | |
 | **notice** | a warning banner in place of what could not be built: "Not available on this phone" with the writer's own sentence, or "Part of this app could not be built" | `noticeBlock` in `agent/AgentHole.ets` |
 
 ## The algorithm
@@ -248,7 +248,7 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
    8 prompts live, one changed (`set an alarm for my medication every day` is a `reminders` section instead of a notice)
    and none given a section wrongly; not yet run on the 121 prompts or on a phone.
    The default pool (`--ps veraAlign 1` gives the plain one: ready kinds, `reminders`, `calendar_event`) offers every section that stands alone, not only the plan's ready kinds (timer, note, rating,
-   record_log and progress_goal as well), bar `actions`, `metrics`, `intent_panel` and `filter_box`. What is still left is then
+   record_log and progress_goal as well), bar `actions`, `metrics` and `filter_box`. What is still left is then
    asked once more among the **readers** (`list_summary`, `number_strip`, ...) a section on the screen can feed: every port the
    reader reads must be published, by name and type, by a section chosen already (`readerKinds`). Host-checked (`align-agent-check.js`) and run on
    the phone on five short prompts: no section was chosen wrongly (`reminders@0.97` for a daily water reminder, `none` for a workout timer
@@ -271,8 +271,8 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
    hole that follows writes it or reports it. The plan's own questions to the person are part of every "did the request
    ask for this" question to Jev (inputs, figures, fields and items of "other" alike).
 5. **Section hole.** One section is written for the open slots (`writeHole`, `writeSection`):
-   - for every need the app's own lookups run first (in parallel; the plan's `phone` flag no longer decides whether to look) (`find_intent_function`, keyword and embedding rankings
-     together; `find_sdk_function`), and the section may call only targets they returned -- every `sdk.call` target is
+   - for every need the app's own lookups run first (in parallel; the plan's `phone` flag no longer decides whether to look) (`find_sdk_function`, then
+     `find_intent_function`, both by embeddings; `lookupText` in `agent/AgentHost.ets` fits whole records of each), and the section may call only targets they returned -- every `sdk.call` target is
      checked before serving;
    - it is compiled and run once with every handler tapped; failures are quoted back for a repair, at most twice;
    - Jev reads it against each need; a need it reads as not done is asked for again;

@@ -14,6 +14,7 @@ function fresh() {
   new Function('require','module','exports',js)(name => {
     if(name==='@kit.CoreFileKit') return {fileIo:platformFs}
     if(name==='./LocalJev') return {localJev:{isReady:()=>ready}}
+    if(name==='./LocalModelConfig') return {LOCAL_MODEL:{name:'fixture-local-model'}}
     throw Error(name)
   },mod,mod.exports)
   const store=new mod.exports.SettingsStore();store.init('/fake');return store

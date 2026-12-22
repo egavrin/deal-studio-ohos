@@ -1,0 +1,2265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERA Studio on HarmonyOS — architecture analysis</title>
+<meta name="description" content="VERA Studio on HarmonyOS: architecture, generation pipeline, language, compilation, runtime and rendering, with six diagrams.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#F4F6F3; --surface:#FFFFFF; --ink:#14181C; --muted:#5B6670;
+  --line:#D9E0D9; --signal:#0E6E63; --fill:#ECF1EC; --warn:#8F5A13;
+  --display:Archivo,"Helvetica Neue",Arial,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light dark;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0F1419; --surface:#161D24; --ink:#E4EAE6; --muted:#94A1A8;
+    --line:#263139; --signal:#45C3B7; --fill:#1B242C; --warn:#D9A441;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0; background:var(--paper); color:var(--ink);
+  font-family:var(--body); font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased}
+a{color:var(--signal); text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{border-bottom:1px solid var(--line); background:var(--surface);
+  padding:14px 24px; display:flex; gap:18px; align-items:baseline; flex-wrap:wrap;
+  position:sticky; top:0; z-index:10}
+.topbar .brand{font-family:var(--display); font-weight:700; letter-spacing:-.01em}
+.topbar .meta{font-family:var(--mono); font-size:11px; color:var(--muted); letter-spacing:.04em}
+.wrap{max-width:1400px; margin:0 auto; padding:40px 24px 96px}
+header.page{display:flex; flex-direction:column; gap:12px; margin-bottom:40px}
+.eyebrow{font-family:var(--mono); font-size:12px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--signal)}
+header.page h1{font-family:var(--display); font-weight:700; font-size:clamp(30px,4.4vw,44px);
+  line-height:1.08; letter-spacing:-.02em; margin:0; text-wrap:balance}
+header.page .meta{color:var(--muted); font-size:14px; max-width:78ch}
+header.page .meta code{font-size:.92em}
+.layout{display:grid; grid-template-columns:230px minmax(0,1fr); gap:40px}
+nav.toc{position:sticky; top:76px; align-self:start; max-height:calc(100vh - 96px);
+  overflow:auto; font-size:13px; line-height:1.45; border-left:1px solid var(--line); padding-left:18px}
+nav.toc .toc-label{font-family:var(--mono); font-size:10px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--muted); margin-bottom:10px}
+nav.toc ul{list-style:none; margin:0; padding:0}
+nav.toc ul ul{margin:2px 0 8px 12px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted)}
+nav.toc a:hover{color:var(--ink); text-decoration:none}
+article{min-width:0; max-width:none}
+article p,article ul,article ol,article blockquote{max-width:88ch}
+article h1,article h2,article h3,article h4{font-family:var(--display);
+  letter-spacing:-.01em; line-height:1.18; text-wrap:balance; scroll-margin-top:88px}
+article h2{font-size:26px; margin:52px 0 16px; padding-top:18px; border-top:1px solid var(--line)}
+article h3{font-size:19px; margin:32px 0 10px}
+article h4{font-size:16px; margin:24px 0 8px}
+article p{margin:0 0 13px}
+article ul,article ol{margin:0 0 14px; padding-left:24px}
+article li{margin:4px 0}
+article li>ul,article li>ol{margin:4px 0}
+article hr{border:0; border-top:1px solid var(--line); margin:40px 0}
+article blockquote{margin:0 0 14px; padding:10px 16px; border-left:3px solid var(--signal);
+  background:var(--fill); color:var(--muted)}
+code{font-family:var(--mono); font-size:.89em; background:var(--fill); padding:1px 5px;
+  border-radius:3px; overflow-wrap:anywhere}
+pre{background:var(--surface); border:1px solid var(--line); padding:14px 16px;
+  overflow:auto; margin:0 0 16px; line-height:1.5}
+pre code{background:none; padding:0; font-size:12.5px; white-space:pre}
+table{border-collapse:collapse; width:100%; margin:0 0 18px; font-size:14px;
+  display:block; overflow-x:auto}
+thead th{background:var(--fill); text-align:left}
+th,td{border:1px solid var(--line); padding:7px 10px; vertical-align:top}
+tbody tr:nth-child(even){background:color-mix(in srgb, var(--fill) 45%, transparent)}
+article table code{font-size:.86em}
+footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--line);
+  color:var(--muted); font-size:12.5px}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr; gap:24px}
+  nav.toc{position:static; max-height:none; border-left:0; border-top:1px solid var(--line);
+    border-bottom:1px solid var(--line); padding:12px 0}
+  .wrap{padding:24px 16px 64px}
+}
+@media print{
+  .topbar,nav.toc{display:none}
+  body{background:#fff; color:#000; font-size:10.5pt}
+  .wrap{max-width:none; padding:0}
+  .layout{display:block}
+  article{max-width:none}
+  a{color:#000}
+  pre,table{break-inside:avoid}
+  article h2{break-after:avoid}
+}
+
+figure.fig{margin:26px 0 32px}
+figure.fig .fig-frame{background:#F4F6F3; border:1px solid var(--line); padding:12px; overflow-x:auto}
+figure.fig svg{max-width:100%; height:auto; display:block; margin:0 auto}
+figure.fig figcaption{margin-top:9px; font-size:13px; color:var(--muted); line-height:1.5; max-width:88ch}
+figure.fig .fig-open{font-family:var(--mono); font-size:11px; white-space:nowrap; margin-left:6px}
+@media print{ figure.fig{break-inside:avoid} }
+</style>
+</head>
+<body>
+<div class="topbar"><span class="brand">VERA Studio · architecture analysis</span><span class="meta">tree d6d9797 · 2026-11-18 · code · docs · device E2E · 6 figures</span></div>
+<div class="wrap">
+  <header class="page">
+    <div class="eyebrow">VERA · on-device generation</div>
+    <h1>VERA Studio on HarmonyOS — architecture analysis</h1>
+    <p class="meta">Analysed tree: <code>cortex/persisted-run-log</code> at <code>d6d9797</code> (PR #55 merged with upstream <code>main</code> at <code>6c70d37</code>). Evidence: <code>[C]</code> code with <code>path:line</code>, <code>[D]</code> repository documents, <code>[E]</code> the real device run (SGT-AL10, OpenHarmony 7.0, API 26). Six figures describe the system map, catalogue, compiler, generation, runtime and rendering.</p>
+  </header>
+  <div class="layout">
+    <nav class="toc" aria-label="Contents"><div class="toc-label">Contents / 目录</div><div class="toc">
+<ul>
+<li><a href="#0-executive-summary">0. Executive summary</a></li>
+<li><a href="#1-repository-and-host-app-map">1. Repository and host-app map</a></li>
+<li><a href="#2-the-vera-l-language">2. The VERA-L language</a><ul>
+<li><a href="#21-surface-syntax">2.1 Surface syntax</a></li>
+<li><a href="#22-types">2.2 Types</a></li>
+<li><a href="#23-program-contract">2.3 Program contract</a></li>
+<li><a href="#24-stdui-the-ui-language">2.4 std/ui — the UI language</a></li>
+<li><a href="#25-other-std-modules">2.5 Other std modules</a></li>
+<li><a href="#26-purity-effects-traps-limits">2.6 Purity, effects, traps, limits</a></li>
+</ul>
+</li>
+<li><a href="#3-compiler-and-bytecode">3. Compiler and bytecode</a><ul>
+<li><a href="#31-pipeline">3.1 Pipeline</a></li>
+<li><a href="#32-instruction-set">3.2 Instruction set</a></li>
+</ul>
+</li>
+<li><a href="#4-the-virtual-machine">4. The virtual machine</a></li>
+<li><a href="#5-generation-pipeline">5. Generation pipeline</a><ul>
+<li><a href="#51-modes-and-configuration">5.1 Modes and configuration</a></li>
+<li><a href="#52-prompt-assembly">5.2 Prompt assembly</a></li>
+<li><a href="#53-the-cloud-engine">5.3 The cloud engine</a></li>
+<li><a href="#54-discovery-intents-sdk-functions-components">5.4 Discovery: intents, SDK functions, components</a></li>
+<li><a href="#55-the-route-surface-agent-whole-screen">5.5 The route: surface → agent → whole screen</a></li>
+<li><a href="#56-assembly-checks-and-the-retry-loop">5.6 Assembly, checks and the retry loop</a></li>
+<li><a href="#57-refinement">5.7 Refinement</a></li>
+<li><a href="#58-metrics-and-the-run-log-pr-55">5.8 Metrics and the run log (PR #55)</a></li>
+<li><a href="#59-quality-and-performance-of-model-written-code">5.9 Quality and performance of model-written code</a></li>
+</ul>
+</li>
+<li><a href="#6-on-device-execution-and-rendering">6. On-device execution and rendering</a><ul>
+<li><a href="#61-host-app-structure">6.1 Host app structure</a></li>
+<li><a href="#62-booting-a-program">6.2 Booting a program</a></li>
+<li><a href="#63-three-trees-and-arkui-reconciliation">6.3 Three trees and ArkUI reconciliation</a></li>
+<li><a href="#631-components-one-branch-per-node-kind">6.3.1 Components: one branch per node kind</a></li>
+<li><a href="#632-layout-arkui-measures-the-theme-decides">6.3.2 Layout: ArkUI measures, the theme decides</a></li>
+<li><a href="#633-painting-animation-and-input">6.3.3 Painting, animation and input</a></li>
+<li><a href="#64-input-state-and-persistence">6.4 Input, state and persistence</a></li>
+<li><a href="#65-effects-intents-sdk-adapters-calendar">6.5 Effects: intents, SDK adapters, Calendar</a></li>
+<li><a href="#66-surfaces-3d-and-animation">6.6 Surfaces, 3D and animation</a></li>
+<li><a href="#67-widgets-and-forms">6.7 Widgets and forms</a></li>
+<li><a href="#68-storage-layout">6.8 Storage layout</a></li>
+<li><a href="#69-chat-and-other-host-surfaces">6.9 Chat and other host surfaces</a></li>
+<li><a href="#610-usb-network-optional-host-capability">6.10 USB network (optional host capability)</a></li>
+</ul>
+</li>
+<li><a href="#7-native-layer-and-verification">7. Native layer and verification</a><ul>
+<li><a href="#71-native-modules">7.1 Native modules</a></li>
+<li><a href="#72-host-verification">7.2 Host verification</a></li>
+</ul>
+</li>
+<li><a href="#8-end-to-end-validation-on-the-real-device">8. End-to-end validation on the real device</a><ul>
+<li><a href="#81-device-and-runtime-environment">8.1 Device and runtime environment</a></li>
+<li><a href="#82-run-1-compose-path-no-model-written-program">8.2 Run 1 — compose path (no model-written program)</a></li>
+<li><a href="#83-run-2-refinement-model-written-program">8.3 Run 2 — refinement (model-written program)</a></li>
+<li><a href="#84-run-3-after-the-upstream-merge">8.4 Run 3 — after the upstream merge</a></li>
+<li><a href="#85-what-is-proven-and-what-is-not">8.5 What is proven, and what is not</a></li>
+</ul>
+</li>
+<li><a href="#9-findings-drift-and-risks">9. Findings, drift and risks</a></li>
+<li><a href="#appendix-a-key-line-references">Appendix A — key line references</a></li>
+<li><a href="#appendix-b-evidence-commands-this-session">Appendix B — evidence commands (this session)</a></li>
+<li><a href="#appendix-c-notes-on-evidence-quality">Appendix C — notes on evidence quality</a></li>
+</ul>
+</div>
+</nav>
+    <article>
+<p><strong>Scope.</strong> This document analyses the implementation and documentation in this repository
+(<code>deal-studio-ohos</code>, the app <code>com.vera.probe.dyn</code>) and validates the architecture against a real
+end-to-end run on the connected HarmonyOS device. It describes the language, compiler, VM, generation
+pipeline, on-device execution/rendering, host-app structure, native layer, and the measured device
+behaviour.</p>
+<p><strong>Tree analysed.</strong> Branch <code>cortex/persisted-run-log</code> at commit <code>d6d9797</code> (the PR #55 branch after
+merging upstream <code>main</code> at <code>6c70d37</code>).</p>
+<p><strong>Evidence conventions.</strong> <code>[C]</code> = verified in code with <code>path:line</code>; <code>[D]</code> = verified in a repository
+document; <code>[E]</code> = observed on the device in this session, with the command/output or log line quoted.
+Documentation that has drifted from the code is called out where it matters (notably
+<code>docs/vera-ui-architecture.md</code>, which says so itself, and the older counts in <code>docs/architecture.html</code>).</p>
+<hr />
+<h2 id="0-executive-summary">0. Executive summary</h2>
+<p>VERA Studio is a HarmonyOS application that turns a plain-language request into a working app made of
+native ArkUI components. The generated app is a program in <strong>VERA-L</strong>, a small statically-typed
+language; the program is written (mostly) by a cloud chat model, <strong>compiled on the phone</strong>, executed by
+an in-process <strong>virtual machine</strong>, and drawn by one renderer that maps the VM's data tree onto ArkUI.
+The program never touches ArkUI or the platform directly: it returns <em>data</em>, the host owns every
+native object and every system call.</p>
+<p>Three design choices carry the architecture:</p>
+<ol>
+<li><strong>The catalogue is the single source of truth.</strong> One table describes each <code>std/ui</code> component; the
+   compiler's accepted signatures, the prompt text and the renderer's vocabulary are all generated
+   from it ([C] <code>entry/src/main/ets/vera/VeraUiCatalog.ets:167</code>, <code>VeraCompiler.ets:1231</code>,
+   <code>describeCatalogForPrompt</code> at <code>VeraUiCatalog.ets:811</code>). The renderer keeps a second explicit list of
+   node kinds and reports any drift against the catalogue at mount ([C]
+   <code>components/VeraPreview.ets:607</code>, <code>:618-627</code>).</li>
+<li><strong>Compilation and checking happen on the device.</strong> The model's reply is parsed, type-checked against
+   the catalogue and platform index, compiled to VBC2 bytecode, smoke-run, and only then served
+   ([C] <code>VeraCompiler.ets:3426</code>, <code>GeneratePage.ets:1579-1808</code>, <code>VeraSmoke.ets</code>). Compiler diagnostics go
+   back to the model for at most three attempts.</li>
+<li><strong>The VM is sealed.</strong> It runs bytecode with an external-function table and no system handle; the
+   only outward path is an <em>effect</em> queued from a handler and executed by the host after the handler
+   returns ([C] <code>VeraInterpreter.ets:133</code>, <code>VeraUi.ets:440-470</code>, <code>VeraPreview.ets:2423</code>). A wrong
+   generation can produce a wrong screen or a trapped program, not an arbitrary system call.</li>
+</ol>
+<p>Today there are two families of screen construction, chosen by the route:</p>
+<ul>
+<li><strong>Compose-first (agent) path</strong> — the model writes a <em>plan of needs</em> in JSON; the phone chooses
+  catalogue blocks (parts/sections), has the model fill their content, and assembles and compiles the
+  program on the device. A simple screen may involve no model-written program at all.</li>
+<li><strong>Model-written program path</strong> — the model writes the whole VERA-L program (from scratch, as a
+  refinement, or as a game/surface/3D program), with retries fed by compiler diagnostics.</li>
+</ul>
+<p>Both end in the same place: VBC2 → VM → data UI tree → ArkUI, with state persisted per project
+version and every run optionally logged to an append-only run log.</p>
+<p><strong>Key counts (verified in this tree):</strong> 71,256 lines of ArkTS in <code>entry/src/main/ets</code>; 64
+<code>std/ui</code> components in the catalogue; 60 style sets; 16 icons; 6 theme presets; 31 VM opcodes;
+317 lines in the main prompt (<code>vera-skill.txt</code>); 3 generation modes; 7 <code>std</code> modules exposed to
+programs.</p>
+<figure class="fig" id="fig-1"><div class="fig-frame"><svg class="fig-svg" width="533pt" height="606pt"
+ viewBox="0.00 0.00 532.80 605.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 591.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-591.4 518.4,-591.4 518.4,14.4 -14.4,14.4"/>
+<g id="clust1" class="cluster">
+<title>cluster_cloud</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" stroke-dasharray="5,2" d="M33,-497C33,-497 171,-497 171,-497 177,-497 183,-503 183,-509 183,-509 183,-557 183,-557 183,-563 177,-569 171,-569 171,-569 33,-569 33,-569 27,-569 21,-563 21,-557 21,-557 21,-509 21,-509 21,-503 27,-497 33,-497"/>
+<text text-anchor="middle" x="102" y="-557.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">CLOUD</text>
+</g>
+<g id="clust2" class="cluster">
+<title>cluster_app</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" d="M20,-8C20,-8 184,-8 184,-8 190,-8 196,-14 196,-20 196,-20 196,-460 196,-460 196,-466 190,-472 184,-472 184,-472 20,-472 20,-472 14,-472 8,-466 8,-460 8,-460 8,-20 8,-20 8,-14 14,-8 20,-8"/>
+<text text-anchor="middle" x="102" y="-460.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">HOST APP · ArkTS / ArkUI</text>
+</g>
+<g id="clust3" class="cluster">
+<title>cluster_os</title>
+<path fill="#f4f6f3" stroke="#d9e0d9" d="M216,-8C216,-8 484,-8 484,-8 490,-8 496,-14 496,-20 496,-20 496,-66 496,-66 496,-72 490,-78 484,-78 484,-78 216,-78 216,-78 210,-78 204,-72 204,-66 204,-66 204,-20 204,-20 204,-14 210,-8 216,-8"/>
+<text text-anchor="middle" x="350" y="-66.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">HARMONYOS</text>
+</g>
+<!-- model -->
+<g id="node1" class="node">
+<title>model</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M162.5,-543C162.5,-543 41.5,-543 41.5,-543 35.5,-543 29.5,-537 29.5,-531 29.5,-531 29.5,-517 29.5,-517 29.5,-511 35.5,-505 41.5,-505 41.5,-505 162.5,-505 162.5,-505 168.5,-505 174.5,-511 174.5,-517 174.5,-517 174.5,-531 174.5,-531 174.5,-537 168.5,-543 162.5,-543"/>
+<text text-anchor="middle" x="102" y="-531.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Chat model</text>
+<text text-anchor="middle" x="102" y="-521.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">OpenAI&#45;compatible</text>
+<text text-anchor="middle" x="102" y="-511.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">plan · source · section text</text>
+</g>
+<!-- gen -->
+<g id="node2" class="node">
+<title>gen</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M175.5,-446C175.5,-446 28.5,-446 28.5,-446 22.5,-446 16.5,-440 16.5,-434 16.5,-434 16.5,-422 16.5,-422 16.5,-416 22.5,-410 28.5,-410 28.5,-410 175.5,-410 175.5,-410 181.5,-410 187.5,-416 187.5,-422 187.5,-422 187.5,-434 187.5,-434 187.5,-440 181.5,-446 175.5,-446"/>
+<text text-anchor="middle" x="102" y="-430.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">GeneratePage</text>
+<text text-anchor="middle" x="102" y="-420.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">prompt · route · retries · metrics</text>
+</g>
+<!-- model&#45;&gt;gen -->
+<g id="edge1" class="edge">
+<title>model&#45;&gt;gen</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M102,-504.88C102,-490.03 102,-468.91 102,-452.72"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="104.28,-452.62 102,-446.12 99.73,-452.62 104.28,-452.62"/>
+<text text-anchor="middle" x="113" y="-482.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reply</text>
+</g>
+<!-- agent -->
+<g id="node3" class="node">
+<title>agent</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M149.5,-373C149.5,-373 36.5,-373 36.5,-373 30.5,-373 24.5,-367 24.5,-361 24.5,-361 24.5,-349 24.5,-349 24.5,-343 30.5,-337 36.5,-337 36.5,-337 149.5,-337 149.5,-337 155.5,-337 161.5,-343 161.5,-349 161.5,-349 161.5,-361 161.5,-361 161.5,-367 155.5,-373 149.5,-373"/>
+<text text-anchor="middle" x="93" y="-357.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Agent &amp; composer</text>
+<text text-anchor="middle" x="93" y="-347.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">plan · choose · fill · holes</text>
+</g>
+<!-- gen&#45;&gt;agent -->
+<g id="edge2" class="edge">
+<title>gen&#45;&gt;agent</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M99.82,-409.81C98.67,-400.74 97.24,-389.48 95.99,-379.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="98.23,-379.19 95.16,-373.03 93.72,-379.76 98.23,-379.19"/>
+</g>
+<!-- compiler -->
+<g id="node4" class="node">
+<title>compiler</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M133.5,-300C133.5,-300 36.5,-300 36.5,-300 30.5,-300 24.5,-294 24.5,-288 24.5,-288 24.5,-276 24.5,-276 24.5,-270 30.5,-264 36.5,-264 36.5,-264 133.5,-264 133.5,-264 139.5,-264 145.5,-270 145.5,-276 145.5,-276 145.5,-288 145.5,-288 145.5,-294 139.5,-300 133.5,-300"/>
+<text text-anchor="middle" x="85" y="-284.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VeraCompiler</text>
+<text text-anchor="middle" x="85" y="-274.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">parse · analyse · emit</text>
+</g>
+<!-- agent&#45;&gt;compiler -->
+<g id="edge3" class="edge">
+<title>agent&#45;&gt;compiler</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M91.06,-336.81C90.04,-327.74 88.77,-316.48 87.66,-306.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="89.91,-306.23 86.92,-300.03 85.39,-306.74 89.91,-306.23"/>
+<text text-anchor="middle" x="103" y="-316.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">source</text>
+</g>
+<!-- vm -->
+<g id="node5" class="node">
+<title>vm</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M115.5,-227C115.5,-227 36.5,-227 36.5,-227 30.5,-227 24.5,-221 24.5,-215 24.5,-215 24.5,-203 24.5,-203 24.5,-197 30.5,-191 36.5,-191 36.5,-191 115.5,-191 115.5,-191 121.5,-191 127.5,-197 127.5,-203 127.5,-203 127.5,-215 127.5,-215 127.5,-221 121.5,-227 115.5,-227"/>
+<text text-anchor="middle" x="76" y="-211.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Virtual machine</text>
+<text text-anchor="middle" x="76" y="-201.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">sealed · data only</text>
+</g>
+<!-- compiler&#45;&gt;vm -->
+<g id="edge4" class="edge">
+<title>compiler&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M82.82,-263.81C81.67,-254.74 80.24,-243.48 78.99,-233.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="81.23,-233.19 78.16,-227.03 76.72,-233.76 81.23,-233.19"/>
+<text text-anchor="middle" x="93" y="-243.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">VBC2</text>
+</g>
+<!-- renderer -->
+<g id="node6" class="node">
+<title>renderer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M176,-145C176,-145 54,-145 54,-145 48,-145 42,-139 42,-133 42,-133 42,-121 42,-121 42,-115 48,-109 54,-109 54,-109 176,-109 176,-109 182,-109 188,-115 188,-121 188,-121 188,-133 188,-133 188,-139 182,-145 176,-145"/>
+<text text-anchor="middle" x="115" y="-129.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VeraPreview</text>
+<text text-anchor="middle" x="115" y="-119.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">decode · reconcile · render</text>
+</g>
+<!-- vm&#45;&gt;renderer -->
+<g id="edge5" class="edge">
+<title>vm&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M50.49,-190.88C39.94,-181.62 31.69,-169.88 39,-159 41.45,-155.35 44.42,-152.13 47.73,-149.29"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="49.41,-150.88 53.21,-145.13 46.66,-147.25 49.41,-150.88"/>
+<text text-anchor="middle" x="59" y="-170.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">view tree</text>
+<text text-anchor="middle" x="59" y="-161.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">(as data)</text>
+</g>
+<!-- renderer&#45;&gt;vm -->
+<g id="edge8" class="edge">
+<title>renderer&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M106.69,-145.05C101.06,-156.59 93.56,-171.99 87.38,-184.67"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="85.27,-183.8 84.46,-190.64 89.36,-185.8 85.27,-183.8"/>
+<text text-anchor="middle" x="142.5" y="-165.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">handler(state, value)</text>
+</g>
+<!-- store -->
+<g id="node7" class="node">
+<title>store</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M148.5,-52C148.5,-52 81.5,-52 81.5,-52 75.5,-52 69.5,-46 69.5,-40 69.5,-40 69.5,-28 69.5,-28 69.5,-22 75.5,-16 81.5,-16 81.5,-16 148.5,-16 148.5,-16 154.5,-16 160.5,-22 160.5,-28 160.5,-28 160.5,-40 160.5,-40 160.5,-46 154.5,-52 148.5,-52"/>
+<text text-anchor="middle" x="115" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ProjectStore</text>
+<text text-anchor="middle" x="115" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">versions · state</text>
+</g>
+<!-- renderer&#45;&gt;store -->
+<g id="edge11" class="edge">
+<title>renderer&#45;&gt;store</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M115,-102.01C115,-88.63 115,-72.02 115,-58.68"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="112.73,-102.38 115,-108.88 117.28,-102.38 112.73,-102.38"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="117.28,-58.54 115,-52.04 112.73,-58.54 117.28,-58.54"/>
+<text text-anchor="middle" x="126" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">state</text>
+</g>
+<!-- arkui -->
+<g id="node8" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M475.5,-52C475.5,-52 390.5,-52 390.5,-52 384.5,-52 378.5,-46 378.5,-40 378.5,-40 378.5,-28 378.5,-28 378.5,-22 384.5,-16 390.5,-16 390.5,-16 475.5,-16 475.5,-16 481.5,-16 487.5,-22 487.5,-28 487.5,-28 487.5,-40 487.5,-40 487.5,-46 481.5,-52 475.5,-52"/>
+<text text-anchor="middle" x="433" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+<text text-anchor="middle" x="433" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">native components</text>
+</g>
+<!-- renderer&#45;&gt;arkui -->
+<g id="edge6" class="edge">
+<title>renderer&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M188.17,-122.84C253.64,-119.02 344.08,-111 376,-95 392.97,-86.49 407.61,-70.79 417.8,-57.58"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="419.82,-58.66 421.89,-52.09 416.18,-55.94 419.82,-58.66"/>
+<text text-anchor="middle" x="419" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace writes</text>
+</g>
+<!-- platform -->
+<g id="node9" class="node">
+<title>platform</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M350,-52C350,-52 224,-52 224,-52 218,-52 212,-46 212,-40 212,-40 212,-28 212,-28 212,-22 218,-16 224,-16 224,-16 350,-16 350,-16 356,-16 362,-22 362,-28 362,-28 362,-40 362,-40 362,-46 356,-52 350,-52"/>
+<text text-anchor="middle" x="287" y="-36.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">intent driver · SDK adapters</text>
+<text text-anchor="middle" x="287" y="-26.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Calendar Kit</text>
+</g>
+<!-- renderer&#45;&gt;platform -->
+<g id="edge9" class="edge">
+<title>renderer&#45;&gt;platform</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M147.35,-108.88C176.18,-93.63 218.4,-71.29 248.86,-55.18"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="250.11,-57.09 254.79,-52.04 247.98,-53.07 250.11,-57.09"/>
+<text text-anchor="middle" x="199.5" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">effects</text>
+</g>
+<!-- arkui&#45;&gt;renderer -->
+<g id="edge7" class="edge">
+<title>arkui&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M412.69,-52.07C400.92,-61.1 385.42,-71.62 370,-78 313.92,-101.22 246.23,-113.29 194.69,-119.52"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="194.36,-117.27 188.17,-120.29 194.89,-121.79 194.36,-117.27"/>
+<text text-anchor="middle" x="350" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tap</text>
+</g>
+<!-- platform&#45;&gt;renderer -->
+<g id="edge10" class="edge">
+<title>platform&#45;&gt;renderer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M271.24,-52.24C258.15,-65.62 238.43,-83.73 218,-95 209.96,-99.43 201.21,-103.31 192.32,-106.67"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="191.48,-104.56 186.15,-108.92 193.04,-108.83 191.48,-104.56"/>
+<text text-anchor="middle" x="245.5" y="-88.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">answer</text>
+</g>
+<!-- catalogue -->
+<g id="node10" class="node">
+<title>catalogue</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M340.5,-543C340.5,-543 203.5,-543 203.5,-543 197.5,-543 191.5,-537 191.5,-531 191.5,-531 191.5,-517 191.5,-517 191.5,-511 197.5,-505 203.5,-505 203.5,-505 340.5,-505 340.5,-505 346.5,-505 352.5,-511 352.5,-517 352.5,-517 352.5,-531 352.5,-531 352.5,-537 346.5,-543 340.5,-543"/>
+<text text-anchor="middle" x="272" y="-531.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">CATALOGUES</text>
+<text text-anchor="middle" x="272" y="-521.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">std/ui (64) · intents · SDK · gfx</text>
+<text text-anchor="middle" x="272" y="-511.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">one source of truth</text>
+</g>
+<!-- catalogue&#45;&gt;agent -->
+<g id="edge12" class="edge">
+<title>catalogue&#45;&gt;agent</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M229.27,-504.98C222.69,-500.59 216.57,-495.3 212,-489 190.97,-460 220.86,-435.8 196,-410 177.6,-390.91 161.5,-408.29 138,-396 129.12,-391.36 120.58,-384.58 113.37,-377.92"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="114.87,-376.21 108.6,-373.36 111.72,-379.5 114.87,-376.21"/>
+<text text-anchor="middle" x="239" y="-425.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">parts / sections</text>
+</g>
+<!-- catalogue&#45;&gt;compiler -->
+<g id="edge13" class="edge">
+<title>catalogue&#45;&gt;compiler</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M251.61,-504.79C245.19,-496.89 241.14,-487.69 247,-480 255.1,-469.36 267.9,-482.64 276,-472 292.69,-450.08 294.26,-430.64 276,-410 242.18,-371.77 195.82,-434.23 162,-396 154.83,-387.89 167.22,-383.46 170,-373 174.11,-357.54 177.7,-351.02 170,-337 169.61,-336.3 141.57,-318.55 117.8,-303.59"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="118.9,-301.59 112.18,-300.06 116.47,-305.44 118.9,-301.59"/>
+<text text-anchor="middle" x="184" y="-389.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">signatures</text>
+</g>
+<!-- catalogue&#45;&gt;renderer -->
+<g id="edge14" class="edge">
+<title>catalogue&#45;&gt;renderer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M282.5,-504.76C287.34,-495.31 292.55,-483.39 295,-472 300.79,-445.06 300.47,-437.01 295,-410 270.97,-291.31 274.75,-244.5 189,-159 185.03,-155.04 180.48,-151.56 175.63,-148.51"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="176.57,-146.42 169.81,-145.11 174.28,-150.35 176.57,-146.42"/>
+<text text-anchor="middle" x="306.5" y="-316.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">kinds / styles</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 1 — System map. The VM holds no system handle: data goes to the renderer, taps come back as handler dispatches, and platform calls leave through a queued effect. <a class="fig-open" href="figures/1-system-map.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<hr />
+<h2 id="1-repository-and-host-app-map">1. Repository and host-app map</h2>
+<table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Location</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App manifest</td>
+<td><code>AppScope/app.json5</code>, <code>entry/src/main/module.json5</code></td>
+<td>Bundle <code>com.vera.probe.dyn</code>; abilities <code>EntryAbility</code>, <code>VeraFormAbility</code> (form), <code>UsbNetAbility</code> (VPN)</td>
+</tr>
+<tr>
+<td>UI pages</td>
+<td><code>entry/src/main/ets/pages/</code></td>
+<td><code>AppShell</code> navigation; <code>Index</code> (library), <code>ProjectPage</code>, <code>GeneratePage</code>, <code>RunnerPage</code>, <code>ChatPage</code>/<code>ChatListPage</code>, <code>AppsPage</code>, <code>SettingsPage</code>, <code>WidgetBindPage</code></td>
+</tr>
+<tr>
+<td>Renderer</td>
+<td><code>entry/src/main/ets/components/VeraPreview.ets</code> (5,460 lines)</td>
+<td>The one component that draws a generated program and dispatches its input</td>
+</tr>
+<tr>
+<td>Language</td>
+<td><code>entry/src/main/ets/vera/VeraCompiler.ets</code> (3,435), <code>VeraInterpreter.ets</code> (627)</td>
+<td>Lexer/parser/analyser/bytecode compiler; VM</td>
+</tr>
+<tr>
+<td>UI model</td>
+<td><code>VeraUi.ets</code> (1,226), <code>VeraUiCatalog.ets</code> (882), <code>VeraTheme.ets</code> (632), <code>VeraIcons.ets</code> (69), <code>VeraGfx.ets</code> (439)</td>
+<td>Decode/validate the view tree, the component table, style presets, icons, vector graphics</td>
+</tr>
+<tr>
+<td>Composition</td>
+<td><code>VeraCompose.ets</code> (4,866), <code>VeraTemplates.ets</code> (4,485), <code>VeraLayouts.ets</code>, <code>VeraHoles.ets</code>, <code>VeraComposition.ets</code></td>
+<td>Parts, sections, layouts, holes, the composable record</td>
+</tr>
+<tr>
+<td>Agent</td>
+<td><code>entry/src/main/ets/vera/agent/</code></td>
+<td>Route (<code>VeraBuildRoute</code>), plan (<code>NeedsPlan</code>), choose (<code>NeedsChoose</code>), align, fill, section writers, surface/3D/widget writers, surface play</td>
+</tr>
+<tr>
+<td>Models</td>
+<td><code>DeepSeekEngine.ets</code> (1,341), <code>LlamaEngine.ets</code> (206 + NAPI)</td>
+<td>Cloud OpenAI-compatible chat; on-device llama.cpp</td>
+</tr>
+<tr>
+<td>Discovery</td>
+<td><code>VeraIntentRegistry.ets</code>, <code>VeraIntentIndex.ets</code>, <code>VeraSdkIndex.ets</code>, <code>VeraUiIndex.ets</code>, <code>VeraEmbeddings.ets</code></td>
+<td>Keyword and embedding search over intents, SDK functions and UI components</td>
+</tr>
+<tr>
+<td>Platform seam</td>
+<td><code>VeraIntents.ets</code>, <code>VeraSdkBackend.ets</code> (5,430), <code>VeraCalendarSdk.ets</code></td>
+<td><code>insightIntentDriver</code> dispatch, curated SDK adapters, Calendar Kit</td>
+</tr>
+<tr>
+<td>Storage</td>
+<td><code>ProjectStore.ets</code> (451), <code>SettingsStore.ets</code> (404), <code>VeraRunLog.ets</code></td>
+<td>Projects/versions/state, device settings, run log</td>
+</tr>
+<tr>
+<td>Widgets</td>
+<td><code>VeraLiveWidget.ets</code> (1,106), <code>LiveFormService.ets</code>, <code>FormBindings.ets</code>, <code>formability/VeraFormAbility.ets</code>, <code>widget/</code></td>
+<td>Home-screen cards and the form extension</td>
+</tr>
+<tr>
+<td>Native</td>
+<td><code>entry/src/main/cpp/</code> (2,507 lines)</td>
+<td><code>libllama.so</code> (llama.cpp), <code>libphys.so</code> (Jolt), <code>libusbnet.so</code></td>
+</tr>
+<tr>
+<td>Host checks</td>
+<td><code>tools/vera-harness/</code> (≈70 checks)</td>
+<td>Node runner over the <code>.ets</code> sources, mock models, render proofs</td>
+</tr>
+</tbody>
+</table>
+<p>The module declares one UI ability (<code>EntryAbility</code>), a form extension (<code>VeraFormAbility</code>) and a VPN
+extension (<code>UsbNetAbility</code>) ([C] <code>entry/src/main/module.json5</code>); the form and VPN are described in
+§6.7 and §6.10. The app targets OpenHarmony (<code>runtimeOS: "OpenHarmony"</code>).</p>
+<hr />
+<h2 id="2-the-vera-l-language">2. The VERA-L language</h2>
+<h3 id="21-surface-syntax">2.1 Surface syntax</h3>
+<p>VERA-L is deliberately small. The lexer's keyword set is <code>import as from class function async let if
+else while for of break continue return true false null try catch new</code> ([C]
+<code>VeraCompiler.ets:422-425</code>). The parser accepts:</p>
+<ul>
+<li>imports (<code>import * as ui from "std/ui"</code>);</li>
+<li><code>@jsonable</code> classes with typed fields — the annotation marks the state classes whose values the host
+  may serialise;</li>
+<li>functions, including <code>async</code> functions and lambdas;</li>
+<li>statements <code>let</code>, assignment, <code>if</code>/<code>else</code>, <code>while</code>, <code>for (... of ...)</code>, <code>break</code>, <code>continue</code>,
+  <code>return</code>, <code>try</code>/<code>catch</code>, expression statements ([C] <code>VeraCompiler.ets:851-930</code>);</li>
+<li>expressions: numbers, strings, booleans, null, arrays, object literals, field select, index,
+  calls, unary/binary operators, lambdas, <code>await</code>, and the ensure-not-null postfix (<code>!</code>) ([C]
+  <code>VeraCompiler.ets:178-291</code>).</li>
+</ul>
+<p>Line comments (<code>//</code>) are the only comment form; block comments do not parse ([D]
+<code>docs/examples/shanghai-layover.vera:13-14</code>; [C] <code>VeraCompiler.ets:468-480</code>). String literals
+support <code>\n</code>, <code>\t</code>, <code>\\</code>, <code>\"</code> and <code>\uXXXX</code> escapes ([C] <code>VeraCompiler.ets:505-537</code>). Platform
+parameters are nevertheless passed as flat name/value arrays and the host builds the JSON payload,
+so a program never has to construct JSON text ([D] <code>docs/intent-call-contract.md:10-25</code>).</p>
+<p>The language changed over time: <code>docs/examples/shanghai-layover.vera</code> and the checked-in <code>vera-src/</code>
+sources import <code>std/intent</code> and <code>std/calendar</code>, which the current compiler no longer registers.
+The current registry is <code>std/ui</code>, <code>std/time</code>, <code>std/math</code>, <code>std/strings</code>, <code>std/sdk</code>, <code>std/gfx</code>,
+<code>std/scene</code> ([C] <code>VeraCompiler.ets:1602-1608</code>). Saved programs still run because they are executed
+from stored VBC2, not recompiled from source; but old <em>sources</em> are historical artifacts.</p>
+<h3 id="22-types">2.2 Types</h3>
+<p>The type system has primitives (<code>int</code>, <code>number</code>, <code>string</code>, <code>boolean</code>), class types (identity strings
+such as <code>std/gfx:Shape</code>), arrays, nullable types, function types and namespace types ([C]
+<code>VeraCompiler.ets:293-355</code>). The analyser performs assignability with subtype rules (<code>identical</code>,
+<code>subtypeOf</code>, <code>assignable</code>, <code>VeraCompiler.ets:355-390</code>) and enforces the signatures of every external
+function.</p>
+<p>The <strong>state class</strong> is part of the program contract: <code>init()</code> returns it, every handler takes it and
+returns it, <code>view(state)</code> reads it. State values are carried across program versions by a shape
+check: the VM exposes every class identity and field list it builds (<code>classShapes</code>, [C]
+<code>VeraInterpreter.ets:154-161</code>), and the host only restores saved state when the stamp and shape
+still match ([C] <code>ProjectStore.ets:143-171</code>, <code>VeraStateCarry.ets</code>).</p>
+<h3 id="23-program-contract">2.3 Program contract</h3>
+<p>Every program is a set of functions; the VM can call any of them as an entry ([C]
+<code>VeraCompiler.ets:2572-2575</code>). The host and the checks rely on:</p>
+<table>
+<thead>
+<tr>
+<th>Entry</th>
+<th>Signature</th>
+<th>Used by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>init</code></td>
+<td><code>() -&gt; AppState</code></td>
+<td>boot: initial state ([C] <code>VeraPreview.ets:704</code>)</td>
+</tr>
+<tr>
+<td><code>view</code></td>
+<td><code>(state) -&gt; ui.View</code></td>
+<td>every render ([C] <code>VeraPreview.ets:1102</code>)</td>
+</tr>
+<tr>
+<td>handlers</td>
+<td><code>(state, value: number|string|boolean) -&gt; state</code>, or <code>(state, pointer: gfx.Pointer)</code>, or <code>(state, event: scene.Event)</code></td>
+<td>taps, fields, surfaces, 3D events ([C] <code>VeraCompiler.ets:3094-3108</code>)</td>
+</tr>
+<tr>
+<td><code>widget</code></td>
+<td><code>(state[, size]) -&gt; ui.View</code>, synchronous</td>
+<td>home-screen cards ([C] <code>VeraCompiler.ets:1567-1579</code>)</td>
+</tr>
+<tr>
+<td><code>widgetRefresh</code></td>
+<td>synchronous update of a card</td>
+<td>periodic card refresh ([C] <code>VeraCompiler.ets:1579-1585</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>The compiler derives the handler map (<code>CompileResult.handlers</code>) so the smoke runner can call every
+handler before a program is served ([C] <code>VeraCompiler.ets:3043-3060</code>).</p>
+<h3 id="24-stdui-the-ui-language">2.4 <code>std/ui</code> — the UI language</h3>
+<p><code>std/ui</code> is not hand-written: the compiler's module interface is generated from the catalogue ([C]
+<code>VeraCompiler.ets:1231-1259</code>). The catalogue currently contains <strong>65 components</strong> ([C]
+<code>VeraUiCatalog.ets:167</code>; counted entries) across primitives and composites — e.g. <code>Column</code>, <code>Row</code>,
+<code>Card</code>, <code>Scroll</code>, <code>Text</code>, <code>Spacer</code>, <code>Image</code>, <code>Path</code>, <code>Button</code>, <code>Cell</code>, <code>TextField</code>, <code>Toggle</code>,
+<code>Checkbox</code>, <code>Slider</code>, <code>Canvas</code>, <code>Grid</code>, <code>Motion</code>, <code>Layers</code>, <code>Transform</code>, <code>Surface</code>, <code>World</code>,
+<code>ListItem</code>, <code>Ticker</code>, <code>Divider</code>, <code>BackHandler</code>, <code>Progress</code>, <code>ProgressRing</code>, <code>Select</code>, <code>Tabs</code>,
+<code>AppTheme</code>, <code>Hero</code>, <code>AdaptiveColumns</code>, <code>Header</code>, <code>Section</code>, <code>ListGroup</code>, <code>InsetBanner</code>,
+<code>EmptyState</code>, <code>Stat</code>, <code>MetricGroup</code>, <code>TileGrid</code>, <code>Tile</code>, <code>NumberText</code>, <code>ClockText</code>, <code>NumberStat</code>,
+<code>NumberField</code>, <code>TimeField</code>, <code>DateField</code>, <code>NumberListItem</code>, <code>ActionBar</code>, timelines, tables,
+sparklines and the remaining composites.</p>
+<p>Each row carries the language name, the node kind, typed props, a summary, an optional "when to reach
+for it" guidance string, and whether the card renderer supports it ([C]
+<code>VeraUiCatalog.ets:42-82</code>). Styles are closed sets: <strong>60 style sets</strong> are defined ([C]
+<code>VeraUiCatalog.ets:84</code>), and <code>resolveStyle</code> maps a style name to a concrete vocabulary ([C]
+<code>VeraUiCatalog.ets:682</code>).</p>
+<figure class="fig" id="fig-2"><div class="fig-frame"><svg class="fig-svg" width="508pt" height="213pt"
+ viewBox="0.00 0.00 508.30 212.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 198.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-198.4 493.9,-198.4 493.9,14.4 -14.4,14.4"/>
+<!-- row -->
+<g id="node1" class="node">
+<title>row</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M340.5,-184C340.5,-184 125.5,-184 125.5,-184 119.5,-184 113.5,-178 113.5,-172 113.5,-172 113.5,-160 113.5,-160 113.5,-154 119.5,-148 125.5,-148 125.5,-148 340.5,-148 340.5,-148 346.5,-148 352.5,-154 352.5,-160 352.5,-160 352.5,-172 352.5,-172 352.5,-178 346.5,-184 340.5,-184"/>
+<text text-anchor="middle" x="233" y="-168.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ONE CATALOGUE ROW</text>
+<text text-anchor="middle" x="233" y="-158.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">name · node kind · props · style set · guidance</text>
+</g>
+<!-- compiler -->
+<g id="node2" class="node">
+<title>compiler</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M136,-111C136,-111 12,-111 12,-111 6,-111 0,-105 0,-99 0,-99 0,-85 0,-85 0,-79 6,-73 12,-73 12,-73 136,-73 136,-73 142,-73 148,-79 148,-85 148,-85 148,-99 148,-99 148,-105 142,-111 136,-111"/>
+<text text-anchor="middle" x="74" y="-99.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">COMPILER SIGNATURE</text>
+<text text-anchor="middle" x="74" y="-89.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ui.Component(...) accepted</text>
+<text text-anchor="middle" x="74" y="-79.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">or rejected before it runs</text>
+</g>
+<!-- row&#45;&gt;compiler -->
+<g id="edge1" class="edge">
+<title>row&#45;&gt;compiler</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M195.32,-147.94C172.72,-137.7 143.81,-124.61 119.88,-113.78"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="120.77,-111.68 113.91,-111.07 118.89,-115.83 120.77,-111.68"/>
+<text text-anchor="middle" x="186" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">generated</text>
+</g>
+<!-- prompt -->
+<g id="node3" class="node">
+<title>prompt</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M290,-110C290,-110 176,-110 176,-110 170,-110 164,-104 164,-98 164,-98 164,-86 164,-86 164,-80 170,-74 176,-74 176,-74 290,-74 290,-74 296,-74 302,-80 302,-86 302,-86 302,-98 302,-98 302,-104 296,-110 290,-110"/>
+<text text-anchor="middle" x="233" y="-94.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">PROMPT PARAGRAPH</text>
+<text text-anchor="middle" x="233" y="-84.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">what it is · when to use it</text>
+</g>
+<!-- row&#45;&gt;prompt -->
+<g id="edge2" class="edge">
+<title>row&#45;&gt;prompt</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M233,-147.94C233,-138.75 233,-127.25 233,-117.16"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="235.28,-116.94 233,-110.44 230.73,-116.94 235.28,-116.94"/>
+<text text-anchor="middle" x="248" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">spliced</text>
+</g>
+<!-- renderer -->
+<g id="node4" class="node">
+<title>renderer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M467.5,-110C467.5,-110 330.5,-110 330.5,-110 324.5,-110 318.5,-104 318.5,-98 318.5,-98 318.5,-86 318.5,-86 318.5,-80 324.5,-74 330.5,-74 330.5,-74 467.5,-74 467.5,-74 473.5,-74 479.5,-80 479.5,-86 479.5,-86 479.5,-98 479.5,-98 479.5,-104 473.5,-110 467.5,-110"/>
+<text text-anchor="middle" x="399" y="-94.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">RENDERER BRANCH</text>
+<text text-anchor="middle" x="399" y="-84.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">node kind → ArkUI component</text>
+</g>
+<!-- row&#45;&gt;renderer -->
+<g id="edge3" class="edge">
+<title>row&#45;&gt;renderer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M272.34,-147.94C296.75,-137.35 328.2,-123.71 353.66,-112.67"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="354.6,-114.74 359.66,-110.07 352.79,-110.56 354.6,-114.74"/>
+<text text-anchor="middle" x="337.5" y="-127.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">mapped</text>
+</g>
+<!-- drift -->
+<g id="node5" class="node">
+<title>drift</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M465,-36C465,-36 333,-36 333,-36 327,-36 321,-30 321,-24 321,-24 321,-12 321,-12 321,-6 327,0 333,0 333,0 465,0 465,0 471,0 477,-6 477,-12 477,-12 477,-24 477,-24 477,-30 471,-36 465,-36"/>
+<text text-anchor="middle" x="399" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">STARTUP DRIFT CHECK</text>
+<text text-anchor="middle" x="399" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">catalogKinds() vs RENDERED</text>
+</g>
+<!-- renderer&#45;&gt;drift -->
+<g id="edge4" class="edge">
+<title>renderer&#45;&gt;drift</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M399,-73.94C399,-64.75 399,-53.25 399,-43.16"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="401.28,-42.94 399,-36.44 396.73,-42.94 401.28,-42.94"/>
+<text text-anchor="middle" x="437" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">checked at mount</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 2 — The catalogue triangle. A drift between the catalogue and the renderer is reported at startup rather than discovered as a blank area in a generated app. <a class="fig-open" href="figures/2-catalogue.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<p>The typed-number layer is a deliberate design response to a real failure mode: the language has no
+number formatting and no string-to-int. <code>IntText</code>/<code>IntStat</code>/<code>IntListItem</code> take a number and
+<code>IntField</code>/<code>TimeField</code> return one; the decoder formats them through <code>formatVeraNumber</code>
+([C] <code>VeraUi.ets:89-160</code>, <code>VeraUiNode.numberValue/prefix/suffix/decimals</code> at <code>VeraUi.ets:61-82</code>).</p>
+<p>The catalogue also defines <strong>34 core components</strong> that are always described to the model when the
+catalogue is cut down ([C] <code>VeraUiCatalog.ets:703-713</code>) and an embedding-selectable remainder
+(<code>selectUiComponents</code>, <code>VeraUiCatalog.ets:738</code>).</p>
+<h3 id="25-other-std-modules">2.5 Other <code>std</code> modules</h3>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Contents</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>std/time</code></td>
+<td>clock arithmetic/formatting</td>
+<td>[C] <code>VeraCompiler.ets:1314</code></td>
+</tr>
+<tr>
+<td><code>std/math</code></td>
+<td>arithmetic helpers</td>
+<td>[C] <code>VeraCompiler.ets:1295</code></td>
+</tr>
+<tr>
+<td><code>std/strings</code></td>
+<td>string helpers</td>
+<td>[C] <code>VeraCompiler.ets:1346</code></td>
+</tr>
+<tr>
+<td><code>std/sdk</code></td>
+<td>one function, <code>call(target, params, mode, handler): int</code>: intents and SDK targets</td>
+<td>[C] <code>VeraCompiler.ets:1390-1395</code>, [D] <code>docs/intent-call-contract.md</code></td>
+</tr>
+<tr>
+<td><code>std/gfx</code></td>
+<td>shape constructors and the <code>gfx.Pointer</code> passed to a <code>ui.Surface</code></td>
+<td>[C] <code>VeraCompiler.ets:1402-1425</code>, <code>VeraGfx.ets</code></td>
+</tr>
+<tr>
+<td><code>std/scene</code></td>
+<td>things, events and poses for <code>ui.World</code></td>
+<td>[C] <code>VeraCompiler.ets:1441-1455</code>, <code>VeraScene.ets</code>, <code>VeraPhysics.ets</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>std/sdk.call</code> has two target shapes, distinguished by the target string: an intent address
+(<code>bundle/module/ability[/IntentName]</code>, three or four slash-separated parts) or an SDK index entry
+(dots). The compiler checks SDK targets against a <strong>static index built offline</strong>
+(<code>isValidSdkTarget</code>, [C] <code>VeraCompiler.ets:4</code>, <code>:2273</code>), so a target the model invented is a compile
+error rather than a silent no-op; intent values are no longer type-checked because the typed intent
+catalogue was retired ([C] <code>VeraCompiler.ets:1368-1389</code> — the comment records the trade-off).</p>
+<h3 id="26-purity-effects-traps-limits">2.6 Purity, effects, traps, limits</h3>
+<ul>
+<li><code>view</code> is re-run on every state change and must be pure. Effects are refused while it runs:
+  <code>UiHostEnvironment.effectsAllowed</code> is false during <code>renderView</code> and true only around a handler
+  ([C] <code>VeraUi.ets:461-470</code>, <code>VeraPreview.ets:1092-1100</code>, <code>:2236-2246</code>).</li>
+<li>A handler that asks for a platform call queues a <code>HostEffect</code>; the host drains the queue after the
+  handler returns ([C] <code>VeraUi.ets:440-460</code>, <code>VeraPreview.ets:2296-2325</code>).</li>
+<li>Runtime traps carry codes (<code>R0001</code>, <code>R0015</code>, <code>R0017</code>, <code>R0021</code>, …), and the renderer catches them,
+  shows <code>Action error:</code>/<code>View error:</code>, and stops the program's timers ([C]
+  <code>VeraInterpreter.ets:47</code>, <code>VeraPreview.ets:2236-2295</code>).</li>
+<li>The VM enforces a step budget (5,000,000 per <code>execute</code>, [C] <code>VeraInterpreter.ets:141</code>, <code>:184-185</code>) and the
+  view decoder enforces a depth limit of 8 ([C] <code>VeraUi.ets:1028</code>).</li>
+</ul>
+<hr />
+<h2 id="3-compiler-and-bytecode">3. Compiler and bytecode</h2>
+<h3 id="31-pipeline">3.1 Pipeline</h3>
+<p><code>compileVeraSource(source, sourceName, options)</code> is the single entry point ([C]
+<code>VeraCompiler.ets:3426-3435</code>):</p>
+<pre><code class="language-ts">let app = new Parser(source, sourceName).parse()
+let model = new Analyzer(app, options).analyze()
+let module = new BytecodeCompiler(model).compile()
+let result = new CompileResult(serializeVbc2(module))
+result.handlers = handlersOf(model)
+result.unreadFields = unreadStateFields(app)
+</code></pre>
+<ul>
+<li><strong>Lexer/Parser</strong> (<code>Parser</code>, [C] <code>VeraCompiler.ets:612-1519</code>): hand-written, diagnostic-recording,
+  error-synchronising recursive descent.</li>
+<li><strong>Analyser</strong> (<code>Analyzer</code>, [C] <code>VeraCompiler.ets:1520-2560</code>): name resolution, type checking,
+  external-module signatures generated from the catalogues, handler-role checks, widget contract
+  checks, <code>sdk.call</code> target checks. Errors are <code>CompileError</code> carrying <code>Diagnostic[]</code> ([C]
+  <code>VeraCompiler.ets:390-410</code>), which the generation loop feeds back to the model.</li>
+<li><strong>Bytecode compiler</strong> (<code>BytecodeCompiler</code>, [C] <code>VeraCompiler.ets:2561-2920</code>): one stack-machine
+  function per source function, with locals, captured cells, jumps, closures and class construction.</li>
+<li><strong>Serialisation</strong>: VBC2 is JSON <code>["VBC2", entries, functions]</code>; each function is
+  <code>[name, parameterCount, localCount, isAsync, instructions, lines]</code> ([C]
+  <code>VeraCompiler.ets:2921-2967</code>).</li>
+</ul>
+<figure class="fig" id="fig-3"><div class="fig-frame"><svg class="fig-svg" width="593pt" height="434pt"
+ viewBox="0.00 0.00 592.80 433.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 419.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-419.4 578.4,-419.4 578.4,14.4 -14.4,14.4"/>
+<!-- source -->
+<g id="node1" class="node">
+<title>source</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M128,-405C128,-405 45,-405 45,-405 39,-405 33,-399 33,-393 33,-393 33,-381 33,-381 33,-375 39,-369 45,-369 45,-369 128,-369 128,-369 134,-369 140,-375 140,-381 140,-381 140,-393 140,-393 140,-399 134,-405 128,-405"/>
+<text text-anchor="middle" x="86.5" y="-389.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VERA&#45;L source</text>
+<text text-anchor="middle" x="86.5" y="-379.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(the model&#39;s reply)</text>
+</g>
+<!-- parser -->
+<g id="node2" class="node">
+<title>parser</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M161,-332C161,-332 12,-332 12,-332 6,-332 0,-326 0,-320 0,-320 0,-308 0,-308 0,-302 6,-296 12,-296 12,-296 161,-296 161,-296 167,-296 173,-302 173,-308 173,-308 173,-320 173,-320 173,-326 167,-332 161,-332"/>
+<text text-anchor="middle" x="86.5" y="-316.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Parser</text>
+<text text-anchor="middle" x="86.5" y="-306.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">lexer + recursive descent → AST</text>
+</g>
+<!-- source&#45;&gt;parser -->
+<g id="edge1" class="edge">
+<title>source&#45;&gt;parser</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M86.5,-368.81C86.5,-359.74 86.5,-348.48 86.5,-338.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="88.78,-338.53 86.5,-332.03 84.23,-338.53 88.78,-338.53"/>
+<text text-anchor="middle" x="100.5" y="-348.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tokens</text>
+</g>
+<!-- analyzer -->
+<g id="node3" class="node">
+<title>analyzer</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M349.5,-259C349.5,-259 209.5,-259 209.5,-259 203.5,-259 197.5,-253 197.5,-247 197.5,-247 197.5,-233 197.5,-233 197.5,-227 203.5,-221 209.5,-221 209.5,-221 349.5,-221 349.5,-221 355.5,-221 361.5,-227 361.5,-233 361.5,-233 361.5,-247 361.5,-247 361.5,-253 355.5,-259 349.5,-259"/>
+<text text-anchor="middle" x="279.5" y="-247.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Analyzer</text>
+<text text-anchor="middle" x="279.5" y="-237.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">types · catalogue signatures</text>
+<text text-anchor="middle" x="279.5" y="-227.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">handler roles · sdk.call targets</text>
+</g>
+<!-- parser&#45;&gt;analyzer -->
+<g id="edge2" class="edge">
+<title>parser&#45;&gt;analyzer</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M132.24,-295.94C160.02,-285.57 195.66,-272.28 224.92,-261.36"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="225.76,-263.48 231.06,-259.07 224.17,-259.21 225.76,-263.48"/>
+<text text-anchor="middle" x="197" y="-275.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">AST</text>
+</g>
+<!-- emitter -->
+<g id="node4" class="node">
+<title>emitter</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M334.5,-184C334.5,-184 224.5,-184 224.5,-184 218.5,-184 212.5,-178 212.5,-172 212.5,-172 212.5,-158 212.5,-158 212.5,-152 218.5,-146 224.5,-146 224.5,-146 334.5,-146 334.5,-146 340.5,-146 346.5,-152 346.5,-158 346.5,-158 346.5,-172 346.5,-172 346.5,-178 340.5,-184 334.5,-184"/>
+<text text-anchor="middle" x="279.5" y="-172.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">BytecodeCompiler</text>
+<text text-anchor="middle" x="279.5" y="-162.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">stack&#45;machine functions</text>
+<text text-anchor="middle" x="279.5" y="-152.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">closures · classes</text>
+</g>
+<!-- analyzer&#45;&gt;emitter -->
+<g id="edge3" class="edge">
+<title>analyzer&#45;&gt;emitter</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-220.96C279.5,-211.83 279.5,-200.62 279.5,-190.7"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-190.59 279.5,-184.09 277.23,-190.59 281.78,-190.59"/>
+<text text-anchor="middle" x="306.5" y="-200.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">typed model</text>
+</g>
+<!-- diag -->
+<g id="node8" class="node">
+<title>diag</title>
+<path fill="#fbe9e7" stroke="#8f5a13" stroke-width="1.1" d="M552,-258C552,-258 423,-258 423,-258 417,-258 411,-252 411,-246 411,-246 411,-234 411,-234 411,-228 417,-222 423,-222 423,-222 552,-222 552,-222 558,-222 564,-228 564,-234 564,-234 564,-246 564,-246 564,-252 558,-258 552,-258"/>
+<text text-anchor="middle" x="487.5" y="-242.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">CompileError + Diagnostic[]</text>
+<text text-anchor="middle" x="487.5" y="-232.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">line · column · message</text>
+</g>
+<!-- analyzer&#45;&gt;diag -->
+<g id="edge7" class="edge">
+<title>analyzer&#45;&gt;diag</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M361.71,-240C375.66,-240 390.16,-240 404.15,-240"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="404.47,-242.28 410.97,-240 404.47,-237.73 404.47,-242.28"/>
+<text text-anchor="middle" x="386.25" y="-245.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">on error</text>
+</g>
+<!-- vbc2 -->
+<g id="node5" class="node">
+<title>vbc2</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M311,-109C311,-109 248,-109 248,-109 242,-109 236,-103 236,-97 236,-97 236,-85 236,-85 236,-79 242,-73 248,-73 248,-73 311,-73 311,-73 317,-73 323,-79 323,-85 323,-85 323,-97 323,-97 323,-103 317,-109 311,-109"/>
+<text text-anchor="middle" x="279.5" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VBC2</text>
+<text text-anchor="middle" x="279.5" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">JSON bytecode</text>
+</g>
+<!-- emitter&#45;&gt;vbc2 -->
+<g id="edge4" class="edge">
+<title>emitter&#45;&gt;vbc2</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-145.83C279.5,-136.85 279.5,-125.88 279.5,-116.2"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-115.92 279.5,-109.42 277.23,-115.92 281.78,-115.92"/>
+<text text-anchor="middle" x="297.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">serialise</text>
+</g>
+<!-- vm -->
+<g id="node6" class="node">
+<title>vm</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M337,-36C337,-36 222,-36 222,-36 216,-36 210,-30 210,-24 210,-24 210,-12 210,-12 210,-6 216,0 222,0 222,0 337,0 337,0 343,0 349,-6 349,-12 349,-12 349,-24 349,-24 349,-30 343,-36 337,-36"/>
+<text text-anchor="middle" x="279.5" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VirtualMachine</text>
+<text text-anchor="middle" x="279.5" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">31 opcodes · step budget</text>
+</g>
+<!-- vbc2&#45;&gt;vm -->
+<g id="edge5" class="edge">
+<title>vbc2&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M279.5,-72.81C279.5,-63.74 279.5,-52.48 279.5,-42.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="281.78,-42.53 279.5,-36.03 277.23,-42.53 281.78,-42.53"/>
+<text text-anchor="middle" x="313" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">deserializeVbc2</text>
+</g>
+<!-- catalogue -->
+<g id="node7" class="node">
+<title>catalogue</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M383,-332C383,-332 336,-332 336,-332 330,-332 324,-326 324,-320 324,-320 324,-308 324,-308 324,-302 330,-296 336,-296 336,-296 383,-296 383,-296 389,-296 395,-302 395,-308 395,-308 395,-320 395,-320 395,-326 389,-332 383,-332"/>
+<text text-anchor="middle" x="359.5" y="-311.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Catalogues</text>
+</g>
+<!-- catalogue&#45;&gt;analyzer -->
+<g id="edge6" class="edge">
+<title>catalogue&#45;&gt;analyzer</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M340.54,-295.94C329.79,-286.26 316.2,-274.03 304.57,-263.56"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="306.07,-261.86 299.72,-259.2 303.03,-265.24 306.07,-261.86"/>
+<text text-anchor="middle" x="345.5" y="-275.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">signatures</text>
+</g>
+<!-- diag&#45;&gt;source -->
+<g id="edge8" class="edge">
+<title>diag&#45;&gt;source</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M410.94,-253.8C336.23,-266.71 231.4,-286.11 214.5,-296 195.77,-306.97 198.47,-318.47 181.5,-332 165.24,-344.96 145.49,-356.72 128.21,-365.93"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="127.15,-363.92 122.46,-368.96 129.27,-367.95 127.15,-363.92"/>
+<text text-anchor="middle" x="265.5" y="-311.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">fed back (≤ 3 attempts)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 3 — Compilation stays on the phone. The analyzer checks types, catalogue signatures, handler roles and <code>sdk.call</code> targets before a program can run. <a class="fig-open" href="figures/3-compiler.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<h3 id="32-instruction-set">3.2 Instruction set</h3>
+<p><code>Instruction</code> is <code>{op, value, numValue, boolValue, slot, name, module, operator, target, count,
+awaited, classIdentity, fields, functionName, captures}</code> ([C] <code>VeraInterpreter.ets:66-84</code>). The VM
+executes <strong>31 opcodes</strong> ([C] <code>VeraInterpreter.ets:186-458</code>; encoded by <code>encodeInstruction</code>,
+<code>VeraCompiler.ets:2921-2958</code>):</p>
+<p><code>push-number</code>, <code>push-int</code>, <code>push-string</code>, <code>push-boolean</code>, <code>push-null</code>, <code>load-local</code>, <code>store-local</code>,
+<code>load-capture</code>, <code>store-capture</code>, <code>load-function</code>, <code>load-external</code>, <code>pop</code>, <code>duplicate</code>, <code>unary</code>,
+<code>binary</code>, <code>jump</code>, <code>jump-if-false</code>, <code>call</code>, <code>return</code>, <code>make-array</code>, <code>array-push</code>, <code>array-pop</code>,
+<code>length</code>, <code>string-symbols</code>, <code>ensure-not-null</code>, <code>load-index</code>, <code>store-index</code>, <code>make-object</code>,
+<code>load-field</code>, <code>store-field</code>, <code>make-closure</code>.</p>
+<p>This is a compact, non-optimising compiler: its purpose is a safe, fast, retryable execution of
+small programs, not throughput.</p>
+<hr />
+<h2 id="4-the-virtual-machine">4. The virtual machine</h2>
+<p><code>VirtualMachine</code> (<code>VeraInterpreter.ets:133</code>) is a straightforward interpreter:</p>
+<ul>
+<li>a function table from the module; <code>execute(entry, args)</code> creates a <code>Frame</code> and runs it ([C]
+  <code>VeraInterpreter.ets:163-171</code>);</li>
+<li>each frame has an operand stack, locals as <code>Cell</code> objects (so closures share mutable slots),
+  captured cells, a program counter and a step counter ([C] <code>VeraInterpreter.ets:106-156</code>);</li>
+<li>values are <code>VeraNumberValue</code>, <code>VeraStringValue</code>, <code>VeraBooleanValue</code>, <code>VeraNullValue</code>,
+  <code>VeraArrayValue</code>, <code>VeraObjectValue</code> (class identity + field map), <code>FunctionValue</code>,
+  <code>ExternalFunctionValue</code> ([C] <code>VeraInterpreter.ets:13-45</code>);</li>
+<li>external functions are dispatched through a <code>HostEnvironment</code>; <code>EmptyHostEnvironment</code> refuses
+  everything ([C] <code>VeraInterpreter.ets:60-64</code>);</li>
+<li><code>encodeRuntimeValue</code>/<code>decodeRuntimeValue</code> serialise state for persistence ([C]
+  <code>VeraInterpreter.ets:485-553</code>), and <code>deserializeVbc2</code> reads a stored bytecode module ([C]
+  <code>VeraInterpreter.ets:554</code>).</li>
+</ul>
+<p>The VM holds <strong>no</strong> ArkUI object, socket, timer or clock. Time, randomness and all platform access are
+external functions provided by the host environment (<code>std/time</code>, <code>std/sdk</code>, <code>std/gfx</code>, <code>std/scene</code>).
+That is what allows the same bytecode to run in the app, in a smoke runner, and in host checks.</p>
+<hr />
+<h2 id="5-generation-pipeline">5. Generation pipeline</h2>
+<h3 id="51-modes-and-configuration">5.1 Modes and configuration</h3>
+<p><code>GeneratePage</code> cycles three modes ([C] <code>GeneratePage.ets:853</code>, <code>SettingsStore.ets:87-89</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Model location</th>
+<th>Who writes source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>deepseek</code> (cloud)</td>
+<td>any OpenAI-compatible <code>/chat/completions</code> endpoint</td>
+<td>the model; phone compiles</td>
+</tr>
+<tr>
+<td><code>local</code></td>
+<td>Qwen2.5-Coder-3B-Instruct Q4_K_M in-process via llama.cpp</td>
+<td>the model; phone compiles</td>
+</tr>
+<tr>
+<td><code>server</code></td>
+<td><code>vera-server</code> over HTTP</td>
+<td>the server returns source + VBC2</td>
+</tr>
+</tbody>
+</table>
+<p>Configuration is never compiled in. It is passed as launch parameters and stored in
+<code>{filesDir}/vera/settings.json</code>: <code>deepseekKey</code>/<code>cloudKey</code>, <code>apiBase</code>, <code>apiModel</code>, <code>typesafeKey</code>,
+<code>exaKey</code>, <code>reasoningEffort</code>, <code>jevProxy</code>, <code>veraServer</code> ([C] <code>SettingsStore.ets:86-176</code>,
+<code>EntryAbility.ets:95-340</code>, [D] <code>CLAUDE.md</code>). Device-only parameters are ignored when another app
+starts the ability (the exported ability would otherwise be a confused deputy; [C]
+<code>EntryAbility.ets:95-114</code>, <code>components/LaunchTrust.ets</code>).</p>
+<h3 id="52-prompt-assembly">5.2 Prompt assembly</h3>
+<ul>
+<li><code>entry/src/main/resources/rawfile/vera-skill.txt</code> (317 lines) is the main prompt, with
+  <code>{{UI_CATALOG}}</code> and <code>{{UI_TOOL_NOTE}}</code> splice points ([C] <code>vera-skill.txt:61-62</code>).</li>
+<li><code>GeneratePage.loadResources</code> loads it plus <code>vera-surface-skill.txt</code> and <code>vera-world-skill.txt</code>
+  ([C] <code>GeneratePage.ets:933-951</code>).</li>
+<li>For a model-written program, the catalogue may be cut to the components the request needs:
+  <code>selectUiForPrompt</code> has <code>full</code>, <code>phrases</code> (an LLM lists needs; each is embedded and searched in
+  <code>VeraUiIndex</code>) and <code>prompt</code> (one embedding query) ([C] <code>VeraUiSelect.ets:1-60</code>). The selected set
+  is closed under <code>selectUiComponents</code>, and the prompt gets <code>UI_TOOL_NOTE</code> telling the model it may
+  look up anything absent ([C] <code>VeraUiSelect.ets:25-31</code>).</li>
+<li>The final system prompt is <code>skillText.replace('{{UI_CATALOG}}', describeCatalogForPrompt(selected))</code>
+  ([C] <code>GeneratePage.ets:1395</code>).</li>
+<li>Request history is prepended for refinements (<code>modelRequestHistory</code>,
+  <code>GeneratePage.ets:542-551</code>).</li>
+</ul>
+<p>The prompt's own text is the language and design contract: source-only output; the
+<code>AppState</code>/<code>init</code>/<code>view</code>/handler shape; immutable state updates and a pure <code>view</code>; refinement and
+repair rules; restricted syntax (<code>===</code> only, no ternary, annotated <code>let</code>, no <code>++</code>, no arrow
+functions, <code>switch</code>, spread or destructuring); and the <code>std/time</code>, <code>std/math</code>, <code>std/strings</code>
+reference ([C] <code>vera-skill.txt:1-120</code>). The UI catalogue is spliced in at line 61, and the
+visual-composition section tells the model to use only catalogue components/styles/icons or a
+discovery tool ([C] <code>vera-skill.txt:63-120</code>).</p>
+<h3 id="53-the-cloud-engine">5.3 The cloud engine</h3>
+<p><code>DeepSeekEngine</code> posts to <code>{baseUrl}/chat/completions</code> with a Bearer key, streaming SSE
+([C] <code>DeepSeekEngine.ets:10-25</code>, <code>:1159</code>). The body includes <code>model</code>, <code>messages</code>, <code>stream: true</code>,
+<code>stream_options.include_usage</code>, temperature and <code>max_tokens</code> ([C] <code>DeepSeekEngine.ets:1199-1240</code>).</p>
+<p>Provider dialect is chosen from the configured host/model (<code>SettingsStore.isDeepSeek</code>, [C]
+<code>SettingsStore.ets:342-345</code>): DeepSeek-native requests carry <code>thinking: {type: enabled|disabled}</code> and
+<code>reasoning_effort</code>; other OpenAI-compatible providers get <code>reasoning_effort</code> when thinking is on and
+<code>enable_thinking: false</code> for the fast side calls ([C] <code>DeepSeekEngine.ets:1209-1237</code>). This is what
+lets one app target <code>api.deepseek.com</code>, dashscope's <code>deepseek-v4.1-flash-1017</code> and <code>glm-5.2</code> without
+rebuilding.</p>
+<p>The engine offers tools: <code>find_sdk_function</code>, <code>find_intent_function</code>, <code>find_ui_component</code> and, when an
+Exa key is set, <code>web_search</code> ([C] <code>DeepSeekEngine.ets:214-242</code>). A generation can have tool rounds
+inside one attempt; when the round budget is exhausted it forces a final tools-off request rather
+than losing the answer ([C] <code>DeepSeekEngine.ets:104-110</code>, <code>:756-825</code>). Auxiliary calls (plan,
+component needs, section content) are recorded as <code>SideCall</code>s for the metrics screen ([C]
+<code>DeepSeekEngine.ets:136-151</code>, <code>:607-618</code>).</p>
+<p>The local engine uses the same <code>GenerateRequest</code> shape but calls the llama.cpp NAPI with a GBNF
+grammar (<code>vera.gbnf</code>) and Qwen chat formatting ([C] <code>LlamaEngine.ets:99-206</code>). Server mode skips
+generation entirely: it POSTs the prompt (or a refine request) and receives source + bytecode ([C]
+<code>GeneratePage.ets:1414-1550</code>).</p>
+<h3 id="54-discovery-intents-sdk-functions-components">5.4 Discovery: intents, SDK functions, components</h3>
+<ul>
+<li><strong>SDK targets</strong>: <code>VeraSdkIndex</code> + a bundled index (<code>rawfile/sdk-index.json</code>, <code>sdk-embeddings.bin</code>);
+  <code>find_sdk_function</code> returns targets whose adapters exist in <code>VeraSdkBackend.ets</code> ([D]
+  <code>docs/sdk-backend-500.md</code>; [C] <code>VeraSdkIndex.ets</code>).</li>
+<li><strong>Intents</strong>: <code>VeraIntentCatalog.ets</code> rows and the <em>device registry</em> read by <code>VeraIntentRegistry</code>
+  (<code>loadRegistry</code>), with per-intent summaries/embeddings (<code>intent-summaries.json</code>,
+  <code>intent-embeddings.json</code>); <code>find_intent_function</code> merges catalogue and device evidence ([C]
+  <code>VeraIntentRegistry.ets:130-353</code>, <code>DeepSeekEngine.ets:214-232</code>).</li>
+<li><strong>UI components</strong>: <code>VeraUiIndex</code> over component embedding text ([C]
+  <code>VeraUiCatalog.ets:770-790</code>).</li>
+<li>Embeddings are produced by <strong>EmbeddingGemma-300M Q4_K_M</strong> (~236 MB) through the llama.cpp NAPI,
+  downloaded once from Hugging Face ([C] <code>VeraEmbeddings.ets:1-70</code>). Every caller treats a missing
+  model as "fall back to keywords", never as an error ([C] <code>VeraEmbeddings.ets:30-38</code>; [D]
+  <code>docs/embeddings-benchmark.md</code>).</li>
+</ul>
+<h3 id="55-the-route-surface-agent-whole-screen">5.5 The route: surface → agent → whole screen</h3>
+<p><code>buildScreen</code> ([C] <code>agent/VeraBuildRoute.ets:164-193</code>) is the whole strategy:</p>
+<ol>
+<li><strong>Surface route</strong> (<code>buildSurface</code>, [C] <code>agent/VeraBuildRoute.ets:164-176</code>): requests that may be a
+   game/toy/drawing are classified by one model call (<code>surface</code> = whole/part/none); a whole-surface
+   program is written on one <code>ui.Surface</code>, compiled, run with every handler tapped, played
+   (240 frames), repaired at most twice, and either served or reported not built ([D]
+   <code>docs/agent.md:13-52</code>; [C] <code>VeraSurfacePlay.ets</code>, <code>VeraSmoke.ets</code>).</li>
+<li><strong>Agent</strong> (<code>runAgent</code>, [C] <code>agent/VeraAgent.ets:133</code>): the plan of needs (<code>NeedsPlan</code>), questions
+   the person answers, one Jev call that decides parts vs catalogue sections
+   (<code>buildChooseRequest</code>/<code>composeNeeds</code>, [C] <code>NeedsChoose.ets:99</code>, <code>:377</code>), Align
+   (<code>agent/AgentAlign.ets</code>), section filling (<code>SectionFill.ets</code>), slots/claims
+   (<code>agent/AgentClaims.ets</code>), and holes written by the model (<code>agent/AgentHole.ets:112</code>,
+   <code>agent/AgentCustom.ets:400</code>). Each written piece is compiled, smoke-run with every handler tapped,
+   and read against its need by Jev; failures are repaired and retried at most twice, with a final
+   thinking-on attempt ([D] <code>docs/agent.md:145-231</code>).</li>
+<li><strong>Whole-screen hole</strong> (<code>writeWholeScreen</code>, [C] <code>agent/VeraBuildRoute.ets:60</code>): the plan as one
+   section, when the agent did not build it.</li>
+<li><strong>Not built</strong>: an explicit outcome with the reason; the Generate screen shows it ([C]
+   <code>VeraBuildRoute.ets:27-34</code>, <code>GeneratePage.ets:1260-1325</code>).</li>
+</ol>
+<figure class="fig" id="fig-4"><div class="fig-frame"><svg class="fig-svg" width="432pt" height="560pt"
+ viewBox="0.00 0.00 432.30 559.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 545.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-545.4 417.9,-545.4 417.9,14.4 -14.4,14.4"/>
+<!-- request -->
+<g id="node1" class="node">
+<title>request</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M242.5,-531C242.5,-531 137.5,-531 137.5,-531 131.5,-531 125.5,-525 125.5,-519 125.5,-519 125.5,-507 125.5,-507 125.5,-501 131.5,-495 137.5,-495 137.5,-495 242.5,-495 242.5,-495 248.5,-495 254.5,-501 254.5,-507 254.5,-507 254.5,-519 254.5,-519 254.5,-525 248.5,-531 242.5,-531"/>
+<text text-anchor="middle" x="190" y="-510.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Plain&#45;language request</text>
+</g>
+<!-- route -->
+<g id="node2" class="node">
+<title>route</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M218.5,-466C218.5,-466 161.5,-466 161.5,-466 155.5,-466 149.5,-460 149.5,-454 149.5,-454 149.5,-442 149.5,-442 149.5,-436 155.5,-430 161.5,-430 161.5,-430 218.5,-430 218.5,-430 224.5,-430 230.5,-436 230.5,-442 230.5,-442 230.5,-454 230.5,-454 230.5,-460 224.5,-466 218.5,-466"/>
+<text text-anchor="middle" x="190" y="-450.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Route</text>
+<text text-anchor="middle" x="190" y="-440.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">buildScreen()</text>
+</g>
+<!-- request&#45;&gt;route -->
+<g id="edge1" class="edge">
+<title>request&#45;&gt;route</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-494.78C190,-487.98 190,-480.04 190,-472.71"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-472.69 190,-466.19 187.73,-472.69 192.28,-472.69"/>
+</g>
+<!-- plan -->
+<g id="node3" class="node">
+<title>plan</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M83.5,-393C83.5,-393 24.5,-393 24.5,-393 18.5,-393 12.5,-387 12.5,-381 12.5,-381 12.5,-369 12.5,-369 12.5,-363 18.5,-357 24.5,-357 24.5,-357 83.5,-357 83.5,-357 89.5,-357 95.5,-363 95.5,-369 95.5,-369 95.5,-381 95.5,-381 95.5,-387 89.5,-393 83.5,-393"/>
+<text text-anchor="middle" x="54" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Plan of needs</text>
+<text text-anchor="middle" x="54" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(model, JSON)</text>
+</g>
+<!-- route&#45;&gt;plan -->
+<g id="edge2" class="edge">
+<title>route&#45;&gt;plan</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M157.42,-429.99C137.97,-419.84 113.15,-406.88 92.7,-396.2"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="93.6,-394.11 86.78,-393.11 91.49,-398.14 93.6,-394.11"/>
+<text text-anchor="middle" x="143.5" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">agent</text>
+</g>
+<!-- surface -->
+<g id="node6" class="node">
+<title>surface</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M256,-393C256,-393 124,-393 124,-393 118,-393 112,-387 112,-381 112,-381 112,-369 112,-369 112,-363 118,-357 124,-357 124,-357 256,-357 256,-357 262,-357 268,-363 268,-369 268,-369 268,-381 268,-381 268,-387 262,-393 256,-393"/>
+<text text-anchor="middle" x="190" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Surface route</text>
+<text text-anchor="middle" x="190" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">write one ui.Surface program</text>
+</g>
+<!-- route&#45;&gt;surface -->
+<g id="edge3" class="edge">
+<title>route&#45;&gt;surface</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-429.81C190,-420.74 190,-409.48 190,-399.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-399.53 190,-393.03 187.73,-399.53 192.28,-399.53"/>
+<text text-anchor="middle" x="235" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">game / toy / drawing</text>
+</g>
+<!-- whole -->
+<g id="node7" class="node">
+<title>whole</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M391.5,-393C391.5,-393 296.5,-393 296.5,-393 290.5,-393 284.5,-387 284.5,-381 284.5,-381 284.5,-369 284.5,-369 284.5,-363 290.5,-357 296.5,-357 296.5,-357 391.5,-357 391.5,-357 397.5,-357 403.5,-363 403.5,-369 403.5,-369 403.5,-381 403.5,-381 403.5,-387 397.5,-393 391.5,-393"/>
+<text text-anchor="middle" x="344" y="-377.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Whole&#45;screen hole</text>
+<text text-anchor="middle" x="344" y="-367.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(plan as one section)</text>
+</g>
+<!-- route&#45;&gt;whole -->
+<g id="edge4" class="edge">
+<title>route&#45;&gt;whole</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M230.73,-436.19C247.62,-431.04 267.16,-424.2 284,-416 294.91,-410.68 306.17,-403.66 315.94,-396.98"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="317.47,-398.68 321.51,-393.1 314.87,-394.95 317.47,-398.68"/>
+<text text-anchor="middle" x="316" y="-409.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">fallback</text>
+</g>
+<!-- choose -->
+<g id="node4" class="node">
+<title>choose</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M114,-320C114,-320 12,-320 12,-320 6,-320 0,-314 0,-308 0,-308 0,-296 0,-296 0,-290 6,-284 12,-284 12,-284 114,-284 114,-284 120,-284 126,-290 126,-296 126,-296 126,-308 126,-308 126,-314 120,-320 114,-320"/>
+<text text-anchor="middle" x="63" y="-304.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Choose &amp; fill</text>
+<text text-anchor="middle" x="63" y="-294.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">parts / sections / holes</text>
+</g>
+<!-- plan&#45;&gt;choose -->
+<g id="edge5" class="edge">
+<title>plan&#45;&gt;choose</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M56.18,-356.81C57.33,-347.74 58.76,-336.48 60.01,-326.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="62.28,-326.76 60.84,-320.03 57.77,-326.19 62.28,-326.76"/>
+<text text-anchor="middle" x="80.5" y="-336.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">questions</text>
+</g>
+<!-- assemble -->
+<g id="node5" class="node">
+<title>assemble</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M107.5,-247C107.5,-247 24.5,-247 24.5,-247 18.5,-247 12.5,-241 12.5,-235 12.5,-235 12.5,-223 12.5,-223 12.5,-217 18.5,-211 24.5,-211 24.5,-211 107.5,-211 107.5,-211 113.5,-211 119.5,-217 119.5,-223 119.5,-223 119.5,-235 119.5,-235 119.5,-241 113.5,-247 107.5,-247"/>
+<text text-anchor="middle" x="66" y="-231.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Assemble program</text>
+<text text-anchor="middle" x="66" y="-221.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(on the phone)</text>
+</g>
+<!-- choose&#45;&gt;assemble -->
+<g id="edge6" class="edge">
+<title>choose&#45;&gt;assemble</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M63.73,-283.81C64.11,-274.74 64.59,-263.48 65,-253.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="67.28,-253.62 65.28,-247.03 62.73,-253.43 67.28,-253.62"/>
+<text text-anchor="middle" x="83.5" y="-263.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">program</text>
+</g>
+<!-- compile -->
+<g id="node8" class="node">
+<title>compile</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M242.5,-174C242.5,-174 137.5,-174 137.5,-174 131.5,-174 125.5,-168 125.5,-162 125.5,-162 125.5,-150 125.5,-150 125.5,-144 131.5,-138 137.5,-138 137.5,-138 242.5,-138 242.5,-138 248.5,-138 254.5,-144 254.5,-150 254.5,-150 254.5,-162 254.5,-162 254.5,-168 248.5,-174 242.5,-174"/>
+<text text-anchor="middle" x="190" y="-158.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Compile</text>
+<text text-anchor="middle" x="190" y="-148.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(VeraCompiler → VBC2)</text>
+</g>
+<!-- assemble&#45;&gt;compile -->
+<g id="edge7" class="edge">
+<title>assemble&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M68.77,-210.83C70.87,-202.89 74.56,-193.93 81,-188 91.6,-178.23 105.07,-171.51 118.88,-166.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="119.71,-169.03 125.25,-164.93 118.37,-164.68 119.71,-169.03"/>
+</g>
+<!-- surface&#45;&gt;compile -->
+<g id="edge8" class="edge">
+<title>surface&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-356.97C190,-318.56 190,-225.09 190,-180.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-180.75 190,-174.25 187.73,-180.75 192.28,-180.75"/>
+</g>
+<!-- whole&#45;&gt;compile -->
+<g id="edge9" class="edge">
+<title>whole&#45;&gt;compile</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M331.92,-356.97C304.38,-318.17 236.96,-223.16 206.01,-179.55"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="207.86,-178.23 202.24,-174.25 204.15,-180.87 207.86,-178.23"/>
+</g>
+<!-- checks -->
+<g id="node9" class="node">
+<title>checks</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M279,-109C279,-109 101,-109 101,-109 95,-109 89,-103 89,-97 89,-97 89,-85 89,-85 89,-79 95,-73 101,-73 101,-73 279,-73 279,-73 285,-73 291,-79 291,-85 291,-85 291,-97 291,-97 291,-103 285,-109 279,-109"/>
+<text text-anchor="middle" x="190" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Smoke + play + repair</text>
+<text text-anchor="middle" x="190" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(VeraSmoke · VeraSurfacePlay · settle)</text>
+</g>
+<!-- compile&#45;&gt;checks -->
+<g id="edge10" class="edge">
+<title>compile&#45;&gt;checks</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M190,-137.78C190,-130.98 190,-123.04 190,-115.71"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="192.28,-115.69 190,-109.19 187.73,-115.69 192.28,-115.69"/>
+</g>
+<!-- serve -->
+<g id="node10" class="node">
+<title>serve</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M226,-36C226,-36 124,-36 124,-36 118,-36 112,-30 112,-24 112,-24 112,-12 112,-12 112,-6 118,0 124,0 124,0 226,0 226,0 232,0 238,-6 238,-12 238,-12 238,-24 238,-24 238,-30 232,-36 226,-36"/>
+<text text-anchor="middle" x="175" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Serve &amp; save</text>
+<text text-anchor="middle" x="175" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">VM · renderer · version</text>
+</g>
+<!-- checks&#45;&gt;serve -->
+<g id="edge11" class="edge">
+<title>checks&#45;&gt;serve</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M186.37,-72.81C184.45,-63.74 182.07,-52.48 179.99,-42.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="182.17,-41.92 178.6,-36.03 177.72,-42.86 182.17,-41.92"/>
+</g>
+<!-- diag -->
+<g id="node11" class="node">
+<title>diag</title>
+<polygon fill="#fbe9e7" stroke="#8f5a13" stroke-width="1.1" points="379.5,-36 254.5,-36 254.5,0 385.5,0 385.5,-30 379.5,-36"/>
+<polyline fill="none" stroke="#8f5a13" stroke-width="1.1" points="379.5,-36 379.5,-30 "/>
+<polyline fill="none" stroke="#8f5a13" stroke-width="1.1" points="385.5,-30 379.5,-30 "/>
+<text text-anchor="middle" x="320" y="-15.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">diagnostics / failed play</text>
+</g>
+<!-- checks&#45;&gt;diag -->
+<g id="edge12" class="edge">
+<title>checks&#45;&gt;diag</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M201.19,-72.87C207.14,-64.94 215.06,-55.98 224,-50 231.37,-45.07 239.57,-40.88 248,-37.33"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="249.28,-39.27 254.47,-34.74 247.59,-35.04 249.28,-39.27"/>
+<text text-anchor="middle" x="250.5" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">quoted back</text>
+</g>
+<!-- diag&#45;&gt;plan -->
+<g id="edge14" class="edge">
+<title>diag&#45;&gt;plan</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M357.11,-36.09C371.7,-44.89 386.88,-57.15 395,-73 402.29,-87.24 402.26,-94.74 395,-109 342.88,-211.35 270.93,-183.67 186,-261 160.15,-284.53 159.35,-295.93 134,-320 120.8,-332.53 104.41,-344.14 89.9,-353.37"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="88.54,-351.53 84.24,-356.91 90.96,-355.39 88.54,-351.53"/>
+<text text-anchor="middle" x="353" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">model retry (≤ 3)</text>
+</g>
+<!-- diag&#45;&gt;compile -->
+<g id="edge13" class="edge">
+<title>diag&#45;&gt;compile</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M308.9,-36.13C306.56,-40.49 304.38,-45.29 303,-50 295.62,-75.22 315.15,-88.27 299,-109 286.65,-124.85 274.64,-115.49 256,-123 247.08,-126.6 237.67,-130.86 228.84,-135.08"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="227.7,-133.11 222.84,-137.99 229.68,-137.2 227.7,-133.11"/>
+<text text-anchor="middle" x="348" y="-88.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">repair by edits (≤ 2)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 4 — Three ways to a program, one verification gate. A compose-first screen may involve no model-written program; a surface/game or a failed agent ends in a written program; all are compiled and checked on the device. <a class="fig-open" href="figures/4-generation.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<p>Jev is either TypeSafe System One (<code>api.typesafe.ai/v1/systemone</code>, [C] <code>JevSelector.ets:36</code>) or the
+in-process <strong>Jev proxy</strong>, which answers the same question shape with the configured cloud model, one
+chat call per question, reading a letter and its logprob as the choice/confidence ([C]
+<code>JevProxy.ets:1-35</code>, <code>:462</code>; <code>SettingsStore.useJevProxy</code>, [C] <code>SettingsStore.ets:245-264</code>).</p>
+<h3 id="56-assembly-checks-and-the-retry-loop">5.6 Assembly, checks and the retry loop</h3>
+<ul>
+<li>The composer's <strong>parts</strong> (inputs, figures, clock, list, effects) and the catalogue's <strong>sections</strong>
+  are both blocks in one format (<code>FragmentSpec</code>: state fields, handlers, view, tokens) ([D]
+  <code>docs/agent.md:138</code>; [C] <code>VeraTemplates.ets</code>, <code>VeraLayouts.ets</code>, <code>VeraHoles.ets</code>).</li>
+<li>A <strong>composition record</strong> is kept when a served screen rebuilds exactly from its plan
+  ([C] <code>VeraComposition.ets:69</code>, <code>:260</code>); it lets add/remove/replace/move requests be answered without
+  the model (<code>tryStructuralEdit</code>, [C] <code>GeneratePage.ets:2093-2150</code>; <code>editComposition</code>,
+  <code>VeraComposition.ets:551</code>).</li>
+<li><code>settleProgram</code> compiles, boots, draws, runs every handler and repairs with SEARCH/REPLACE edits,
+  at most twice ([C] <code>agent/AgentRepair.ets:57</code>; <code>VeraSmoke.ets</code>). Every served program goes through
+  it.</li>
+<li>In the model-written path, <code>runAttempt</code> compiles on the phone, runs <code>smokeRun</code>, and feeds
+  diagnostics back to the model for up to <code>MAX_RETRIES</code> (3) attempts; a repair may be asked for as
+  edits instead of a rewrite ([C] <code>GeneratePage.ets:1579-1808</code>; <code>VeraRepair.ets</code>). A runaway reply is
+  cut at 32,768 output tokens (<code>DEEPSEEK_GENERATION_MAX_TOKENS</code>, [C] <code>DeepSeekEngine.ets:56</code>).</li>
+</ul>
+<h3 id="57-refinement">5.7 Refinement</h3>
+<p><code>doRefine</code> ([C] <code>GeneratePage.ets:2071-2091</code>) chooses, in order:</p>
+<ol>
+<li>structural edit of a composed screen (no model; [C] <code>GeneratePage.ets:2093</code>);</li>
+<li>surface edit for a program that draws on a <code>ui.Surface</code> (<code>editSurfaceProgram</code>,
+   <code>agent/AgentSurfaceEdit.ets</code>; [C] <code>GeneratePage.ets:2195</code>), which answers with edits, plays the
+   result, and repairs by edits;</li>
+<li>widget-only write for Make widget (<code>writeWidget</code>, <code>agent/AgentWidget.ets:73</code>; [C]
+   <code>GeneratePage.ets:2268</code>), spliced into the saved program with <code>spliceWidget</code>;</li>
+<li>otherwise, a general model refine, from the last compiled source ([C]
+   <code>GeneratePage.ets:2152-2194</code>).</li>
+</ol>
+<h3 id="58-metrics-and-the-run-log-pr-55">5.8 Metrics and the run log (PR #55)</h3>
+<p>The page keeps <strong>cumulative</strong> <code>metricTotals</code> for the Metrics tab and saved versions (<code>runs</code>,
+<code>attempts</code>, tokens, USD), and a <strong>run-local</strong> <code>runMetrics</code> plus <code>runModelCalls</code> for the append-only
+log ([C] <code>GeneratePage.ets:523-525</code>, <code>:650-678</code>). <code>finishMetrics</code> writes one JSONL record through
+<code>VeraRunLog.appendRunLog</code> ([C] <code>VeraRunLog.ets:15-66</code>) when the run's terminal state is final; a
+generation is never broken by a logging failure. <code>modelCalls</code> is counted at the model-request
+boundary: each <code>callModel</code>, tool round trips, each auxiliary <code>SideCall</code>, each selector call (the
+host's <code>askJev</code> is wrapped), each structural <code>selectEdit</code>, and a server <code>/compile</code> ([C]
+<code>GeneratePage.ets:642-676</code>, <code>:1552</code>, <code>:1463</code>, <code>:1275</code>, <code>:2114</code>, <code>:2212</code>, <code>:2280</code>). This was the
+subject of the PR #55 review and the on-device verification in §8.</p>
+<h3 id="59-quality-and-performance-of-model-written-code">5.9 Quality and performance of model-written code</h3>
+<p>The system does not guarantee that a generated program is <em>correct</em>. It guarantees that <strong>nothing unverified is
+served</strong>. For code the model writes — a surface program, a written section, a whole screen — five layers of pressure
+apply.</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>What it does</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Constrain the language and the prompt</strong></td>
+<td>A small language with a closed UI vocabulary; surface/3D writers get dedicated guides with a worked example carried verbatim, and their catalogue is cut to the components they may use. The surface guide states the limits the checks enforce.</td>
+<td><code>vera-surface-skill.txt</code> (219 lines incl. a 194-line example), <code>vera-world-skill.txt</code>, <code>AgentSurface.ets:192</code>, <code>:27</code></td>
+</tr>
+<tr>
+<td><strong>Reject at compile time</strong></td>
+<td>Every reply is parsed and type-checked against the catalogue and static SDK index; handler roles, widget contracts, <code>sdk.call</code> targets and the phone targets a section may call are checked before execution.</td>
+<td><code>VeraCompiler.ets:3426</code>, <code>AgentCustom.ets:360</code></td>
+</tr>
+<tr>
+<td><strong>Run before serving</strong></td>
+<td><code>smokeRun</code> starts the program, draws it, draws every <code>ui.Surface</code>/<code>ui.World</code>, taps every handler twice, refuses screens with fewer than two nodes, and catches traps, runaway handlers and widget breakage. A surface is then played for 240 frames with scripted taps/drags; a world for 600 frames with physics. A written section is additionally read by Jev against each need.</td>
+<td><code>VeraSmoke.ets:21,60</code>, <code>VeraSurfacePlay.ets:20,106</code>, <code>VeraWorldPlay.ets:26</code>, <code>AgentCustom.ets:400</code></td>
+</tr>
+<tr>
+<td><strong>Repair, bounded</strong></td>
+<td>Surface/3D: at most two writes (the second with thinking on), each with at most two SEARCH/REPLACE repairs. A section: at most seven asks, three edit rounds, truncation/duplicate detection, a final thinking try at up to 3× token room. A whole program: three attempts.</td>
+<td><code>AgentSurface.ets:282</code>, <code>AgentRepair.ets:57</code>, <code>AgentCustom.ets:31-48</code>, <code>GeneratePage.ets:69,1579</code></td>
+</tr>
+<tr>
+<td><strong>Predict and bound runtime cost</strong></td>
+<td>A frame's phone time is predicted from VM steps and shapes; played surfaces and worlds are held to a frame budget and repaired if too slow. Generation itself is bounded by token, tool-round and attempt budgets.</td>
+<td><code>VeraBudget.ets:14-23,93</code>, <code>DeepSeekEngine.ets:56</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>The constraints are explicit in the guides.</strong> The surface guide fixes the program shape (<code>draw</code>, <code>onFrame</code>,
+<code>onPointer</code>), the 360×640 canvas, immutable per-frame state, collision and control idioms, and the operational limits:
+about <strong>200 moving things</strong> and <strong>1,500 shapes per frame</strong>, the top-right corner kept free, controls reachable with a
+thumb, and no per-pixel work (<code>vera-surface-skill.txt:55-56</code>). The world guide fixes metres, body counts (at most 300
+bodies; about 100 loose ones is plenty) and the rule that only state changes rebuild the world, never a frame. The main
+prompt fixes the program shape, immutability and restricted syntax; local generation adds a GBNF grammar
+(<code>vera.gbnf</code>) so decoding cannot leave the syntax, though semantics are still checked by the compiler.</p>
+<p><strong>The dynamic gates are concrete.</strong> <code>smokeRun</code> runs twice through every handler, allows a handler that traps on a
+made-up value to be set aside, but fails on a trap while starting/drawing, a blank screen, a runaway handler, or a
+broken widget (<code>VeraSmoke.ets:21,60</code>). The surface play scripts a tap, drags, a right-side tap and a middle drag across
+240 frames at 16 ms, fails on a trap, a blank surface, a scene with a frame handler that never changes, or a surface that does not start when
+touched; for a scene among sections (<code>pressButtons</code>), when fingers move nothing, it presses up to six on-screen buttons for 120 frames each (<code>VeraSurfacePlay.ets</code>).
+The world play adds 13 codes of its own (P0002–P0014), plus the shared P0001 too-slow code, for "not seen", overlap, leaving the world, never moving/settling, unread results,
+crossing orbits, a too-small body, being stuck, walking through obstacles, an unreachable zone and missing travel
+(<code>VeraWorldPlay.ets:36-48</code>). The section writer also asks Jev whether the section does each need; an unread need is
+asked for again, a declined need becomes a notice, and a partial section is served with a notice rather than silently
+dropping a requirement (<code>AgentCustom.ets:400</code>, <code>AgentHole.ets:112</code>).</p>
+<p><strong>Runtime performance is predicted, not guessed.</strong> <code>VeraBudget.ets</code> models a frame as <code>3.6 ms + 0.31 µs × VM steps +
+4 µs × shapes drawn</code>, calibrated on the phone with eight programs (fit within about 2 ms). A played surface must keep
+its median frame under <strong>12 ms</strong>; a world's event-plus-build under <strong>8 ms</strong>. A program that plays but is too slow gets a
+<code>P0001</code> repair ("draw fewer shapes or do less work per frame") — the same advice the guide gives. On the phone the
+measured brick game runs at <strong>50–56 fps</strong> with <strong>8–9 ms</strong> of program and painting per frame (<code>docs/agent.md:49</code>).</p>
+<p><strong>What this does not guarantee.</strong> Semantic correctness. Jev reads code, not behaviour, so a rule of a game can still
+be wrong while every gate passes; a roulette payout bug is recorded in <code>docs/agent.md:126</code>. The whole-screen hole is the
+least exercised path (the 121-prompt benchmark table shows zero served by the whole screen,
+<code>docs/agent.md:248-260</code>): it has the same gates but less measured evidence than the surface route (16–33 s, 0–1 repair
+rounds, <code>docs/agent.md:39-52</code>). And the frame model is calibrated on one phone; changing the device changes the
+constants (<code>VeraBudget.ets:1-12</code>).</p>
+<hr />
+<h2 id="6-on-device-execution-and-rendering">6. On-device execution and rendering</h2>
+<h3 id="61-host-app-structure">6.1 Host app structure</h3>
+<p><code>EntryAbility.onCreate</code> initialises storage, the form bindings, the catalogue file, the power-key
+probe, and applies trusted launch parameters ([C] <code>EntryAbility.ets:50-115</code>); the window stage loads
+<code>pages/AppShell</code> ([C] <code>EntryAbility.ets:555</code>). <code>AppShell</code> is a <code>Navigation</code> stack with destinations
+<code>library</code> (<code>Index</code>), <code>project</code> (<code>ProjectPage</code>), <code>runner</code> (<code>RunnerPage</code>), <code>generate</code>
+(<code>GeneratePage</code>), <code>chat</code>/<code>chatList</code>, <code>apps</code>, <code>widgetBind</code>, <code>settings</code> ([C]
+<code>pages/AppShell.ets:14-69</code>). <code>RunnerPage</code> hosts <code>VeraPreview</code> for a saved version and supplies the
+persistence key ([C] <code>pages/RunnerPage.ets:1-45</code>).</p>
+<h3 id="62-booting-a-program">6.2 Booting a program</h3>
+<p><code>VeraPreview.load</code> ([C] <code>components/VeraPreview.ets:680-715</code>):</p>
+<ol>
+<li><code>deserializeVbc2(vbc2)</code> → <code>BytecodeModule</code>;</li>
+<li><code>new VirtualMachine(module, host)</code> with a fresh <code>UiHostEnvironment</code>;</li>
+<li>restore saved state if the stamp matches (<code>restoreState</code>), otherwise <code>vm.execute('init')</code>;</li>
+<li><code>renderView()</code>: <code>vm.execute('view', [state])</code> → <code>decodeVeraUi</code> → reconcile into the live tree.</li>
+</ol>
+<p><code>decodeVeraUi</code> walks the <code>VeraObjectValue</code> fields the node actually carries and fills a typed
+<code>VeraUiNode</code> ([C] <code>VeraUi.ets:1019-1120</code>, node model at <code>:17-88</code>). Depth is capped at 8; validation
+of kinds/styles happens here and in the compiler.</p>
+<h3 id="63-three-trees-and-arkui-reconciliation">6.3 Three trees and ArkUI reconciliation</h3>
+<p>ArkUI reacts to <strong>mutations of observed objects</strong>, not to replaced trees. VERA therefore uses three
+trees (the design is drawn in [D] <code>docs/architecture.html</code>, "Why there are three trees"):</p>
+<ol>
+<li>the <strong>VM's view tree</strong> — new value objects every frame, discarded;</li>
+<li>the <strong>decoded plain tree</strong> (<code>VeraUiNode[]</code>) — new every frame, used for decisions;</li>
+<li>the <strong>observed live tree</strong> (<code>LiveNode</code> with <code>@Trace</code> fields, [C]
+   <code>components/VeraLiveTree.ets:25-40</code>) — persists across frames;
+   <code>reconcile</code> writes the new values into it, and ArkUI redraws only what it watches
+   ([C] <code>VeraPreview.ets:209-230</code>, <code>:1092-1145</code>).</li>
+</ol>
+<p>These trees are the renderer's own data structures, not an ArkUI feature. ArkUI provides the observation (<code>@ObservedV2</code>/<code>@Trace</code>) and the component/layout/paint pipeline; comparing the new decoded tree with the persistent one and writing the changed fields is VERA's own <code>reconcile</code> (<code>components/VeraLiveTree.ets:205</code>).</p>
+<figure class="fig" id="fig-5"><div class="fig-frame"><svg class="fig-svg" width="239pt" height="335pt"
+ viewBox="0.00 0.00 238.80 334.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 320.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-320.4 224.4,-320.4 224.4,14.4 -14.4,14.4"/>
+<!-- frameN -->
+<g id="node1" class="node">
+<title>frameN</title>
+<path fill="#ffffff" stroke="transparent" stroke-width="1.1" d="M65,-306C65,-306 32,-306 32,-306 26,-306 20,-300 20,-294 20,-294 20,-282 20,-282 20,-276 26,-270 32,-270 32,-270 65,-270 65,-270 71,-270 77,-276 77,-282 77,-282 77,-294 77,-294 77,-300 71,-306 65,-306"/>
+<text text-anchor="middle" x="48.5" y="-285.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">FRAME N</text>
+</g>
+<!-- vmN -->
+<g id="node3" class="node">
+<title>vmN</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M85,-245C85,-245 12,-245 12,-245 6,-245 0,-239 0,-233 0,-233 0,-221 0,-221 0,-215 6,-209 12,-209 12,-209 85,-209 85,-209 91,-209 97,-215 97,-221 97,-221 97,-233 97,-233 97,-239 91,-245 85,-245"/>
+<text text-anchor="middle" x="48.5" y="-229.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">VM view tree</text>
+<text text-anchor="middle" x="48.5" y="-219.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- frameN&#45;&gt;vmN -->
+<!-- frameN1 -->
+<g id="node2" class="node">
+<title>frameN1</title>
+<path fill="#ffffff" stroke="transparent" stroke-width="1.1" d="M185,-306C185,-306 138,-306 138,-306 132,-306 126,-300 126,-294 126,-294 126,-282 126,-282 126,-276 132,-270 138,-270 138,-270 185,-270 185,-270 191,-270 197,-276 197,-282 197,-282 197,-294 197,-294 197,-300 191,-306 185,-306"/>
+<text text-anchor="middle" x="161.5" y="-285.8" font-family="Helvetica,sans-Serif" font-size="9.00" fill="#5b6670">FRAME N+1</text>
+</g>
+<!-- vmN1 -->
+<g id="node5" class="node">
+<title>vmN1</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M198,-245C198,-245 125,-245 125,-245 119,-245 113,-239 113,-233 113,-233 113,-221 113,-221 113,-215 119,-209 125,-209 125,-209 198,-209 198,-209 204,-209 210,-215 210,-221 210,-221 210,-233 210,-233 210,-239 204,-245 198,-245"/>
+<text text-anchor="middle" x="161.5" y="-229.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">VM view tree</text>
+<text text-anchor="middle" x="161.5" y="-219.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- frameN1&#45;&gt;vmN1 -->
+<!-- decN -->
+<g id="node4" class="node">
+<title>decN</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M85,-176C85,-176 12,-176 12,-176 6,-176 0,-170 0,-164 0,-164 0,-152 0,-152 0,-146 6,-140 12,-140 12,-140 85,-140 85,-140 91,-140 97,-146 97,-152 97,-152 97,-164 97,-164 97,-170 91,-176 85,-176"/>
+<text text-anchor="middle" x="48.5" y="-160.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">decoded tree</text>
+<text text-anchor="middle" x="48.5" y="-150.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- vmN&#45;&gt;decN -->
+<g id="edge1" class="edge">
+<title>vmN&#45;&gt;decN</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M48.5,-208.75C48.5,-200.91 48.5,-191.52 48.5,-183.01"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="50.78,-182.93 48.5,-176.43 46.23,-182.93 50.78,-182.93"/>
+<text text-anchor="middle" x="64" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">decode</text>
+</g>
+<!-- observed -->
+<g id="node7" class="node">
+<title>observed</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M154.5,-107C154.5,-107 54.5,-107 54.5,-107 48.5,-107 42.5,-101 42.5,-95 42.5,-95 42.5,-81 42.5,-81 42.5,-75 48.5,-69 54.5,-69 54.5,-69 154.5,-69 154.5,-69 160.5,-69 166.5,-75 166.5,-81 166.5,-81 166.5,-95 166.5,-95 166.5,-101 160.5,-107 154.5,-107"/>
+<text text-anchor="middle" x="104.5" y="-95.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">LIVE tree · LiveNode</text>
+<text text-anchor="middle" x="104.5" y="-85.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">@Trace fields</text>
+<text text-anchor="middle" x="104.5" y="-75.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">(survives every frame)</text>
+</g>
+<!-- decN&#45;&gt;observed -->
+<g id="edge3" class="edge">
+<title>decN&#45;&gt;observed</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M62.63,-139.84C69.46,-131.55 77.75,-121.48 85.16,-112.49"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="87.02,-113.81 89.39,-107.35 83.5,-110.92 87.02,-113.81"/>
+<text text-anchor="middle" x="97.5" y="-121.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- decN1 -->
+<g id="node6" class="node">
+<title>decN1</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" stroke-dasharray="5,2" d="M198,-176C198,-176 125,-176 125,-176 119,-176 113,-170 113,-164 113,-164 113,-152 113,-152 113,-146 119,-140 125,-140 125,-140 198,-140 198,-140 204,-140 210,-146 210,-152 210,-152 210,-164 210,-164 210,-170 204,-176 198,-176"/>
+<text text-anchor="middle" x="161.5" y="-160.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">decoded tree</text>
+<text text-anchor="middle" x="161.5" y="-150.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#5b6670">(new, discarded)</text>
+</g>
+<!-- vmN1&#45;&gt;decN1 -->
+<g id="edge2" class="edge">
+<title>vmN1&#45;&gt;decN1</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M161.5,-208.75C161.5,-200.91 161.5,-191.52 161.5,-183.01"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="163.78,-182.93 161.5,-176.43 159.23,-182.93 163.78,-182.93"/>
+<text text-anchor="middle" x="177" y="-190.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">decode</text>
+</g>
+<!-- decN1&#45;&gt;observed -->
+<g id="edge4" class="edge">
+<title>decN1&#45;&gt;observed</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M147.12,-139.84C140.17,-131.55 131.72,-121.48 124.19,-112.49"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="125.8,-110.87 119.88,-107.35 122.31,-113.79 125.8,-110.87"/>
+<text text-anchor="middle" x="155.5" y="-121.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- arkui -->
+<g id="node8" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M158,-36C158,-36 51,-36 51,-36 45,-36 39,-30 39,-24 39,-24 39,-12 39,-12 39,-6 45,0 51,0 51,0 158,0 158,0 164,0 170,-6 170,-12 170,-12 170,-24 170,-24 170,-30 164,-36 158,-36"/>
+<text text-anchor="middle" x="104.5" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+<text text-anchor="middle" x="104.5" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">subscribes and redraws</text>
+</g>
+<!-- observed&#45;&gt;arkui -->
+<g id="edge5" class="edge">
+<title>observed&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M104.5,-68.78C104.5,-60.83 104.5,-51.41 104.5,-42.91"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="106.78,-42.84 104.5,-36.34 102.23,-42.84 106.78,-42.84"/>
+<text text-anchor="middle" x="120" y="-50.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 5 — Why the renderer keeps a tree of its own: ArkUI redraws on mutation of what it observes, not on replacement. Replacing a node instead of writing into it leaves the screen stale while the VM stays correct. <a class="fig-open" href="figures/5-three-trees.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<p><code>build()</code> is called by ArkUI; the renderer never calls ArkUI to render ([C]
+<code>VeraPreview.ets:2449</code>). <code>renderNode</code> and its branches map each node kind to ArkUI components; the
+renderer keeps an explicit list of <strong>65 node kinds</strong> it can draw and, at mount, compares it with
+<code>catalogKinds()</code> and reports any missing branch ([C] <code>VeraPreview.ets:607-627</code>). This is the drift
+guard that keeps a catalogue addition from silently drawing nothing.</p>
+<p>Timers, spin animations, motion and 3D frames are reconciled separately from the tree: tickers are
+identified by the program's own id, not by position; spin is decoration advanced by the host, not by
+state transitions ([C] <code>VeraPreview.ets:725-790</code>).</p>
+<h3 id="631-components-one-branch-per-node-kind">6.3.1 Components: one branch per node kind</h3>
+<p><code>renderNode</code> (<code>VeraPreview.ets:3606</code>) is one if/else chain over <code>LiveNode.kind</code> — 65 branches, one per catalogue node
+kind — and every branch constructs actual ArkUI components and sets their properties directly. There is no second
+"virtual ArkUI tree": ArkUI owns the component instances, the layout and the pixels.</p>
+<table>
+<thead>
+<tr>
+<th>VERA node kind</th>
+<th>ArkUI construct</th>
+<th>Notable choice</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>column</code>, <code>row</code></td>
+<td><code>Column</code>, <code>Row</code>, wrapping <code>Flex</code></td>
+<td>a row holding <code>cell</code>/<code>card</code> gives children width by weight; other rows wrap in <code>Flex</code> so a control is never pushed past the right edge (<code>:3642-3674</code>)</td>
+</tr>
+<tr>
+<td><code>card</code></td>
+<td><code>Column</code></td>
+<td>theme fill, border, radius, shadow; <code>layoutWeight(1)</code> inside a row</td>
+</tr>
+<tr>
+<td><code>scroll</code></td>
+<td><code>Scroll</code> + <code>Column</code></td>
+<td><code>maxHeight: 420</code>, <code>scrollBar: Auto</code>, top aligned</td>
+</tr>
+<tr>
+<td><code>grid</code></td>
+<td>wrapping <code>Flex</code> with percentage widths</td>
+<td>ArkUI's <code>Grid</code> needs an explicit height; a generated tree grows (<code>:4981</code>)</td>
+</tr>
+<tr>
+<td><code>adaptivecolumns</code></td>
+<td><code>Flex</code> wrap + measured width</td>
+<td>child width recalculated from <code>onAreaChange</code></td>
+</tr>
+<tr>
+<td><code>layers</code>, <code>transform</code></td>
+<td><code>Stack</code>, <code>Stack</code> + <code>transform</code></td>
+<td>stack order and pose</td>
+</tr>
+<tr>
+<td><code>apptheme</code></td>
+<td><code>Column</code></td>
+<td>paints the page background</td>
+</tr>
+<tr>
+<td><code>text</code>, <code>hero</code>, <code>header</code>, <code>section</code></td>
+<td><code>Text</code>, <code>Column</code></td>
+<td>type scale, weights, colours and gradients from the theme</td>
+</tr>
+<tr>
+<td><code>listgroup</code>, <code>listitem</code></td>
+<td><code>Column</code>, <code>Row</code></td>
+<td>the group draws one border/radius and the separators; rows inside are transparent</td>
+</tr>
+<tr>
+<td><code>button</code>, <code>cell</code></td>
+<td><code>Button</code> (Capsule), <code>Column</code> + <code>onClick</code></td>
+<td>handler dispatch</td>
+</tr>
+<tr>
+<td><code>field</code></td>
+<td><code>TextInput</code></td>
+<td>commits on submit, not per keystroke; keyed by <code>fieldGeneration</code> to remount</td>
+</tr>
+<tr>
+<td><code>toggle</code>, <code>checkbox</code>, <code>slider</code></td>
+<td><code>Toggle(Switch)</code>, <code>Checkbox</code>, <code>Slider</code></td>
+<td>slider dispatches on move and persists at the end of the drag</td>
+</tr>
+<tr>
+<td><code>select</code></td>
+<td><code>Row</code> + <code>bindMenu</code></td>
+<td>a system overlay menu instead of an always-visible chip row</td>
+</tr>
+<tr>
+<td><code>tabs</code></td>
+<td><code>Row</code> of buttons + <code>Scroll</code> pane</td>
+<td>one pane at a time; nested scroll passes to the page</td>
+</tr>
+<tr>
+<td><code>progress</code>, <code>progressring</code></td>
+<td><code>Progress(Linear)</code>, <code>Progress(Ring)</code></td>
+<td>native progress drawing</td>
+</tr>
+<tr>
+<td><code>timer</code>, <code>spinner</code></td>
+<td><code>TextTimer</code>, <code>LoadingProgress</code></td>
+<td>animation runs inside ArkUI, no host timer</td>
+</tr>
+<tr>
+<td><code>divider</code>, <code>spacer</code></td>
+<td><code>Divider</code>, <code>Blank</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>surface</code></td>
+<td><code>Canvas</code> + <code>CanvasRenderingContext2D</code></td>
+<td>the program paints it (§6.3.3)</td>
+</tr>
+<tr>
+<td><code>world</code></td>
+<td><code>Component3D(SceneOptions)</code> + backdrop <code>Canvas</code></td>
+<td>ArkUI's 3D scene component, with host physics behind it</td>
+</tr>
+<tr>
+<td><code>canvas</code>, <code>path</code></td>
+<td><code>Stack</code> scaled to a 100-unit box, <code>Path</code></td>
+<td>vector drawing; paths use SVG commands</td>
+</tr>
+<tr>
+<td><code>image</code></td>
+<td><code>Image</code></td>
+<td><code>ImageFit.Contain</code>, or a labelled placeholder</td>
+</tr>
+<tr>
+<td>unknown kind</td>
+<td><code>Text</code> error</td>
+<td>a visible error rather than a blank area</td>
+</tr>
+</tbody>
+</table>
+<h3 id="632-layout-arkui-measures-the-theme-decides">6.3.2 Layout: ArkUI measures, the theme decides</h3>
+<p>The renderer never computes positions for ordinary content; ArkUI's layout engine measures and places the components
+it builds. VERA only chooses the component and its properties.</p>
+<ul>
+<li><strong>Theme tokens.</strong> <code>ResolvedTheme</code> carries the palette, type scale, radii, padding, gaps and control height; one of six
+  presets fills it, and the dark palette follows the system setting (<code>watchDarkMode</code>, <code>:654</code>). <code>densityPad</code>/<code>densityGap</code>
+  map style names such as <code>compact</code>/<code>spacious</code>/<code>joined</code> to theme values; <code>containerFill</code>, <code>toneFill</code>, <code>textInk</code>,
+  <code>buttonFill</code>/<code>buttonInk</code> map tone names.</li>
+<li><strong>Structural literals stay in the renderer.</strong> How tall a canvas band, image box or scroll region may be is about
+  fitting a phone, not about the look, so those numbers are constants in <code>VeraPreview</code> rather than theme tokens.</li>
+<li><strong>Flex rules.</strong> A row holding cells or cards uses <code>Row</code> with weighted children so boards and stat pairs keep equal
+  widths; other rows use <code>Flex(wrap)</code> so controls wrap instead of being clipped; text in a row shrinks (<code>flexShrink(1)</code>)
+  and is capped at the row width; grid cells use an aspect ratio of 1; filled sections use <code>calc(100% - 2×pad)</code> plus
+  margins so the fill is inset from the screen edge.</li>
+<li><strong>Nested scrolling.</strong> The program sits in a root <code>Scroll</code>; a <code>scroll</code> node adds its own bounded <code>Scroll</code>; a <code>tabs</code>
+  pane has its own <code>Scroll</code> with <code>NestedScrollMode.SELF_FIRST</code>, so the page keeps scrolling after the pane reaches its
+  end. Snackbars are drawn in a separate overlay <code>Column</code> whose height is measured with <code>onAreaChange</code>.</li>
+<li><strong>Measured widths.</strong> <code>adaptivecolumns</code> and the sparkline line read their measured width from <code>onAreaChange</code>; the root
+  updates <code>viewportWidth</code> (guarded by 1 vp) so column counts can adapt.</li>
+<li><strong>ForEach keys.</strong> Children are keyed by <code>index:kind</code>: position lets a retained component keep reading the same live
+  node, while the kind makes ArkUI rebuild the branch when a node changes kind. Chart bars key on value/height/label
+  (a zero bar must update), a tab pane is keyed by the selected tab, and a field by its generation.</li>
+</ul>
+<h3 id="633-painting-animation-and-input">6.3.3 Painting, animation and input</h3>
+<ul>
+<li><strong>Native painting.</strong> Text, buttons, fields, progress and the rest are painted by ArkUI; the renderer only sets their
+  colours, fonts, borders, radii and shadows from the theme.</li>
+<li><strong>Surface painting.</strong> A <code>ui.Surface</code> is a real ArkUI <code>Canvas</code> (<code>:5301</code>). Each paint runs <code>draw(state)</code> in the VM,
+  decodes the returned <code>gfx.Shape[]</code>, and <code>paintGfx</code> fits the program's 360×640 units into the measured box (scale and
+  offset from <code>gfxFit</code>, clipped to the surface); the background is the theme background unless the surface style is
+  <code>clear</code>. It paints only while the surface is visible; a short timer repaints while a moving part is playing.</li>
+<li><strong>Frame loop.</strong> When a surface has a frame handler, the renderer starts <code>displaySync.DisplaySync</code> at 60 fps (range
+  30–120) or a 16 ms interval as fallback (<code>:1370-1395</code>). Each frame calls the frame handler with elapsed milliseconds
+  (capped at 100), paints every surface, refreshes the view every 100 ms and saves every 5 s. A frame handler may queue
+  platform effects; <code>draw</code> may not. A trap stops the loop instead of repeating 60 times a second.</li>
+<li><strong>Vector drawing.</strong> A <code>canvas</code> node scales its children from a 100×100 coordinate box to the measured side; <code>path</code>
+  nodes use ArkUI <code>Path</code> with SVG commands. A lone <code>Path</code> is scaled to a 240 vp band and rotated by the host's <code>@Trace</code>
+  angle; paths inside a canvas are left bare so their positions and sizes survive. A sparkline's line, grid, area and
+  dots are <code>Shape</code>/<code>Path</code> built from measured coordinates, while its bars are flex columns that ArkUI divides evenly.</li>
+<li><strong>3D.</strong> A <code>ui.World</code> is an ArkUI <code>Component3D</code> with <code>SceneOptions</code> (<code>:5334</code>), with a <code>Canvas</code> behind it for sky,
+  stars and glow; physics and body updates are host-side, and the component receives touches for camera/throw gestures.</li>
+<li><strong>Animation.</strong> <code>motion</code> and <code>transform</code> poses are <code>@Trace</code> fields applied through <code>rotate</code>, <code>scale</code>, <code>translate</code> and
+  <code>opacity</code>; spin advances a shared angle every 50 ms; motion advances its clock every 33 ms; <code>TextTimer</code> and
+  <code>LoadingProgress</code> animate natively; sections arrive with an opacity/translate transition (280 ms).</li>
+<li><strong>Input.</strong> ArkUI callbacks (<code>onClick</code>, <code>onChange</code>, <code>onSubmit</code>, <code>onTouch</code>) enter the dispatcher. <code>PanGesture</code> plus
+  <code>onGestureJudgeBegin</code> lets a surface or world claim a drag when the program accepts fingers, so the page does not
+  scroll underneath it. Fields commit on submit; sliders persist at the end of a drag; every other action runs the
+  handler, renders, saves and drains effects as described in §6.4.</li>
+</ul>
+<h3 id="64-input-state-and-persistence">6.4 Input, state and persistence</h3>
+<p>An ArkUI tap/field change calls <code>handleAction</code>/<code>handleStringAction</code>/<code>handleBoolAction</code>
+([C] <code>VeraPreview.ets:2053-2070</code>), which dispatch into <code>dispatch</code> ([C]
+<code>VeraPreview.ets:2236-2295</code>):</p>
+<ol>
+<li><code>effectsAllowed = true</code>;</li>
+<li><code>vm.execute(action, [state, payload])</code> — one handler;</li>
+<li><code>effectsAllowed = false</code>;</li>
+<li>if the state changed: <code>renderView()</code> (view → decode → reconcile);</li>
+<li>persist state (atomic replace through <code>ProjectStore.saveState</code>, [C] <code>ProjectStore.ets:143-171</code>);</li>
+<li>drain queued effects.</li>
+</ol>
+<p>Field edits are debounced and ordered; a handler that traps discards its queued effects, because the
+program never committed to that state ([C] <code>VeraPreview.ets:2274-2295</code>). Saved state is tied to the
+program by a stamp, so a refine that changes the state shape starts clean instead of trapping.</p>
+<figure class="fig" id="fig-6"><div class="fig-frame"><svg class="fig-svg" width="361pt" height="503pt"
+ viewBox="0.00 0.00 360.80 502.80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(14.4 488.4)">
+<title>G</title>
+<polygon fill="#f4f6f3" stroke="transparent" points="-14.4,14.4 -14.4,-488.4 346.4,-488.4 346.4,14.4 -14.4,14.4"/>
+<!-- vm -->
+<g id="node1" class="node">
+<title>vm</title>
+<path fill="#ecf1ec" stroke="#5b6670" stroke-width="1.1" d="M109.5,-474C109.5,-474 12.5,-474 12.5,-474 6.5,-474 0.5,-468 0.5,-462 0.5,-462 0.5,-450 0.5,-450 0.5,-444 6.5,-438 12.5,-438 12.5,-438 109.5,-438 109.5,-438 115.5,-438 121.5,-444 121.5,-450 121.5,-450 121.5,-462 121.5,-462 121.5,-468 115.5,-474 109.5,-474"/>
+<text text-anchor="middle" x="61" y="-458.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Virtual machine</text>
+<text text-anchor="middle" x="61" y="-448.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">state · handler · state</text>
+</g>
+<!-- decode -->
+<g id="node2" class="node">
+<title>decode</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M90.5,-401C90.5,-401 31.5,-401 31.5,-401 25.5,-401 19.5,-395 19.5,-389 19.5,-389 19.5,-377 19.5,-377 19.5,-371 25.5,-365 31.5,-365 31.5,-365 90.5,-365 90.5,-365 96.5,-365 102.5,-371 102.5,-377 102.5,-377 102.5,-389 102.5,-389 102.5,-395 96.5,-401 90.5,-401"/>
+<text text-anchor="middle" x="61" y="-380.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">decodeVeraUi</text>
+</g>
+<!-- vm&#45;&gt;decode -->
+<g id="edge1" class="edge">
+<title>vm&#45;&gt;decode</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-437.81C61,-428.74 61,-417.48 61,-407.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-407.53 61,-401.03 58.73,-407.53 63.28,-407.53"/>
+<text text-anchor="middle" x="84.5" y="-417.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">view(state)</text>
+</g>
+<!-- live -->
+<g id="node3" class="node">
+<title>live</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M110,-328C110,-328 12,-328 12,-328 6,-328 0,-322 0,-316 0,-316 0,-304 0,-304 0,-298 6,-292 12,-292 12,-292 110,-292 110,-292 116,-292 122,-298 122,-304 122,-304 122,-316 122,-316 122,-322 116,-328 110,-328"/>
+<text text-anchor="middle" x="61" y="-307.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">LiveNode @Trace tree</text>
+</g>
+<!-- decode&#45;&gt;live -->
+<g id="edge2" class="edge">
+<title>decode&#45;&gt;live</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-364.81C61,-355.74 61,-344.48 61,-334.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-334.53 61,-328.03 58.73,-334.53 63.28,-334.53"/>
+<text text-anchor="middle" x="80" y="-344.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">reconcile</text>
+</g>
+<!-- arkui -->
+<g id="node4" class="node">
+<title>arkui</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M76,-255C76,-255 46,-255 46,-255 40,-255 34,-249 34,-243 34,-243 34,-231 34,-231 34,-225 40,-219 46,-219 46,-219 76,-219 76,-219 82,-219 88,-225 88,-231 88,-231 88,-243 88,-243 88,-249 82,-255 76,-255"/>
+<text text-anchor="middle" x="61" y="-234.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ArkUI</text>
+</g>
+<!-- live&#45;&gt;arkui -->
+<g id="edge3" class="edge">
+<title>live&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M61,-291.81C61,-282.74 61,-271.48 61,-261.6"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="63.28,-261.53 61,-255.03 58.73,-261.53 63.28,-261.53"/>
+<text text-anchor="middle" x="76.5" y="-271.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">@Trace</text>
+</g>
+<!-- person -->
+<g id="node5" class="node">
+<title>person</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M47,-182C47,-182 17,-182 17,-182 11,-182 5,-176 5,-170 5,-170 5,-158 5,-158 5,-152 11,-146 17,-146 17,-146 47,-146 47,-146 53,-146 59,-152 59,-158 59,-158 59,-170 59,-170 59,-176 53,-182 47,-182"/>
+<text text-anchor="middle" x="32" y="-161.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Person</text>
+</g>
+<!-- arkui&#45;&gt;person -->
+<g id="edge4" class="edge">
+<title>arkui&#45;&gt;person</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M33.78,-224.76C25.61,-219.95 17.6,-213.45 13,-205 10.08,-199.65 10.8,-193.77 13.17,-188.21"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="15.25,-189.14 16.31,-182.34 11.24,-187 15.25,-189.14"/>
+<text text-anchor="middle" x="27" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">screen</text>
+</g>
+<!-- dispatch -->
+<g id="node6" class="node">
+<title>dispatch</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M140,-182C140,-182 106,-182 106,-182 100,-182 94,-176 94,-170 94,-170 94,-158 94,-158 94,-152 100,-146 106,-146 106,-146 140,-146 140,-146 146,-146 152,-152 152,-158 152,-158 152,-170 152,-170 152,-176 146,-182 140,-182"/>
+<text text-anchor="middle" x="123" y="-161.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">dispatch</text>
+</g>
+<!-- arkui&#45;&gt;dispatch -->
+<g id="edge6" class="edge">
+<title>arkui&#45;&gt;dispatch</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M80.45,-218.88C85.06,-214.52 89.84,-209.72 94,-205 98.68,-199.69 103.35,-193.65 107.54,-187.9"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="109.62,-188.89 111.55,-182.28 105.92,-186.25 109.62,-188.89"/>
+<text text-anchor="middle" x="116.5" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">onClick</text>
+</g>
+<!-- person&#45;&gt;arkui -->
+<g id="edge5" class="edge">
+<title>person&#45;&gt;arkui</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M38.96,-182.03C42.69,-191.16 47.34,-202.55 51.41,-212.51"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="49.42,-213.66 53.98,-218.81 53.63,-211.94 49.42,-213.66"/>
+<text text-anchor="middle" x="69.5" y="-198.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">tap / field</text>
+</g>
+<!-- dispatch&#45;&gt;vm -->
+<g id="edge7" class="edge">
+<title>dispatch&#45;&gt;vm</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M149.74,-182.18C161.69,-191.48 174.52,-204.11 181,-219 187.39,-233.67 184.08,-239.3 181,-255 165.37,-334.61 164.64,-362.27 112,-424 108.9,-427.63 105.27,-430.96 101.39,-433.98"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="99.91,-432.24 95.98,-437.9 102.58,-435.92 99.91,-432.24"/>
+<text text-anchor="middle" x="209" y="-307.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">execute(handler)</text>
+</g>
+<!-- dispatch&#45;&gt;live -->
+<g id="edge8" class="edge">
+<title>dispatch&#45;&gt;live</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" stroke-dasharray="5,2" d="M133.14,-182.38C136.02,-189.36 137.92,-197.5 136,-205 131.41,-222.92 107.54,-263.54 96,-278 93.47,-281.16 90.6,-284.27 87.62,-287.23"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="86.02,-285.6 82.87,-291.73 89.15,-288.91 86.02,-285.6"/>
+<text text-anchor="middle" x="154.5" y="-234.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">renderView</text>
+</g>
+<!-- store -->
+<g id="node7" class="node">
+<title>store</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M113.5,-109C113.5,-109 62.5,-109 62.5,-109 56.5,-109 50.5,-103 50.5,-97 50.5,-97 50.5,-85 50.5,-85 50.5,-79 56.5,-73 62.5,-73 62.5,-73 113.5,-73 113.5,-73 119.5,-73 125.5,-79 125.5,-85 125.5,-85 125.5,-97 125.5,-97 125.5,-103 119.5,-109 113.5,-109"/>
+<text text-anchor="middle" x="88" y="-93.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">ProjectStore</text>
+<text text-anchor="middle" x="88" y="-83.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">state.json</text>
+</g>
+<!-- dispatch&#45;&gt;store -->
+<g id="edge9" class="edge">
+<title>dispatch&#45;&gt;store</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M114.53,-145.81C109.97,-136.57 104.29,-125.04 99.35,-115.03"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="101.31,-113.85 96.39,-109.03 97.23,-115.86 101.31,-113.85"/>
+<text text-anchor="middle" x="122.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">persist</text>
+</g>
+<!-- effects -->
+<g id="node8" class="node">
+<title>effects</title>
+<path fill="#ffffff" stroke="#5b6670" stroke-width="1.1" d="M230,-109C230,-109 154,-109 154,-109 148,-109 142,-103 142,-97 142,-97 142,-85 142,-85 142,-79 148,-73 154,-73 154,-73 230,-73 230,-73 236,-73 242,-79 242,-85 242,-85 242,-97 242,-97 242,-103 236,-109 230,-109"/>
+<text text-anchor="middle" x="192" y="-88.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">HostEffect queue</text>
+</g>
+<!-- dispatch&#45;&gt;effects -->
+<g id="edge10" class="edge">
+<title>dispatch&#45;&gt;effects</title>
+<path fill="none" stroke="#0e6e63" stroke-width="1.25" d="M139.7,-145.81C149.03,-136.22 160.74,-124.17 170.71,-113.91"/>
+<polygon fill="#0e6e63" stroke="#0e6e63" stroke-width="1.25" points="172.55,-115.28 175.45,-109.03 169.29,-112.1 172.55,-115.28"/>
+<text text-anchor="middle" x="201.5" y="-125.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">drain after handler</text>
+</g>
+<!-- platform -->
+<g id="node9" class="node">
+<title>platform</title>
+<path fill="#fff7e6" stroke="#8f5a13" stroke-width="1.1" d="M255,-36C255,-36 129,-36 129,-36 123,-36 117,-30 117,-24 117,-24 117,-12 117,-12 117,-6 123,0 129,0 129,0 255,0 255,0 261,0 267,-6 267,-12 267,-12 267,-24 267,-24 267,-30 261,-36 255,-36"/>
+<text text-anchor="middle" x="192" y="-20.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">intent driver · SDK adapters</text>
+<text text-anchor="middle" x="192" y="-10.4" font-family="Helvetica,sans-Serif" font-size="9.50" fill="#14181c">Calendar Kit</text>
+</g>
+<!-- effects&#45;&gt;platform -->
+<g id="edge11" class="edge">
+<title>effects&#45;&gt;platform</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M192,-72.81C192,-63.74 192,-52.48 192,-42.6"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="194.28,-42.53 192,-36.03 189.73,-42.53 194.28,-42.53"/>
+<text text-anchor="middle" x="222.5" y="-52.2" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">after it returns</text>
+</g>
+<!-- platform&#45;&gt;dispatch -->
+<g id="edge12" class="edge">
+<title>platform&#45;&gt;dispatch</title>
+<path fill="none" stroke="#8f5a13" stroke-width="1.25" stroke-dasharray="5,2" d="M243.43,-36.21C248.79,-39.96 253.53,-44.5 257,-50 276.62,-81.1 271.01,-105.05 246,-132 234.25,-144.66 190.73,-153.44 158.78,-158.35"/>
+<polygon fill="#8f5a13" stroke="#8f5a13" stroke-width="1.25" points="158.24,-156.13 152.15,-159.34 158.91,-160.63 158.24,-156.13"/>
+<text text-anchor="middle" x="300" y="-88.7" font-family="Helvetica,sans-Serif" font-size="8.50" fill="#5b6670">answer (string)</text>
+</g>
+</g>
+</svg>
+</div><figcaption>Figure 6 — One loop and one branch. A platform call made inside a handler runs after it returns, and its answer re-enters through the same dispatcher a tap uses. <a class="fig-open" href="figures/6-runtime-loop.svg" target="_blank" rel="noopener">Open full size ↗</a></figcaption></figure>
+<h3 id="65-effects-intents-sdk-adapters-calendar">6.5 Effects: intents, SDK adapters, Calendar</h3>
+<p>A handler's <code>std/sdk.call</code> becomes a <code>HostEffect {kind:'sdk', fn:'call', target, params, mode,
+resultHandler}</code> ([C] <code>VeraUi.ets:440-460</code>). The host shows a consent sheet (the target and values are
+shown before anything is sent; [C] <code>VeraPreview.ets:2335-2465</code>) and then <code>runEffect</code> ([C]
+<code>VeraPreview.ets:2423-2447</code>):</p>
+<ul>
+<li>an <strong>intent-style target</strong> goes to <code>runRawIntent</code> → <code>insightIntentDriver.execute</code> ([C]
+  <code>VeraIntents.ets:65</code>);</li>
+<li>an <strong>sdk-style target</strong> goes to a curated adapter in <code>VeraSdkBackend.ets</code> when one exists, otherwise
+  the honest stub;</li>
+<li>Calendar operations use Calendar Kit directly (<code>VeraCalendarSdk.ets</code>), since it is public and does
+  not need the system-intent signature ([D] <code>docs/architecture.html</code>, "Intents are gated by
+  signature, the calendar is not").</li>
+</ul>
+<p>An adapter need not keep the native signature: it can supply its own params, return type and
+description through <code>sdkContract</code>, and <code>find_sdk_function</code> shows that contract instead ([C]
+<code>VeraSdkContracts.ets:19-22</code>, <code>DeepSeekEngine.ets:272-285</code>). The camera row is the current
+example. The target is <code>CameraKit.PhotoOutput.capture</code>, but the adapter implements it with the system
+camera picker (<code>cameraPicker.pick</code>), not by constructing a <code>PhotoSession</code>: on the validated phone a
+session with only a <code>PhotoOutput</code> accepted <code>capture()</code> and then never delivered
+<code>photoAvailable</code> without a preview surface. The picker owns the viewfinder, shutter and confirmation;
+the host copies the returned media URI into <code>{filesDir}/vera/photos/</code> and answers the sandbox
+<code>file://...</code> URI, which <code>ui.Image</code> draws ([C] <code>VeraSdkBackend.ets:213-260</code>, <code>:1384-1386</code>).
+<code>ohos.permission.CAMERA</code> is a user_grant permission, declared with a reason and requested on the
+first capture ([C] <code>module.json5:69-73</code>, <code>VeraPermissions.ets:36-63</code>; [E] the device dialog in §8.4).</p>
+<p><code>ui.Camera</code> is the in-app counterpart: a real ArkUI <code>XComponent</code> backed by
+<code>VeraCamera</code>, which starts a CameraKit <code>PhotoSession</code> with a <code>PreviewOutput</code> on the
+surface, starts and stops with the component, and whose shutter captures one JPEG and dispatches its
+sandbox file URI to the handler ([C] <code>VeraCamera.ets</code>, <code>VeraPreview.ets</code> camera branch).
+This phone delivers the capture as <code>photoAssetAvailable</code> rather than <code>photoAvailable</code>; the
+host copies that media asset into <code>{filesDir}/vera/photos/</code> before answering. The component is a
+catalogue row like any other, so compiler, prompt and renderer learn it together ([C]
+<code>VeraUiCatalog.ets:183-191</code>). A camera need is filled by a fixed section
+(<code>cameraCaptureFragment</code>), not written by the model, so it cannot collide with the screen's own
+list or clock ([C] <code>VeraTemplates.ets:4010-4045</code>, <code>agent/AgentHole.ets</code>). The same
+CAMERA grant gates both paths.</p>
+<p>The answer is delivered back as a normal dispatch to the handler the program named — either the
+target's JSON, the literal <code>"ok"</code>, <code>"declined code=N"</code>, or <code>"error N: ..."</code>; the only correct success
+test is the negative one ([D] <code>docs/intent-call-contract.md:90-140</code>).</p>
+<h3 id="66-surfaces-3d-and-animation">6.6 Surfaces, 3D and animation</h3>
+<ul>
+<li>A <code>ui.Surface</code> draws through <code>std/gfx</code>: the program returns a shape list; <code>paintGfx</code> (shared by the
+  phone's Canvas and the host SVG proofs) paints it ([C] <code>VeraGfx.ets</code>, <code>GfxPaint.ets</code>; [D]
+  <code>CLAUDE.md</code>, "Where the pieces are", VeraGfx row). A surface runs its frame handler while visible; a
+  covered or scrolled-away surface stops or is not drawn ([D] <code>docs/agent.md:75-78</code>).</li>
+<li>A <code>ui.World</code> is a 3D scene: <code>VeraScene</code> (poses, paths, events), <code>VeraPhysics</code> (Jolt bodies),
+  <code>VeraWorld3D</code>/<code>VeraWorldPlay</code> (play codes P0011–P0014) ([C] <code>VeraScene.ets</code>, <code>VeraPhysics.ets</code>,
+  <code>VeraWorldPlay.ets</code>; [D] <code>CLAUDE.md</code>). Physics runs on its own thread with a two-phase step
+  (<code>phys_stepper.h</code>; [D] <code>CLAUDE.md</code>).</li>
+<li>Motion and transform presets are host-driven animations; a program can also spin a <code>ui.Path</code> with
+  <code>spinPeriodMs</code> ([C] <code>VeraUiCatalog.ets:167</code> Path row; <code>VeraPreview.ets:780-900</code>).</li>
+</ul>
+<h3 id="67-widgets-and-forms">6.7 Widgets and forms</h3>
+<p><code>form_config.json</code> declares two cards: <code>widget</code> (a project launcher, 2×2/2×4/4×4) and <code>live</code> (a live
+project view) ([C] <code>entry/src/main/resources/base/profile/form_config.json</code>). <code>VeraFormAbility</code>
+implements <code>onAddForm</code>, <code>onUpdateForm</code>, <code>onFormEvent</code> and <code>onRemoveForm</code> ([C]
+<code>formability/VeraFormAbility.ets:8-60</code>); <code>LiveFormService</code> runs a card, commits only after a redraw,
+and refreshes periodically ([C] <code>LiveFormService.ets:8-160</code>; [D] <code>docs/live-widget-proof.md</code>).
+<code>VeraLiveWidget.WidgetSession</code> runs <code>widget(state)</code>, checks it against card budgets (depth, text,
+commands, shapes, timers) and turns it into the plain nodes the card draws ([C]
+<code>VeraLiveWidget.ets:17-72</code>; <code>widget/CardView.ets</code>, <code>CardModel.ets</code>). Make widget writes only the
+widget and splices it into the saved program (<code>spliceWidget</code>, [C] <code>agent/AgentWidget.ets:73</code>).</p>
+<h3 id="68-storage-layout">6.8 Storage layout</h3>
+<p><code>ProjectStore</code> uses <code>{filesDir}/vera</code> ([C] <code>ProjectStore.ets:124-146</code>):</p>
+<pre><code>{filesDir}/vera/
+  index.json                     projects (id, name, icon, createdAt)
+  &lt;projectId&gt;/&lt;versionId&gt;.json   Version: source, vbc2, prompt, origin, composition, metrics...
+  &lt;projectId&gt;/&lt;versionId&gt;.state.json  saved program state + stamp (atomic replace)
+  settings.json                  keys, base URL, model, server, flags (masked in logs)
+  run-log.jsonl                  one JSON record per completed run
+  models/                        EmbeddingGemma (236 MB), local Qwen (~1.9 GB when used)
+</code></pre>
+<p>A <code>Version</code> stores the source, the compiled VBC2, the full prompt, the composition record and its
+metrics ([C] <code>ProjectStore.ets:35-66</code>). The app never logs the API key; only <code>sk-...abcd</code> is ever
+shown ([C] <code>SettingsStore.ets:373-379</code>).</p>
+<h3 id="69-chat-and-other-host-surfaces">6.9 Chat and other host surfaces</h3>
+<p>The app has a second generation surface: Chat (<code>ChatPage</code>, <code>VeraChat</code>, <code>ChatStore</code>). It shares the
+same engine, prompt and route: an assistant reply may hand <code>&lt;&lt;app: ...&gt;&gt;</code> to the widget builder,
+which calls <code>buildScreen</code> under the chat's operation and renders the resulting program in the chat
+row ([C] <code>pages/ChatPage.ets:22</code>, <code>:1083</code>; [D] <code>docs/chat-widget-verification.md</code>). The Settings
+page owns the provider/model picker and the masked key display; the library (<code>Index</code>), project
+(<code>ProjectPage</code>) and apps (<code>AppsPage</code>) pages read the same <code>ProjectStore</code>.</p>
+<h3 id="610-usb-network-optional-host-capability">6.10 USB network (optional host capability)</h3>
+<p><code>UsbNetAbility</code> is a VPN extension and <code>libusbnet.so</code> copies IPv4 packets between the tun device
+and a relay on the computer (<code>usb-net.sh</code> plus gnirehtet's relay on 127.0.0.1:31416; the phone
+reaches it through <code>hdc rport</code> as 127.0.0.1:28416). It exists because the phone's Wi-Fi can be
+poor; it is off by default and is started from the app's settings with a consent dialog ([D]
+<code>CLAUDE.md</code>, "Internet through the computer"; [C] <code>usbnetability/UsbNetAbility.ets</code>,
+<code>vera/UsbNet.ets</code>, <code>entry/src/main/cpp/usbnet_tunnel.h</code>).</p>
+<hr />
+<h2 id="7-native-layer-and-verification">7. Native layer and verification</h2>
+<h3 id="71-native-modules">7.1 Native modules</h3>
+<p>Three C++ modules sit under the ArkTS host ([C] <code>entry/src/main/cpp/CMakeLists.txt</code>):</p>
+<ul>
+<li><code>libllama.so</code> — the llama.cpp NAPI used by the local generation engine and by the embedding
+  model ([C] <code>napi_llama.cpp</code>, <code>LlamaEngine.ets</code>, <code>VeraEmbeddings.ets</code>).</li>
+<li><code>libphys.so</code> — Jolt Physics behind NAPI for the 3D world's rigid bodies
+  ([C] <code>napi_phys.cpp</code>, <code>VeraPhysics.ets</code>, <code>phys_stepper.h</code>).</li>
+<li><code>libusbnet.so</code> — the USB tunnel used by the VPN extension (§6.10) ([C] <code>napi_usbnet.cpp</code>).</li>
+</ul>
+<p>The llama.cpp and Jolt sources are optional: without them the corresponding module is a
+stub, and the app degrades explicitly — embeddings and local generation fall back to keywords and
+no model, and <code>physInit()</code> returns 0 ([C] <code>CMakeLists.txt</code>). In the validated app both were stubs
+(§8.5).</p>
+<h3 id="72-host-verification">7.2 Host verification</h3>
+<p><code>tools/vera-harness/source-loader.js</code> transpiles the <code>.ets</code> modules to CommonJS with TypeScript and
+loads them under Node, stubbing platform kits ([C] <code>source-loader.js:1-80</code>). Around seventy checks
+cover the compiler, VM, UI decoding, gfx, templates, composition, agent planning/choose/align/holes,
+live figures, widgets and physics. For the run-log semantics, a temporary harness extracted the real
+metric methods from <code>GeneratePage.ets</code> and exercised them; its results are quoted in §8.</p>
+<h2 id="8-end-to-end-validation-on-the-real-device">8. End-to-end validation on the real device</h2>
+<h3 id="81-device-and-runtime-environment">8.1 Device and runtime environment</h3>
+<table>
+<thead>
+<tr>
+<th>Fact</th>
+<th>Value</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Device model</td>
+<td><code>SGT-AL10</code></td>
+<td><code>[E] param get const.product.model</code></td>
+</tr>
+<tr>
+<td>OS certification</td>
+<td><code>OpenHarmony 7.0</code></td>
+<td><code>[E] param get const.ohos.version.certified</code></td>
+</tr>
+<tr>
+<td>API level</td>
+<td><code>26</code></td>
+<td><code>[E] param get const.ohos.apiversion</code></td>
+</tr>
+<tr>
+<td>Software version</td>
+<td><code>SGT-AL10 7.0.0.125(SP51DEMC735E123R3P1log)</code></td>
+<td><code>[E] param get const.product.software.version</code></td>
+</tr>
+</tbody>
+</table>
+<p>The app was configured at run time for dashscope's OpenAI-compatible endpoint, model
+<code>deepseek-v4.1-flash-1017</code>, with the Jev proxy on. The runs below were driven through the app's own
+Generate screen with <code>uitest</code> (English prompts, as the screen expects).</p>
+<h3 id="82-run-1-compose-path-no-model-written-program">8.2 Run 1 — compose path (no model-written program)</h3>
+<p>Prompt (typed in English through <code>uitest</code>): <strong>“a packing checklist for a weekend trip”</strong>.</p>
+<p>hilog ([E]):</p>
+<pre><code>VERA-T mark gen-start at=… chars=38
+VERA-COMPOSE sketch ms=3197
+VERA-COMPOSE ready.0 &quot;A packing checklist … -&gt; checklist {&quot;choice&quot;:&quot;checklist&quot;,&quot;confidence&quot;:1}
+VERA-COMPOSE served composed: 0 inputs, 0 values, sections checklist; content: title=filled eyebrow=default supporting=default s1_items=7
+</code></pre>
+<p>On-device run-log record (<code>{filesDir}/vera/run-log.jsonl</code>, [E]):</p>
+<pre><code class="language-json">{&quot;ts&quot;:1794966280907,&quot;prompt&quot;:&quot;a packing checklist for a weekend trip&quot;,&quot;mode&quot;:&quot;deepseek&quot;,
+ &quot;provider&quot;:&quot;DashScope&quot;,&quot;model&quot;:&quot;deepseek-v4.1-flash-1017&quot;,&quot;path&quot;:&quot;compose&quot;,&quot;compiled&quot;:true,
+ &quot;verdict&quot;:&quot;Ready in 6.6 s&quot;,&quot;elapsedMs&quot;:6589,&quot;attempts&quot;:0,&quot;modelCalls&quot;:5,
+ &quot;inputTokens&quot;:3542,&quot;cacheHitTokens&quot;:0,&quot;outputTokens&quot;:292,&quot;estimatedUsd&quot;:-1,&quot;partial&quot;:true}
+</code></pre>
+<p>The screenshot taken right after showed the generated screen: header <strong>“Weekend Packing”</strong>, subtitle
+“Tick off what goes in the bag”, a checklist card with T-shirts/Sweater/Socks/… rows and a
+“0 of 7 done” line — i.e. the assembled program was compiled by the on-device compiler, executed by
+the VM, and drawn as native ArkUI.</p>
+<p>This run also showed the expected degraded capability of the validated app: hilog
+<code>VERA-EMBED model unavailable: …</code> — <code>llama.cpp</code> was a stub and the embedding model download failed,
+so discovery ran on its keyword fallback; this compose run succeeded without embeddings.</p>
+<h3 id="83-run-2-refinement-model-written-program">8.3 Run 2 — refinement (model-written program)</h3>
+<p>Prompt: <strong>“change the title to Weekend Packing List”</strong>.</p>
+<p>hilog: <code>VERA-T mark gen-compiled … attempt=1</code>. Run-log record:</p>
+<pre><code class="language-json">{&quot;ts&quot;:1794966367365,&quot;prompt&quot;:&quot;change the title to Weekend Packing List&quot;,&quot;mode&quot;:&quot;deepseek&quot;,
+ &quot;provider&quot;:&quot;DashScope&quot;,&quot;model&quot;:&quot;deepseek-v4.1-flash-1017&quot;,&quot;path&quot;:&quot;generate&quot;,&quot;compiled&quot;:true,
+ &quot;verdict&quot;:&quot;Compiled successfully on attempt 1&quot;,&quot;elapsedMs&quot;:7325,&quot;attempts&quot;:1,&quot;modelCalls&quot;:2,
+ &quot;inputTokens&quot;:16033,&quot;cacheHitTokens&quot;:0,&quot;outputTokens&quot;:1242,&quot;estimatedUsd&quot;:-1,&quot;partial&quot;:true}
+</code></pre>
+<p>The screenshot showed the same checklist with the title <strong>“Weekend Packing List”</strong> and a new
+progress card (“Packed 0 of 7 / Left 7 still to go”) — the model's refined program compiled on the
+device and rendered.</p>
+<p><strong>What these two records prove</strong> (the PR #55 review points):</p>
+<ul>
+<li>run-local metrics: record 2's 16,033 input tokens and 7,325 ms are its own, not the cumulative
+  19,575 tokens / 13,914 ms; <code>modelCalls</code> is 2, not 7;</li>
+<li>terminal state: the verdicts are final (<code>Ready in 6.6 s</code>, <code>Compiled successfully on attempt 1</code>),
+  and <code>path</code>/<code>compiled</code> agree with what was served;</li>
+<li><code>modelCalls</code> counts real model requests: 5 for the compose run, and 2 for the refinement (the
+  structural selector decision plus the model write), not 1.</li>
+</ul>
+<h3 id="84-run-3-after-the-upstream-merge">8.4 Run 3 — after the upstream merge</h3>
+<p>On the tree after merging upstream <code>main</code> (<code>6c70d37</code>, PR #56 world-3d), one more generation was run:
+<strong>“a shopping checklist”</strong>.
+hilog: <code>VERA-COMPOSE sketch ms=1770</code>, <code>served composed … checklist … s1_items=8</code>. Record:</p>
+<pre><code class="language-json">{&quot;ts&quot;:1794967982130,&quot;prompt&quot;:&quot;a shopping checklist&quot;,&quot;mode&quot;:&quot;deepseek&quot;,&quot;provider&quot;:&quot;DashScope&quot;,
+ &quot;model&quot;:&quot;deepseek-v4.1-flash-1017&quot;,&quot;path&quot;:&quot;compose&quot;,&quot;compiled&quot;:true,&quot;verdict&quot;:&quot;Ready in 4.9 s&quot;,
+ &quot;elapsedMs&quot;:4945,&quot;attempts&quot;:0,&quot;modelCalls&quot;:5,&quot;inputTokens&quot;:3457,&quot;cacheHitTokens&quot;:0,
+ &quot;outputTokens&quot;:185,&quot;estimatedUsd&quot;:-1,&quot;partial&quot;:true}
+</code></pre>
+<p>This confirms the merge resolution (keeping upstream's <code>host.worldGuide</code> alongside the run-log
+counting wrapper) does not disturb the measured pipeline.</p>
+<p><strong>Camera (run 4).</strong> A separate run on the same device used <strong>“a button that takes a photo with
+the camera and shows the photo”</strong>. The compose path served a <strong>“Camera Snap”</strong> screen with one
+<strong>“Take a photo”</strong> button in <strong>11.1 s</strong> (<code>modelCalls 8</code>, 51,663 input / 731 output tokens).
+Tapping it produced <code>VERA-ACTION c_takePhoto</code> and <code>VERA-EFFECT sdk.call -&gt; c_onPhoto</code>. The first
+camera attempt (while bringing the adapter up, before this run) had shown the CAMERA permission
+dialog with the declared reason (“Take a photo when a generated app asks”); once granted, this run's
+tap opened the system camera picker with a live viewfinder without another prompt. Confirming the shot
+logged <code>VERA-CAMERA saved file://…/vera/photos/1795070860397.jpg</code>; the file was a 7,471,379-byte JPEG,
+and the next screenshot showed the photo inside the program's <code>ui.Image</code> card with the generated
+<strong>“Take another”/“Clear”</strong> controls. This exercises the SDK adapter path end to end: generated
+<code>sdk.call</code> → platform camera UI → sandbox photo → VERA renderer.</p>
+<p>One device-specific correction is in the adapter: a direct <code>PickerProfile.saveUri</code> write into the
+sandbox failed on this build (<code>PickerFileWorkerService: saveImageToUri err: 13900012</code>, permission
+denied). The adapter therefore leaves <code>saveUri</code> unset, takes the picker's media URI (the picker grants
+read access), and copies the file into <code>{filesDir}/vera/photos/</code> itself ([C]
+<code>VeraSdkBackend.ets:213-260</code>).</p>
+<p><strong>Live preview (run 5).</strong> The Exam Prep starter asks for a tool that photographs revision
+material. After the camera component and the fixed camera section were added, the same prompt produced a
+<strong>“Photograph — Use the live preview, then tap Capture”</strong> section. The device started a
+1440×1080 preview (<code>VERA-CAMERA started 1440x1080 photo=1440x1080</code>), and tapping
+<strong>Capture page</strong> produced:</p>
+<pre><code>VERA-CAMERA photo asset file://media/Photo/13/IMG_1795076917_010/IMG_20261119_162657.jpg
+VERA-CAMERA saved asset /data/storage/el2/base/haps/entry/files/vera/photos/camera-1795076817724.jpg
+VERA-CAMERAUI captured file://com.vera.probe.dyn/data/storage/el2/base/haps/entry/files/vera/photos/camera-1795076817724.jpg
+</code></pre>
+<p>The file was a 1,696,832-byte JPEG, and the screenshot showed it under the still-live preview. This is
+the path the earlier build lacked: the generated app now has a live camera view inside itself, and a
+capture that never leaves the app. The question bank itself is still filled in by hand; turning the
+captured page into questions (OCR) is not part of this component.</p>
+<h3 id="85-what-is-proven-and-what-is-not">8.5 What is proven, and what is not</h3>
+<p><strong>Proven on the device:</strong> the compose path end-to-end (cloud plan → Jev-proxy choices →
+on-device assembly → on-device compile → VM → ArkUI); the model-written refine path end-to-end
+(cloud program → on-device compile → VM → ArkUI, first attempt); per-run metrics/terminal
+verdict/model-call counting in the on-device run log; the renderer's 65-kind catalogue staying in
+sync with the compiler; the camera SDK adapter path (generated <code>sdk.call</code> → system camera picker →
+sandbox JPEG → <code>ui.Image</code>, run 4); the in-app live camera path (<code>ui.Camera</code> → CameraKit
+preview → <code>photoAssetAvailable</code> → sandbox JPEG → <code>ui.Image</code>, run 5).</p>
+<p><strong>Not exercised in these runs (honest limits):</strong></p>
+<ul>
+<li><strong>Server mode</strong> (no <code>veraServer</code> configured).</li>
+<li><strong>Local generation</strong> — llama.cpp support was absent in the validated app, so local generation was unavailable.</li>
+<li><strong>Embedding search</strong> — the EmbeddingGemma model was unavailable at run time (<code>VERA-EMBED model
+  unavailable</code>); keyword fallbacks were used.</li>
+<li><strong>Intent and Calendar effects</strong> — the three generation screens in §8.2–§8.4 contain no such
+  control, so <code>runRawIntent</code> and the Calendar adapter were not invoked. (The camera SDK adapter
+  and the in-app <code>ui.Camera</code> preview are exercised separately above.)</li>
+<li><strong>3D/physics</strong> — Jolt support was absent in the validated app, so physics ran as its stub.</li>
+<li><strong>Widgets on the home screen</strong> — the three generation runs did not add or refresh a card.
+  Cards were verified separately after the <code>ets/widgets.abc</code> packaging fix: the launcher showed the
+  project cards' content (for example 每日吃药 08:00 and 今天没有更多课程) ([D]
+  <code>docs/live-widget-proof.md</code>; [E]).</li>
+<li><strong>State persistence across an app restart</strong> — not explicitly exercised; the design is described
+  from code (<code>state.json</code> stamp, [C] <code>ProjectStore.ets:143-171</code>).</li>
+</ul>
+<p>These limits do not weaken the core conclusion: the measured path is the app's main path, and the
+stubbed capabilities degrade exactly as the design says they should.</p>
+<hr />
+<h2 id="9-findings-drift-and-risks">9. Findings, drift and risks</h2>
+<ol>
+<li><strong>The design is genuinely on-device.</strong> The prompt is assembled on the phone, the compiler and VM
+   run on the phone, the UI is native ArkUI, and the only cloud dependency in the measured path is
+   the chat-completions model (plus Jev, if TypeSafe is used; the Jev proxy moves that to the same
+   cloud model). This matches the repository's own description ([D] <code>docs/architecture.html:154-179</code>)
+   and the device evidence.</li>
+<li><strong>The catalogue–compiler–renderer triangle is the strongest invariant.</strong> 65 catalogue components,
+   65 accepted signatures (generated), 65 renderer kinds (checked at mount). Adding a component is a
+   catalogue row plus a renderer branch; the compiler interface and prompt follow automatically
+   ([C] <code>VeraUiCatalog.ets</code>, <code>VeraCompiler.ets:1231</code>, <code>VeraPreview.ets:607-627</code>; [D] <code>CLAUDE.md</code>).</li>
+<li><strong>Documentation drift is real and acknowledged.</strong> <code>docs/vera-ui-architecture.md</code> opens with a
+   warning that it predates <code>VeraPreview</code> and <code>std/intent</code> ([D] <code>docs/vera-ui-architecture.md:1-8</code>).
+   <code>docs/architecture.html</code> says 38 component kinds and describes the API 22 measurement era; the
+   current catalogue has 64 ([C] <code>VeraUiCatalog.ets:167</code>). <code>README.md</code> describes an earlier
+   measurement product. <code>docs/intent-call-contract.md</code> states that a string literal cannot escape a
+   quote, but the current lexer handles <code>\n \t \\ \" \uXXXX</code> ([C] <code>VeraCompiler.ets:505-537</code>) — the
+   payload advice in that document remains correct, the lexical claim does not. <code>docs/agent.md</code>,
+   <code>docs/std-ui.md</code> and <code>CLAUDE.md</code> are current and were used as authoritative where they agree with
+   code.</li>
+<li><strong>Optional native capabilities degrade explicitly.</strong> Without llama.cpp or Jolt, embeddings and
+   local generation are unavailable and 3D physics returns no bodies; the app says so in its status
+   lines and logs. The fallbacks are deliberate, but a degraded app can still look like a working one.</li>
+<li><strong>The seam is narrow by construction, and the narrowness has costs.</strong> <code>std/sdk.call</code> trades typed
+   intent parameters for coverage; the compiler records this as an accepted cost ([C]
+   <code>VeraCompiler.ets:1368-1389</code>). Jev's proxy calibration caveat is recorded in <code>JevProxy.ets:30-35</code>.
+   These are conscious engineering trade-offs, not accidents.</li>
+<li><strong>Metrics/log semantics are now coherent.</strong> The PR #55 fixes separate session totals from run
+   totals, finalize outcomes before snapshots, and count model requests at the boundary. The device
+   records in §8 are the proof; the extracted-method host harness (run 1: 3 attempts / 4 model
+   calls / 350 tokens; run 2: 1 / 1 / 100; session totals still 4 / 2 / 450 with model “Mixed”)
+   confirms the same logic on the host.</li>
+</ol>
+<hr />
+<h2 id="appendix-a-key-line-references">Appendix A — key line references</h2>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Language keywords</td>
+<td><code>entry/src/main/ets/vera/VeraCompiler.ets:422</code></td>
+</tr>
+<tr>
+<td>Compile entry</td>
+<td><code>VeraCompiler.ets:3426</code></td>
+</tr>
+<tr>
+<td>Compiler interface from catalogue</td>
+<td><code>VeraCompiler.ets:1231</code></td>
+</tr>
+<tr>
+<td>VBC2 format</td>
+<td><code>VeraCompiler.ets:2921-2967</code></td>
+</tr>
+<tr>
+<td>VM class / execute</td>
+<td><code>VeraInterpreter.ets:133</code>, <code>:163</code></td>
+</tr>
+<tr>
+<td>VM opcodes</td>
+<td><code>VeraInterpreter.ets:186-458</code></td>
+</tr>
+<tr>
+<td>UI node model / decode</td>
+<td><code>VeraUi.ets:17</code>, <code>:1019</code></td>
+</tr>
+<tr>
+<td>Effect queue</td>
+<td><code>VeraUi.ets:440-470</code></td>
+</tr>
+<tr>
+<td>Catalogue</td>
+<td><code>VeraUiCatalog.ets:167</code> (components), <code>:84</code> (styles), <code>:703</code> (core), <code>:811</code> (prompt text)</td>
+</tr>
+<tr>
+<td>Theme presets</td>
+<td><code>VeraTheme.ets:7</code></td>
+</tr>
+<tr>
+<td>Icons</td>
+<td><code>VeraIcons.ets:39</code> (16 entries)</td>
+</tr>
+<tr>
+<td>Renderer kinds / drift check</td>
+<td><code>VeraPreview.ets:607-627</code></td>
+</tr>
+<tr>
+<td>Render loop</td>
+<td><code>VeraPreview.ets:1092</code></td>
+</tr>
+<tr>
+<td>Dispatch</td>
+<td><code>VeraPreview.ets:2236</code></td>
+</tr>
+<tr>
+<td>Effect execution</td>
+<td><code>VeraPreview.ets:2423</code></td>
+</tr>
+<tr>
+<td>Boot</td>
+<td><code>VeraPreview.ets:680</code></td>
+</tr>
+<tr>
+<td>Generate entry</td>
+<td><code>GeneratePage.ets:1188</code></td>
+</tr>
+<tr>
+<td>Route</td>
+<td><code>agent/VeraBuildRoute.ets:164</code></td>
+</tr>
+<tr>
+<td>Agent</td>
+<td><code>agent/VeraAgent.ets:133</code></td>
+</tr>
+<tr>
+<td>Plan of needs / choose</td>
+<td><code>NeedsChoose.ets:341</code>, <code>:99</code>, <code>:377</code></td>
+</tr>
+<tr>
+<td>Settle/repair</td>
+<td><code>agent/AgentRepair.ets:57</code></td>
+</tr>
+<tr>
+<td>Composition record</td>
+<td><code>VeraComposition.ets:69</code>, <code>:260</code>, <code>:551</code></td>
+</tr>
+<tr>
+<td>Cloud engine</td>
+<td><code>DeepSeekEngine.ets:683</code>, <code>:1199</code>, <code>:214</code></td>
+</tr>
+<tr>
+<td>Local engine</td>
+<td><code>LlamaEngine.ets:99</code></td>
+</tr>
+<tr>
+<td>Component selection</td>
+<td><code>VeraUiSelect.ets:34</code></td>
+</tr>
+<tr>
+<td>Embeddings</td>
+<td><code>VeraEmbeddings.ets:1-70</code></td>
+</tr>
+<tr>
+<td>Intent dispatch</td>
+<td><code>VeraIntents.ets:65</code></td>
+</tr>
+<tr>
+<td>Intent contract</td>
+<td><code>docs/intent-call-contract.md</code></td>
+</tr>
+<tr>
+<td>Storage</td>
+<td><code>ProjectStore.ets:124-171</code></td>
+</tr>
+<tr>
+<td>Run log</td>
+<td><code>VeraRunLog.ets:15-66</code>, <code>GeneratePage.ets:523-700</code></td>
+</tr>
+<tr>
+<td>Widgets</td>
+<td><code>VeraLiveWidget.ets:17-72</code>, <code>formability/VeraFormAbility.ets:8-60</code></td>
+</tr>
+<tr>
+<td>Native modules</td>
+<td><code>entry/src/main/cpp/CMakeLists.txt</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="appendix-b-evidence-commands-this-session">Appendix B — evidence commands (this session)</h2>
+<pre><code class="language-bash"># device facts and the run log
+hdc shell &quot;param get const.product.model; param get const.ohos.version.certified; param get const.ohos.apiversion&quot;
+hdc shell &quot;cat /data/app/el2/100/base/com.vera.probe.dyn/haps/entry/files/vera/run-log.jsonl&quot;
+
+# generation driven through the UI
+hdc shell &quot;uitest uiInput inputText 660 2354 \&quot;a packing checklist for a weekend trip\&quot;&quot;
+hdc shell &quot;uitest uiInput click 1170 1597&quot;
+hdc shell snapshot_display -f /data/local/tmp/after.jpeg
+</code></pre>
+<h2 id="appendix-c-notes-on-evidence-quality">Appendix C — notes on evidence quality</h2>
+<ul>
+<li>Code references were re-checked on the analysed commit; line numbers are stable for it but may
+  shift after further edits.</li>
+<li>The three run-log records are quoted verbatim from the device; the screenshots are the actual
+  post-run frames.</li>
+<li>Where a document and the code disagree, the code was taken as authoritative and the document is
+  marked as drifted.</li>
+<li>The analysis deliberately separates <strong>verified</strong> behaviour (§8) from <strong>design intent</strong> inferred
+  from code paths that were not exercised on this device (server mode, local model, intents, 3D,
+  widgets).</li>
+</ul>
+      <footer>VERA Studio architecture analysis · generated from <code>docs/architecture-analysis.md</code> · figures in <code>docs/figures/</code> · line references are pinned to commit <code>d6d9797</code>.</footer>
+    </article>
+  </div>
+</div>
+</body>
+</html>

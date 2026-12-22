@@ -6,13 +6,14 @@ The Rust runner pools the request state once, pools each question and offered op
 
 ## Run with the archived dataset
 
-Check out the pinned archive in the private Vera dataset repository. Run these
-commands from the dataset checkout. Use a new output directory for each command.
-[Dataset, scripts, and prerequisites](https://github.com/egavrin/vera-classifier-dataset/tree/1a35bcd3a9e01d40fd805c57f6c77aa53ab7ed6c/shared_q8)
+The [archived inputs](../tools/local-jev/shared_q8/inputs) contain the original
+English, Russian, and Chinese requests and Jev labels. The 702-request test
+measures agreement with Jev. Run these commands from the Deal Studio checkout.
+Use Python 3.12 and a new output directory for each command.
 
 ```bash
-python3.12 shared_q8/prepare.py --out /path/to/new-q8-inputs
-bash shared_q8/reproduce.sh --app /path/to/deal-studio-ohos --out /path/to/new-q8-run
+python3.12 tools/local-jev/shared_q8/prepare.py --out /path/to/new-q8-inputs
+bash tools/local-jev/shared_q8/reproduce.sh --app . --out /path/to/new-q8-run
 ```
 
 The launcher prepares the historical splits, trains the ranker, builds the
@@ -67,7 +68,7 @@ To collect new requests, follow the dataset repository's native-builder rehearsa
 
 The original run used **15,399 eligible decisions** after its split exclusions. It fit on the merged historical corpus and targeted extension, with two selection cohorts. The test and saved timing requests stayed outside training. New labels can train the same architecture. Exact historical quality comparisons require the archived input bodies and labels.
 
-To repeat the original training inputs, run `shared_q8/prepare.py` from the private archive above. For manual preparation, decompress the inputs and join `corpus-v3-train.jsonl` followed by `cycle3-train.jsonl`. Keep `corpus-v3-calibration.jsonl` and `cycle3-calibration.jsonl` as separate selection cohorts. For the fit split, exclude rows that share a scenario group or normalized state with selection or `corpus-v3-test.jsonl`. Exclude saved timing states in `requests.json` from fit and selection. Exclude test states from selection. Normalize a state with `" ".join(state.casefold().split())`. The resulting counts are 3,090 fit requests and 645 and 69 selection requests.
+To repeat the original training inputs, run `tools/local-jev/shared_q8/prepare.py`. For manual preparation, decompress the inputs and join `corpus-v3-train.jsonl` followed by `cycle3-train.jsonl`. Keep `corpus-v3-calibration.jsonl` and `cycle3-calibration.jsonl` as separate selection cohorts. For the fit split, exclude rows that share a scenario group or normalized state with selection or `corpus-v3-test.jsonl`. Exclude saved timing states in `requests.json` from fit and selection. Exclude test states from selection. Normalize a state with `" ".join(state.casefold().split())`. The resulting counts are 3,090 fit requests and 645 and 69 selection requests.
 
 ## 3. Project the original table, train the ranker, and export Q8
 

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const {loadVera} = require('./source-loader')
+const {loadVera} = require('./codeask-test-loader')
 const np = loadVera('NeedsPlan')
 const {AgentHost} = loadVera('agent/AgentHost')
 const {AgentRequest} = loadVera('agent/VeraAgent')
@@ -67,7 +67,13 @@ async function main() {
   const full = parse(multiple); assert.equal(full.needs.filter(n => n.type === 'entries').length, 2); assert.equal(np.planningSketch(full).list, null); checks++
   const withExtra = plan(); withExtra.needs.push({id: 'extra', type: 'content', what: 'Unasked advice', from: 'a quote nobody asked for'}); withExtra.screens[0].needs.push('extra'); withExtra.needs[1].uses.push('extra')
   const filtered = parse(withExtra); assert.equal(np.dropUnasked(filtered, 'Notes with an editor').length, 1); assert.ok(!filtered.screens[0].needs.includes('extra')); assert.deepEqual(filtered.needs[1].uses, ['notes']); checks++
-  const {host, seen} = hostFor(); const built = await run(host); assert.equal(built.kind, 'agent', built.reason); assert.ok(built.agent.vbc2, built.agent.errors); assert.equal(seen.plans.length, 1); assert.equal(seen.code.length, 1); assert.equal(seen.holes, 1); assert.equal(seen.fills, 0); assert.equal(built.agent.record, null); assert.equal(built.agent.composed.parsed, null); assert.equal(built.agent.blocks.length, 0); assert.equal(built.agent.composed.appPlan.screens.length, 3); checks++
+  const {host, seen} = hostFor()
+  const statuses = []
+  host.status = status => statuses.push(status)
+  host.prepareBlocks = host.resumeBlocks = async () => { throw Error('app must bypass block filling') }
+  const built = await run(host)
+  assert.equal(statuses.filter(status => status === 'Writing the shared app...').length, 1)
+  assert.equal(built.kind, 'agent', built.reason); assert.ok(built.agent.vbc2, built.agent.errors); assert.equal(seen.plans.length, 1); assert.equal(seen.code.length, 1); assert.equal(seen.holes, 1); assert.equal(seen.fills, 0); assert.equal(built.agent.record, null); assert.equal(built.agent.composed.parsed, null); assert.equal(built.agent.blocks.length, 0); assert.equal(built.agent.composed.appPlan.screens.length, 3); checks++
   assert.match(seen.code[0].system, /Declaring a handler is not enough/); assert.match(seen.code[0].system, /Screen\(/); assert.match(seen.code[0].system, /BackHandler/); assert.match(seen.code[0].user, /"uses":\["notes"\]/); assert.doesNotMatch(seen.code[0].system, /no second view/); assert.ok(seen.code[0].budget < 3 * 8000); checks++
   assert.match(seen.code[0].system, /date drafts start at time\.daysSinceEpoch\(\)/)
   assert.match(seen.code[0].system, /reset to time\.daysSinceEpoch\(\) after Add\/Save\/reset/)
@@ -114,6 +120,15 @@ async function main() {
   assert.deepEqual(refine.removedAppScreens(built.agent.source, flat), ['notes', 'editor'])
   assert.match(refine.smokeRefinement(flat, built.agent.source), /Missing planned screen function/); checks++
   assert.equal(refine.smokeRefinement(flat, built.agent.source, ['notes', 'editor']), ''); assert.match(refine.appRefinementNote(built.agent.source), /c_view_editor/); checks++
+  // Any change refineByEdits would keep -- the section, edits, the whole program written again -- is held to the same
+  // screens check (PR #70 review): a refused removal leaves the program as it was, an allowed one is kept, and a single
+  // screen app is not asked about at all.
+  { const asked = []; const confirm = async removed => { asked.push(removed); return [] }
+    assert.match(await refine.refinementKept(built.agent.source, flat, confirm), /Missing planned screen function/)
+    assert.deepEqual(asked, [['notes', 'editor']]); checks++
+    assert.equal(await refine.refinementKept(built.agent.source, flat, async removed => removed.slice()), ''); checks++
+    assert.equal(await refine.refinementKept(built.agent.source, compileVeraSource(built.agent.source), confirm), ''); assert.deepEqual(asked.at(-1), []); checks++
+    assert.equal(await refine.refinementKept(flattened, flat, async () => { throw Error('asked about a single screen') }), ''); checks++ }
   for (const separator of [' ', ' // declaration separator\n']) {
     const sameLine = built.agent.source.replace(/}\s*function /g, '}' + separator + 'function ')
     assert.deepEqual(refine.sourceScreenIds(sameLine), ['home', 'notes', 'editor'])
@@ -197,6 +212,28 @@ return {c_screen:"home"__PASSTHROUGH__};
   assert.match(defaultResult.appPlan.request, /Which currency\? EUR/); checks++
   assert.match(invalidHost.seen.plans[1], /Screen home needs must reference declared need ids/); checks++
   const cancel = hostFor(); let cancelled = false; cancel.host.cancelled = () => cancelled; cancel.host.lookup = async () => { cancelled = true; return '' }; const stopped = await run(cancel.host); assert.equal(stopped.kind, 'cancelled'); assert.equal(cancel.seen.code.length, 0); checks++
+  // Which of an app plan's figures the plan works out by itself (workedNeedIds): the phone's functions are looked up for
+  // every other need. A formula over the app's own inputs, constants and the figures before it is the plan's work; one
+  // over a live figure, directly or through a figure before it, and one naming something the app does not have -- free
+  // storage as freeBytes / 1000000000 -- are not, and are looked up like any other need.
+  {
+    const figures = parse({title: 'Figures', inputs: [{id: 'billAmount', label: 'Bill', kind: 'amount', measure: 'money'}],
+      constants: [{id: 'share', label: 'Share', value: 2, measure: 'number'}], needs: [
+        {id: 'rate', type: 'live', label: 'Rate', means: 'the rate now', measure: 'number', query: 'usd eur rate'},
+        {id: 'tip', type: 'figure', label: 'Tip', means: 'the tip', format: 'money', formula: 'billAmount / share'},
+        {id: 'converted', type: 'figure', label: 'Converted', means: 'in euros', format: 'money', formula: 'tip * rate'},
+        {id: 'twice', type: 'figure', label: 'Twice', means: 'twice that', format: 'money', formula: 'converted * 2'},
+        {id: 'free', type: 'figure', label: 'Free space', means: 'free storage', format: 'plain', formula: 'freeBytes / 1000000000'},
+        {id: 'left', type: 'figure', label: 'Left', means: 'seconds left', format: 'seconds', formula: 'clock.remaining'},
+        {id: 'hot', type: 'figure', label: 'Over budget', means: 'yes or no', format: 'yes_no', formula: 'tip >= share ? 1 : 0'},
+        {id: 'none', type: 'figure', label: 'Plain', means: 'no formula at all', format: 'plain'}
+      ]})
+    assert.ok(figures)
+    // 'hot' is a condition written with ? :, which the plan's own parser refuses and the writer works out: its names are
+    // all the app's, so no phone function is looked up for it either.
+    assert.deepEqual([...np.workedNeedIds(figures)].sort(), ['hot', 'left', 'tip'])
+    checks++
+  }
   console.log(`app-plan: ${checks} checks passed (real compiler/VM; model, selector and phone effects mocked)`)
 }
 main().catch(e => { console.error(e.stack); process.exitCode = 1 })

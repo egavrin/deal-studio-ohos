@@ -1,43 +1,21 @@
 /**
- * A searchable, tool-callable view over the two places a generated program's
- * intent calls come from: the curated catalogue (VeraIntentCatalog, 7 rows,
- * typed, probed on a phone) and the raw device registry (VeraIntentRegistry,
- * up to 640 addresses, uncurated). Existed before this file as text spliced
- * into the prompt ahead of generation, chosen by JevSelector's two-stage
- * classifier (or its lexical fallback when Jev doesn't answer).
+ * The pool find_intent_function searches (by embeddings, VeraIntentEmbeddingCache.ets): the catalogue of intents
+ * checked by hand on a phone (VeraIntentCatalog), celia's entries this device has (VeraCeliaIntentIndex) and the rest of
+ * the device registry (VeraIntentRegistry), all ranked by similarity alone. Searched only when the model calls the tool,
+ * the same way find_sdk_function is, so neither has a head start in the prompt. celia's or the registry's copy of an
+ * intent is left out only when a catalogue row is the same call, narrowing nothing, at the same live address
+ * (catalogCovers).
  *
- * That pre-splicing is what broke the comparison with sdk.call: whatever
- * JevSelector picked (or its lexical tail found) was already sitting in the
- * prompt as ready text before the model started reasoning, so it won even
- * when the model also called find_sdk_function and got a correct answer for
- * the same request (docs/selector-design.md). Giving intents the same
- * mechanism sdk.call already uses -- one tool the model calls when it
- * decides it needs something, searched locally, no network, no pre-selection
- * -- means neither has a head start baked into how the prompt was built.
- *
- * JevSelector.ets and its network round trips are untouched and still
- * callable; nothing here deletes them. GeneratePage simply stops invoking
- * them in favour of this.
- *
- * Both a catalogue row and a raw registry hit are now offered as sdk.call,
- * never intent.call or a typed intent.<name>: std/intent is no longer a
- * module a new program can import at all (VeraCompiler.collectImports), so
- * sdk.call is the only way a program written from now on reaches an intent.
- * A catalogue row's real address, mode and probed platform values (including
- * any valueMap translation, e.g. "work" -> the platform's own literal) are
- * substituted directly into the suggested call, and 'launch' rows (nothing to
- * tell the target, e.g. opening the calendar app) come back as a three-part
- * target -- see runRawIntent in VeraIntents.ets for how the two target shapes
- * are told apart and run. std/intent is no longer registered by the compiler
- * at all (a separate, revertible commit), so a program saved before that
- * change keeps running from its existing bytecode but cannot be recompiled
- * (Refine) without reverting it.
+ * Every candidate is offered as sdk.call: std/intent is not a module a new program can import
+ * (VeraCompiler.collectImports). A catalogue row's real address, mode, fixed parameters and probed platform values
+ * (including any valueMap translation, e.g. "work" -> the platform's own literal) are written into the suggested call,
+ * and 'launch' rows (nothing to tell the target, e.g. opening the calendar app) come back as a three-part target -- see
+ * runRawIntent in VeraIntents.ets for how the two target shapes are told apart and run.
  */
 
 import { INTENT_CATALOG, IntentSpec, IntentParam, unreachableTarget, ignoredIntent } from './VeraIntentCatalog'
-import { registryEntries, RegistryEntry, requestWords } from './VeraIntentRegistry'
-import { identifierTokens, needWords } from './VeraSdkIndex'
-import { CeliaIntentEntry, celiaIntentIndexEntries, celiaIndexSize } from './VeraCeliaIntentIndex'
+import { registryEntries, RegistryEntry, CallParam } from './VeraIntentRegistry'
+import { CeliaIntentEntry, celiaIntentIndexEntries } from './VeraCeliaIntentIndex'
 import { loadRawfileText } from './LlamaEngine'
 import { resourceManager } from '@kit.LocalizationKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -54,7 +32,6 @@ export class IntentEntry {
   kind: string = ''
   /** An internal identifier only -- never shown to the model. */
   name: string = ''
-  domain: string = ''
   description: string = ''
   /** A ready-to-copy sdk.call, so the model copies a working shape -- with
    * real platform values already substituted in -- rather than reconstructing
@@ -70,8 +47,6 @@ export class IntentEntry {
   /** bundle/IntentName, the key of intent-summaries.json and of the bundled
    * intent-embeddings.json; empty for a catalog row. */
   summaryKey: string = ''
-  nameTokens: string[] = []
-  descriptionTokens: string[] = []
 }
 
 /**
@@ -85,19 +60,20 @@ let summaries: Map<string, string> = new Map<string, string>()
 let loading: Promise<number> | null = null
 
 export function loadIntentSummaries(mgr: resourceManager.ResourceManager): Promise<number> {
-  if (loading === null) { loading = loadIntentSummariesRead(mgr) }
+  if (loading === null) {
+    // A read that failed is not kept: the next search reads again.
+    let attempt = loadIntentSummariesRead(mgr)
+    loading = attempt
+    attempt.catch((_e: Error): void => { if (loading === attempt) { loading = null } })
+  }
   return loading!
 }
 
 async function loadIntentSummariesRead(mgr: resourceManager.ResourceManager): Promise<number> {
-  try {
-    let text = await loadRawfileText(mgr, 'intent-summaries.json')
-    let obj = JSON.parse(text) as Record<string, string>
-    for (let key of Object.keys(obj)) { summaries.set(key, obj[key]) }
-    hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-SUMMARIES loaded ' + summaries.size.toString())
-  } catch (e) {
-    hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-SUMMARIES unavailable: ' + (e as Error).message)
-  }
+  let obj = JSON.parse(await loadRawfileText(mgr, 'intent-summaries.json')) as Record<string, string>
+  summaries.clear()
+  for (let key of Object.keys(obj)) { summaries.set(key, obj[key]) }
+  hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-SUMMARIES loaded ' + summaries.size.toString())
   return summaries.size
 }
 
@@ -114,45 +90,85 @@ function platformValue(p: IntentParam, programValue: string): string {
   return mapped !== undefined ? mapped as string : programValue
 }
 
+/**
+ * `text` as a Vera string literal, quotes included. A row from the phone's own file (VeraCatalogFile) may hold any text,
+ * and the model copies the call line as it is: an unescaped quote would be a line that does not compile.
+ */
+export function veraString(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    let ch = text.charAt(i)
+    if (ch === '\\') { out += '\\\\' }
+    else if (ch === '"') { out += '\\"' }
+    else if (ch === '\n') { out += '\\n' }
+    else if (ch === '\t') { out += '\\t' }
+    else { out += ch }
+  }
+  return '"' + out + '"'
+}
+
 function catalogEntry(spec: IntentSpec): IntentEntry {
   let e = new IntentEntry()
   e.kind = 'catalog'
   e.name = spec.name
   e.label = spec.name
   e.summary = spec.summary
-  e.domain = spec.domain
   let fields: string[] = []
   let pairs: string[] = []
+  // What the row always sends (itemName "bluetooth" on SetSettingSwitch) goes into the call as written: without it the
+  // target does not know what it is asked about and answers 10010003. Named in the description too, so a key the model
+  // sees in the call is not one it has no reason for and drops.
+  let fixedShown: string[] = []
+  spec.fixed.forEach((value: string, key: string) => {
+    pairs.push(veraString(key) + ', ' + veraString(value))
+    fixedShown.push(key + '=' + value)
+  })
   for (let p of spec.params) {
+    // A key the row fixes is sent once, with the fixed value: a second pair would override it.
+    if (spec.fixed.has(p.platformName)) { continue }
+    // The default is a program-level word like any other value, so it goes out through the valueMap too ("home" -> 家).
+    let platformDefault = p.defaultValue.length > 0 ? platformValue(p, p.defaultValue) : ''
+    let suffix = platformDefault.length > 0 ? ', default ' + platformDefault : ''
     if (p.values.length > 0) {
       let shown: string[] = []
       for (let v of p.values) { shown.push(v + '=' + platformValue(p, v)) }
-      fields.push(p.platformName + ' (one of: ' + shown.join(' ') + ')')
+      fields.push(p.platformName + ' (one of: ' + shown.join(' ') + suffix + ')')
     } else {
-      fields.push(p.platformName + ' (' + p.kind + ')')
+      fields.push(p.platformName + ' (' + p.kind + suffix + ')')
     }
-    let example = p.values.length > 0 ? platformValue(p, p.values[0]) : ''
-    if (example.length > 0) { pairs.push('"' + p.platformName + '", "' + example + '"') }
+    // The default is what the target needs when the program has nothing else, so it is the example; else the first value.
+    let example = platformDefault.length > 0 ? platformDefault : (p.values.length > 0 ? platformValue(p, p.values[0]) : '')
+    if (example.length > 0) { pairs.push(veraString(p.platformName) + ', ' + veraString(example)) }
   }
-  e.description = spec.summary + (fields.length > 0 ? '. Platform fields: ' + fields.join(', ') : '')
+  e.description = spec.summary + (fields.length > 0 ? '. Platform fields: ' + fields.join(', ') : '') +
+    (fixedShown.length > 0 ? '. Always sent: ' + fixedShown.join(', ') : '')
   // 'launch' has no intent name and nothing to tell the target, so the target
   // is just bundle/module/ability -- three parts, not four. runRawIntent
   // (VeraIntents.ets) tells the two shapes apart the same way.
   let target = spec.via === 'launch'
     ? spec.bundle + '/' + spec.moduleName + '/' + spec.ability
     : spec.bundle + '/' + spec.moduleName + '/' + spec.ability + '/' + spec.intentName
-  let modeArg = spec.via === 'launch' ? '' : ', "' + spec.mode + '"'
-  e.callHint = 'sdk.call("' + target + '", [' + pairs.join(', ') + '], "yourHandlerName"' + modeArg + ')'
-  e.nameTokens = identifierTokens(spec.name)
-  e.descriptionTokens = requestWords(e.description)
+  // The target comes from the phone's file as much as the pairs do, so it is escaped the same way.
+  let modeArg = spec.via === 'launch' ? '' : ', ' + veraString(spec.mode)
+  e.callHint = 'sdk.call(' + veraString(target) + ', [' + pairs.join(', ') + '], "yourHandlerName"' + modeArg + ')'
   return e
+}
+
+/**
+ * The line a model copies for a celia or registry intent: its required parameters written in as `"name", "<kind>"`
+ * pairs, the shape find_sdk_function's lines have (SdkCallShape.sdkCallExample), so a call that needs one never starts
+ * from an empty list; `[]` when none is required.
+ */
+export function intentCallHint(target: string, required: CallParam[], mode: string): string {
+  let pairs: string[] = []
+  for (let p of required) { pairs.push(veraString(p.name) + ', ' + veraString('<' + p.kind + '>')) }
+  return 'sdk.call(' + veraString(target) + ', [' + pairs.join(', ') + '], "yourHandlerName", ' + veraString(mode) + ')'
 }
 
 function rawEntry(entry: RegistryEntry): IntentEntry {
   let e = new IntentEntry()
   e.kind = 'raw'
   e.name = entry.target
-  e.domain = entry.domain
   let summary = summaries.get(entry.bundle + '/' + entry.intentName)
   e.summary = summary !== undefined ? summary as string : ''
   e.summaryKey = entry.bundle + '/' + entry.intentName
@@ -174,26 +190,21 @@ function rawEntry(entry: RegistryEntry): IntentEntry {
   // buildStdSdkModule in VeraCompiler.ets). Argument order is (target,
   // params, handler, mode) -- mode trails because it is the optional one,
   // unlike intent.call's own (target, params, mode, handler).
-  e.callHint = 'sdk.call("' + entry.target + '", [], "yourHandlerName", "' + mode + '")'
-  e.nameTokens = identifierTokens(entry.intentName)
-  e.descriptionTokens = requestWords(e.description)
+  e.callHint = intentCallHint(entry.target, entry.required, mode)
   return e
 }
 
-/** registryEntries() indexed by bundle/intentName, rebuilt only when its
- * length changes -- the same invalidation rule allEntries() already uses,
- * so a celia candidate's device-presence check is a map lookup, not a scan. */
-let registryByKey: Map<string, RegistryEntry> = new Map<string, RegistryEntry>()
-let cachedRegistryKeyLength = -1
+/** registryEntries() indexed by bundle/intentName, built once (the registry is read once a process), so a celia
+ * candidate's device-presence check is a map lookup, not a scan. */
+let registryByKey: Map<string, RegistryEntry> | null = null
 
 function registryIndex(): Map<string, RegistryEntry> {
-  let len = registryEntries().length
-  if (cachedRegistryKeyLength !== len) {
-    registryByKey = new Map<string, RegistryEntry>()
-    for (let r of registryEntries()) { registryByKey.set(r.bundle + '/' + r.intentName, r) }
-    cachedRegistryKeyLength = len
+  if (registryByKey === null) {
+    let byKey = new Map<string, RegistryEntry>()
+    for (let r of registryEntries()) { byKey.set(r.bundle + '/' + r.intentName, r) }
+    registryByKey = byKey
   }
-  return registryByKey
+  return registryByKey!
 }
 
 /**
@@ -210,77 +221,113 @@ function registryIndex(): Map<string, RegistryEntry> {
  */
 export function celiaEntryIfInstalled(c: CeliaIntentEntry): IntentEntry | null {
   let reg = registryIndex().get(c.bundle + '/' + c.intentName)
-  if (reg === undefined || unreachableTarget(c.bundle) || ignoredIntent(c.bundle, c.intentName)) { return null }
+  if (reg === undefined || unreachableTarget(c.bundle) || ignoredIntent(c.bundle, c.intentName) ||
+      catalogCovers(reg)) { return null }
   let e = new IntentEntry()
   e.kind = 'celia'
   e.name = reg.target
-  e.domain = reg.domain
   e.summary = c.description
   let bits: string[] = [c.description]
   if (c.paramHints.length > 0) { bits.push('parameters -- ' + c.paramHints.join('; ')) }
   e.description = bits.join(', ')
   e.label = c.name
   let mode = reg.modes.indexOf('background') >= 0 ? 'background' : 'foreground'
-  e.callHint = 'sdk.call("' + reg.target + '", [], "yourHandlerName", "' + mode + '")'
-  e.nameTokens = c.nameTokens
-  e.descriptionTokens = requestWords(e.description)
+  let required: CallParam[] = []
+  for (let p of c.params) {
+    if (!p.required) { continue }
+    let param = new CallParam()
+    param.name = p.platformName  // the name the description shows (describeParamHint) and the key the target reads
+    param.kind = p.kind.length > 0 ? p.kind : 'any'
+    required.push(param)
+  }
+  e.callHint = intentCallHint(reg.target, required, mode)
   return e
 }
 
-const W_NAME = 3
-const W_DOMAIN = 2
-const W_DESCRIPTION = 1
-
-function scoreEntry(e: IntentEntry, words: string[]): number {
-  let score = 0
-  let domainTokens = identifierTokens(e.domain)
-  for (let w of words) {
-    if (e.nameTokens.indexOf(w) >= 0) { score = score + W_NAME }
-    if (domainTokens.indexOf(w) >= 0) { score = score + W_DOMAIN }
-    if (e.descriptionTokens.indexOf(w) >= 0) { score = score + W_DESCRIPTION }
-  }
-  return score
+/** A catalogue row that may stand in for a live intent: its mode and the top-level keys it sends. */
+class CoveringRow {
+  mode: string = ''
+  keys: Set<string> = new Set<string>()
 }
 
-/**
- * Builds (or reuses) the IntentEntry pool -- tokenizing names/descriptions
- * and assembling each row's callHint string is real work repeated for
- * nothing if done fresh on every search, so it's kept across calls.
- *
- * Invalidated by registry size rather than built once and forgotten: this
- * file can be asked to search before VeraIntentRegistry.loadRegistry()'s
- * device read finishes, and locking in whatever the registry had at that
- * moment (possibly still empty) would mean no raw intent ever surfaces for
- * the rest of the session even after the real registry arrives. Comparing
- * registryEntries().length catches exactly that case -- a later call with a
- * now-nonempty registry rebuilds once more, and then stays cached, because
- * loadRegistry() itself only ever populates the registry once per process.
- */
-let cachedEntries: IntentEntry[] | null = null
-let cachedRegistryLength = -1
-let cachedSummariesLength = -1
-let cachedCeliaLength = -1
+/** The four-part target of every catalogue row that may stand in for a live intent, and how many rows they were built
+ * from. */
+let coveringRows: Map<string, CoveringRow[]> = new Map<string, CoveringRow[]>()
+let coveredFrom = -1
 
 /**
- * Exported for VeraIntentEmbeddingCache.ets -- the same pool findIntentFunction
- * searches by token, now also searchable by embedding.
+ * True when a hand-checked catalogue row (VeraIntentCatalog, file rows included) is the same call as this live intent,
+ * so celia's copy and the registry's are left out: next to the row they are that call without its probed keys and
+ * values. Only then:
  *
- * Three tiers, in trust order: the 7 hand-probed catalog rows; every celia
+ *  - the row narrows nothing. A row with fixed keys is one case of the intent (SetSettingSwitch with itemName
+ *    "bluetooth"), and so is a row whose field has a default (GetSettingSeekBar's itemName "media_volume", summed up as
+ *    "reads the media volume"): the general entry is still the only way to the other cases (battery saving, the ring
+ *    volume) and the values they take, so both are offered and the similarity ranks the row first for what it is about;
+ *  - the row names every key the live entry declares (a dotted key by its first part, the one the target reads). A
+ *    key it leaves out is one the model would learn of only from the live entry;
+ *  - the row's bundle/module/ability/IntentName is the live entry's target, and the live entry declares the row's
+ *    mode. A row is checked on one firmware: when an update moves the intent to another ability, or drops the mode,
+ *    the live address is offered beside the row rather than hidden behind a stale one.
+ *
+ * 'launch' rows cover nothing -- they start the app and tell it nothing. Rebuilt when the catalogue grows (a file read
+ * after the first search).
+ */
+function catalogCovers(reg: RegistryEntry): boolean {
+  if (coveredFrom !== INTENT_CATALOG.length) {
+    let rows: Map<string, CoveringRow[]> = new Map<string, CoveringRow[]>()
+    for (let spec of INTENT_CATALOG) {
+      if (spec.via === 'launch' || spec.fixed.size > 0 || unreachableTarget(spec.bundle) ||
+          ignoredIntent(spec.bundle, spec.intentName)) { continue }
+      let row = new CoveringRow()
+      row.mode = spec.mode
+      let defaulted = false
+      for (let p of spec.params) {
+        if (p.defaultValue.length > 0) { defaulted = true }
+        let dot = p.platformName.indexOf('.')
+        row.keys.add(dot >= 0 ? p.platformName.substring(0, dot) : p.platformName)
+      }
+      if (defaulted) { continue }
+      let target = spec.bundle + '/' + spec.moduleName + '/' + spec.ability + '/' + spec.intentName
+      let list = rows.get(target)
+      if (list === undefined) { list = []; rows.set(target, list) }
+      list!.push(row)
+    }
+    coveringRows = rows
+    coveredFrom = INTENT_CATALOG.length
+  }
+  let list = coveringRows.get(reg.target)
+  if (list === undefined) { return false }
+  let declared = reg.modes.split(' ')
+  for (let row of list!) {
+    if (declared.indexOf(row.mode) < 0) { continue }
+    let named = true
+    for (let key of reg.params) {
+      if (!row.keys.has(key)) { named = false; break }
+    }
+    if (named) { return true }
+  }
+  return false
+}
+
+/** The pool, built the first time it is asked for: after the registry, the summaries and celia's index are read. */
+let cachedEntries: IntentEntry[] | null = null
+
+/**
+ * The pool find_intent_function searches (VeraIntentEmbeddingCache.ets).
+ *
+ * Three tiers, in trust order, ranked together by similarity: the 7 hand-probed catalog rows (and any from the phone's
+ * file); every celia
  * entry the connected device actually has (real summary, real structured
  * parameters, from tools/build-celia-intent-index.py's ~680-entry static
  * corpus -- searched whole, filtered to this device only here, never
- * before); and a bare raw-registry fallback for whatever's installed that
- * celia's own snapshot never named at all, so coverage never shrinks
- * relative to before celia existed. A bundle/intentName celia does cover
- * never falls through to the weaker raw tier.
+ * before); and the rest of the registry, whatever's installed that celia's
+ * snapshot never named (about half of the intents on the phone it was
+ * measured on). A bundle/intentName celia does cover never falls through to
+ * the raw tier, and one a catalogue row is the same call as comes from neither (catalogCovers).
  */
 export function allEntries(): IntentEntry[] {
-  let registryLength = registryEntries().length
-  let celiaLength = celiaIndexSize()
-  if (cachedEntries !== null && cachedRegistryLength === registryLength &&
-      cachedSummariesLength === summaries.size && cachedCeliaLength === celiaLength) {
-    return cachedEntries!
-  }
+  if (cachedEntries !== null) { return cachedEntries! }
   let entries: IntentEntry[] = []
   for (let spec of INTENT_CATALOG) {
     if (!unreachableTarget(spec.bundle) && !ignoredIntent(spec.bundle, spec.intentName)) { entries.push(catalogEntry(spec)) }
@@ -295,52 +342,42 @@ export function allEntries(): IntentEntry[] {
   }
   for (let reg of registryEntries()) {
     if (!celiaMatched.has(reg.bundle + '/' + reg.intentName) && !unreachableTarget(reg.bundle) &&
-        !ignoredIntent(reg.bundle, reg.intentName)) { entries.push(rawEntry(reg)) }
+        !ignoredIntent(reg.bundle, reg.intentName) && !catalogCovers(reg)) { entries.push(rawEntry(reg)) }
   }
   cachedEntries = entries
-  cachedRegistryLength = registryLength
-  cachedSummariesLength = summaries.size
-  cachedCeliaLength = celiaLength
   return entries
 }
 
-/** catalog beats celia beats raw on a score tie -- catalog is typed and
- * probed, celia carries a real written summary and real structured
- * parameters, raw is the registry's own bare fallback. */
-function kindRank(kind: string): number {
-  if (kind === 'catalog') { return 0 }
-  if (kind === 'celia') { return 1 }
-  return 2
-}
-
 /**
- * The top `limit` intent candidates for `need` -- a brute-force scan over
- * the catalogue (7 rows), celia's device-present matches (0 to ~680), and
- * whatever's left in the raw registry (0 to ~640).
+ * The targets a call on this phone can still reach, or null while the pool is not built: asking allEntries() for it before
+ * the registry, the summaries and celia's index are read would build it without them, for good.
  *
- * Ties favour the higher-trust tier; see kindRank.
+ * Being in the pool is not itself evidence. The celia and raw tiers are built from the registry, so every target of theirs
+ * is one the phone has; the catalogue's rows are hand-probed constants and stay in the pool whether this phone has the app
+ * or not. One of those whose intent the registry does not name is left out here, so an edit elsewhere in a program cannot
+ * keep a call to an app that has since been removed (Huawei Music's ViewSearchPageLocal). Only when the registry was read
+ * at all: with none of it (a build that is not system-signed), nothing can be told and every target is kept, as before.
+ * A `launch` row names no intent and so has nothing in the registry to find: it is kept too.
  */
-export function findIntentFunction(need: string, limit: number = 8): IntentEntry[] {
-  let entries = allEntries()
-  let words = needWords(need)
-  let scored: IntentEntry[] = []
-  let scores: Map<string, number> = new Map<string, number>()
-  for (let e of entries) {
-    let s = scoreEntry(e, words)
-    if (s > 0) {
-      let key = e.kind + ':' + e.name
-      scores.set(key, s)
-      scored.push(e)
+export function poolTargetsIfBuilt(): Set<string> | null {
+  if (cachedEntries === null) { return null }
+  let call = new RegExp('sdk\\.call\\(\\s*"([^"]+)"')
+  let targetOf = (hint: string): string => {
+    let m = call.exec(hint)
+    return m !== null ? m[1] : ''
+  }
+  let gone: Set<string> = new Set<string>()
+  if (registryEntries().length > 0) {
+    for (let spec of INTENT_CATALOG) {
+      if (spec.via === 'launch' || registryIndex().has(spec.bundle + '/' + spec.intentName)) { continue }
+      let target = targetOf(catalogEntry(spec).callHint)
+      if (target.length > 0) { gone.add(target) }
     }
   }
-  scored.sort((a: IntentEntry, b: IntentEntry) => {
-    let ka = a.kind + ':' + a.name
-    let kb = b.kind + ':' + b.name
-    let sa = scores.get(ka) as number
-    let sb = scores.get(kb) as number
-    if (sa !== sb) { return sb - sa }
-    if (a.kind !== b.kind) { return kindRank(a.kind) - kindRank(b.kind) }
-    return ka < kb ? -1 : 1
-  })
-  return scored.slice(0, limit)
+  let out: Set<string> = new Set<string>()
+  for (let e of cachedEntries!) {
+    let target = targetOf(e.callHint)
+    if (target.length > 0 && !gone.has(target)) { out.add(target) }
+  }
+  return out
 }

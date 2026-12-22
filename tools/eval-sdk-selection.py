@@ -20,7 +20,7 @@ import re
 from collections import defaultdict
 
 GOLD = 'entry/src/main/resources/rawfile/sdk-selection-gold.json'
-LINE = re.compile(r'VERA-SDKEVAL id=(\S+) path=(token|embed) bonus=(on|off) ranks=\[(.*)\]\s*$')
+LINE = re.compile(r'VERA-SDKEVAL id=(\S+) ranks=\[(.*)\]\s*$')
 
 
 def parse_ranks(body):
@@ -39,11 +39,11 @@ def load_log(path):
     for line in open(path, encoding='utf-8', errors='replace'):
         m = LINE.search(line)
         if m:
-            rows[(m.group(1), m.group(2), m.group(3))] = parse_ranks(m.group(4))
+            rows[m.group(1)] = parse_ranks(m.group(2))
     return rows
 
 
-def metrics(cases, rows, path, bonus):
+def metrics(cases, rows):
     scored = [c for c in cases if c['gold']]
     n = len(scored)
     recall = {1: 0, 3: 0, 8: 0}
@@ -52,7 +52,7 @@ def metrics(cases, rows, path, bonus):
     impl8 = 0
     missing = []
     for c in scored:
-        key = (c['id'], path, bonus)
+        key = c['id']
         if key not in rows:
             missing.append(c['id'])
             continue
@@ -106,26 +106,16 @@ def main():
 
     print(f"cases={len(cases)} with gold={sum(1 for c in cases if c['gold'])} log rows={len(rows)}")
     print()
-    print('| path | bonus | n | R@1 | R@3 | R@8 | MRR | nDCG@8 | Impl@8 |')
-    print('|---|---|---|---|---|---|---|---|---|')
-    for path in ['token', 'embed']:
-        for bonus in ['on', 'off']:
-            m, missing = metrics(cases, rows, path, bonus)
-            if m is None:
-                print(f'| {path} | {bonus} | 0 | - | - | - | - | - | - |')
-                continue
-            print(f"| {path} | {bonus} | {m['n']} | {m['R@1']:.2f} | {m['R@3']:.2f} | {m['R@8']:.2f} | "
-                  f"{m['MRR']:.2f} | {m['nDCG@8']:.2f} | {m['Impl@8']:.2f} |")
-            if missing:
-                print(f'  missing from log: {", ".join(missing)}')
-    print()
-    print('Cases whose rank differs between bonus on and off (token path):')
-    for c in cases:
-        a = rows.get((c['id'], 'token', 'on'))
-        b = rows.get((c['id'], 'token', 'off'))
-        if a is not None and b is not None and [t for t, _ in a] != [t for t, _ in b]:
-            print(f"  {c['id']} {c['need']!r}")
-
+    print('| n | R@1 | R@3 | R@8 | MRR | nDCG@8 | Impl@8 |')
+    print('|---|---|---|---|---|---|---|')
+    m, missing = metrics(cases, rows)
+    if m is None:
+        print('| 0 | - | - | - | - | - | - |')
+    else:
+        print(f"| {m['n']} | {m['R@1']:.2f} | {m['R@3']:.2f} | {m['R@8']:.2f} | "
+              f"{m['MRR']:.2f} | {m['nDCG@8']:.2f} | {m['Impl@8']:.2f} |")
+    if missing:
+        print(f'  missing from log: {", ".join(missing)}')
 
 if __name__ == '__main__':
     main()

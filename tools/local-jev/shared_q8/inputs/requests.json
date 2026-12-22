@@ -1,0 +1,1035 @@
+[
+  {
+    "sha256": "64a420c4b4f334c52a9f7ffa5531ad4462798ac12b5bd5510723fa3b3d482d9c",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Request: Build a tip calculator. Let me enter the bill amount, select a tip percentage and the number of people, then show the tip, total, and each person's share.\\nThe app has:\\n- input \\\"Bill amount\\\" (amount, $)\\n- input \\\"Tip percentage\\\" (percent, %)\\n- input \\\"Number of people\\\" (count)\\n- shows \\\"Tip\\\": the tip in money\\n- shows \\\"Total\\\": the bill plus the tip\\n- shows \\\"Each person pays\\\": the total split between the people\",\"questions\":{\"theme\":{\"type\":\"choice\",\"instructions\":\"Which overall look fits this app best?\",\"criteria\":{\"clean\":\"restrained and neutral\",\"soft\":\"calm and friendly\",\"expressive\":\"bold and atmospheric\",\"technical\":\"precise, for numbers and tools\",\"playful\":\"light and fun\"}},\"widget.billAmount\":{\"type\":\"choice\",\"instructions\":\"How should the person set \\\"Bill amount\\\"? Follow the request where it names a control.\",\"criteria\":{\"typed_number\":\"a text field the person types a number into\",\"slider\":\"a slider across a range, for a percentage or a level\"}},\"asked.billAmount\":{\"type\":\"choice\",\"instructions\":\"Does the request ask for the person to set \\\"Bill amount\\\"?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"widget.tipPercent\":{\"type\":\"choice\",\"instructions\":\"How should the person set \\\"Tip percentage\\\"? Follow the request where it names a control.\",\"criteria\":{\"typed_number\":\"a text field the person types a number into\",\"stepper\":\"a whole number set with - and + buttons, one step at a time\",\"slider\":\"a slider across a range, for a percentage or a level\"}},\"asked.tipPercent\":{\"type\":\"choice\",\"instructions\":\"Does the request ask for the person to set \\\"Tip percentage\\\"?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"widget.people\":{\"type\":\"choice\",\"instructions\":\"How should the person set \\\"Number of people\\\"? Follow the request where it names a control.\",\"criteria\":{\"typed_number\":\"a text field the person types a number into\",\"stepper\":\"a whole number set with - and + buttons, one step at a time\",\"slider\":\"a slider across a range, for a percentage or a level\"}},\"asked.people\":{\"type\":\"choice\",\"instructions\":\"Does the request ask for the person to set \\\"Number of people\\\"?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"asked.value.tipAmount\":{\"type\":\"choice\",\"instructions\":\"Does the request ask to see \\\"Tip\\\" (the tip in money)?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"written.tipAmount\":{\"type\":\"choice\",\"instructions\":\"Going by the request, is \\\"Tip\\\" (the tip in money) worked out as ((\\\"Bill amount\\\" x \\\"Tip percentage\\\") / 100)?\",\"criteria\":{\"right\":\"yes: exactly that, with the right numbers, operations and units\",\"wrong\":\"no: it uses a wrong number, operation or unit, or works out something else\"}},\"expr.tipAmount\":{\"type\":\"choice\",\"instructions\":\"Which of these is exactly how \\\"Tip\\\" (the tip in money) is worked out? One that is only part of the calculation is wrong.\",\"criteria\":{\"copy:billAmount:\":\"Bill amount, as it is\",\"multiply:billAmount:people\":\"Bill amount x Number of people\",\"divide:billAmount:people\":\"Bill amount / Number of people\",\"divide_up:billAmount:people\":\"Bill amount / Number of people, rounded up to a whole number\",\"percent_of:billAmount:tipPercent\":\"Tip percentage percent of Bill amount\",\"add_percent:billAmount:tipPercent\":\"Bill amount increased by Tip percentage percent\",\"subtract_percent:billAmount:tipPercent\":\"Bill amount reduced by Tip percentage percent\",\"round_up:billAmount:\":\"Bill amount, rounded up to a whole number\",\"unavailable\":\"none of these is exactly it: it takes another operation, more steps, or other numbers\"}},\"steps.tipAmount\":{\"type\":\"choice\",\"instructions\":\"The app already has these numbers: Bill amount; Tip percentage; Number of people. Starting from them, how is \\\"Tip\\\" worked out: the tip in money?\",\"criteria\":{\"one\":\"one of those numbers as it is, or one step from them: two added, subtracted, multiplied or divided, a percent of one, one as a percent of another, one rounded up, or one divided by another and rounded up\",\"more\":\"more than one step, or something other than arithmetic\"}},\"show.tipAmount\":{\"type\":\"choice\",\"instructions\":\"How should \\\"Tip\\\" be shown?\",\"criteria\":{\"stat\":\"one figure among the others in a row of figures\",\"hero\":\"the one big number the screen is about\",\"progress\":\"a progress bar (the value is a fraction from 0 to 1)\"}},\"asked.value.totalAmount\":{\"type\":\"choice\",\"instructions\":\"Does the request ask to see \\\"Total\\\" (the bill plus the tip)?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"written.totalAmount\":{\"type\":\"choice\",\"instructions\":\"Going by the request, is \\\"Total\\\" (the bill plus the tip) worked out as (\\\"Bill amount\\\" + \\\"Tip\\\")?\",\"criteria\":{\"right\":\"yes: exactly that, with the right numbers, operations and units\",\"wrong\":\"no: it uses a wrong number, operation or unit, or works out something else\"}},\"expr.totalAmount\":{\"type\":\"choice\",\"instructions\":\"Which of these is exactly how \\\"Total\\\" (the bill plus the tip) is worked out? One that is only part of the calculation is wrong.\",\"criteria\":{\"copy:billAmount:\":\"Bill amount, as it is\",\"copy:tipAmount:\":\"Tip, as it is\",\"add:billAmount:tipAmount\":\"Bill amount + Tip\",\"subtract:billAmount:tipAmount\":\"Bill amount - Tip\",\"subtract:tipAmount:billAmount\":\"Tip - Bill amount\",\"multiply:billAmount:people\":\"Bill amount x Number of people\",\"divide:billAmount:people\":\"Bill amount / Number of people\",\"divide:tipAmount:people\":\"Tip / Number of people\",\"divide_up:billAmount:people\":\"Bill amount / Number of people, rounded up to a whole number\",\"divide_up:tipAmount:people\":\"Tip / Number of people, rounded up to a whole number\",\"percent_of:billAmount:tipPercent\":\"Tip percentage percent of Bill amount\",\"percent_of:tipAmount:tipPercent\":\"Tip percentage percent of Tip\",\"add_percent:billAmount:tipPercent\":\"Bill amount increased by Tip percentage percent\",\"add_percent:tipAmount:tipPercent\":\"Tip increased by Tip percentage percent\",\"subtract_percent:billAmount:tipPercent\":\"Bill amount reduced by Tip percentage percent\",\"subtract_percent:tipAmount:tipPercent\":\"Tip reduced by Tip percentage percent\",\"round_up:billAmount:\":\"Bill amount, rounded up to a whole number\",\"round_up:tipAmount:\":\"Tip, rounded up to a whole number\",\"unavailable\":\"none of these is exactly it: it takes another operation, more steps, or other numbers\"}},\"steps.totalAmount\":{\"type\":\"choice\",\"instructions\":\"The app already has these numbers: Bill amount; Tip percentage; Number of people; Tip. Starting from them, how is \\\"Total\\\" worked out: the bill plus the tip?\",\"criteria\":{\"one\":\"one of those numbers as it is, or one step from them: two added, subtracted, multiplied or divided, a percent of one, one as a percent of another, one rounded up, or one divided by another and rounded up\",\"more\":\"more than one step, or something other than arithmetic\"}},\"show.totalAmount\":{\"type\":\"choice\",\"instructions\":\"How should \\\"Total\\\" be shown?\",\"criteria\":{\"stat\":\"one figure among the others in a row of figures\",\"hero\":\"the one big number the screen is about\",\"progress\":\"a progress bar (the value is a fraction from 0 to 1)\"}},\"asked.value.perPerson\":{\"type\":\"choice\",\"instructions\":\"Does the request ask to see \\\"Each person pays\\\" (the total split between the people)?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"written.perPerson\":{\"type\":\"choice\",\"instructions\":\"Going by the request, is \\\"Each person pays\\\" (the total split between the people) worked out as (\\\"Total\\\" / \\\"Number of people\\\")?\",\"criteria\":{\"right\":\"yes: exactly that, with the right numbers, operations and units\",\"wrong\":\"no: it uses a wrong number, operation or unit, or works out something else\"}},\"expr.perPerson\":{\"type\":\"choice\",\"instructions\":\"Which of these is exactly how \\\"Each person pays\\\" (the total split between the people) is worked out? One that is only part of the calculation is wrong.\",\"criteria\":{\"copy:billAmount:\":\"Bill amount, as it is\",\"copy:tipAmount:\":\"Tip, as it is\",\"copy:totalAmount:\":\"Total, as it is\",\"add:billAmount:tipAmount\":\"Bill amount + Tip\",\"add:billAmount:totalAmount\":\"Bill amount + Total\",\"add:tipAmount:totalAmount\":\"Tip + Total\",\"subtract:billAmount:tipAmount\":\"Bill amount - Tip\",\"subtract:billAmount:totalAmount\":\"Bill amount - Total\",\"subtract:tipAmount:billAmount\":\"Tip - Bill amount\",\"subtract:tipAmount:totalAmount\":\"Tip - Total\",\"subtract:totalAmount:billAmount\":\"Total - Bill amount\",\"subtract:totalAmount:tipAmount\":\"Total - Tip\",\"multiply:billAmount:people\":\"Bill amount x Number of people\",\"divide:billAmount:people\":\"Bill amount / Number of people\",\"divide:tipAmount:people\":\"Tip / Number of people\",\"divide:totalAmount:people\":\"Total / Number of people\",\"divide_up:billAmount:people\":\"Bill amount / Number of people, rounded up to a whole number\",\"divide_up:tipAmount:people\":\"Tip / Number of people, rounded up to a whole number\",\"divide_up:totalAmount:people\":\"Total / Number of people, rounded up to a whole number\",\"percent_of:billAmount:tipPercent\":\"Tip percentage percent of Bill amount\",\"percent_of:tipAmount:tipPercent\":\"Tip percentage percent of Tip\",\"percent_of:totalAmount:tipPercent\":\"Tip percentage percent of Total\",\"add_percent:billAmount:tipPercent\":\"Bill amount increased by Tip percentage percent\",\"add_percent:tipAmount:tipPercent\":\"Tip increased by Tip percentage percent\",\"add_percent:totalAmount:tipPercent\":\"Total increased by Tip percentage percent\",\"subtract_percent:billAmount:tipPercent\":\"Bill amount reduced by Tip percentage percent\",\"subtract_percent:tipAmount:tipPercent\":\"Tip reduced by Tip percentage percent\",\"subtract_percent:totalAmount:tipPercent\":\"Total reduced by Tip percentage percent\",\"round_up:billAmount:\":\"Bill amount, rounded up to a whole number\",\"round_up:tipAmount:\":\"Tip, rounded up to a whole number\",\"round_up:totalAmount:\":\"Total, rounded up to a whole number\",\"unavailable\":\"none of these is exactly it: it takes another operation, more steps, or other numbers\"}},\"steps.perPerson\":{\"type\":\"choice\",\"instructions\":\"The app already has these numbers: Bill amount; Tip percentage; Number of people; Tip; Total. Starting from them, how is \\\"Each person pays\\\" worked out: the total split between the people?\",\"criteria\":{\"one\":\"one of those numbers as it is, or one step from them: two added, subtracted, multiplied or divided, a percent of one, one as a percent of another, one rounded up, or one divided by another and rounded up\",\"more\":\"more than one step, or something other than arithmetic\"}},\"show.perPerson\":{\"type\":\"choice\",\"instructions\":\"How should \\\"Each person pays\\\" be shown?\",\"criteria\":{\"stat\":\"one figure among the others in a row of figures\",\"hero\":\"the one big number the screen is about\",\"progress\":\"a progress bar (the value is a fraction from 0 to 1)\"}}}}",
+    "comparison": "1794387706941-ccea3056",
+    "questions": 22,
+    "priorCloudMs": 352.265541,
+    "priorLocalMs": 4591.849958999999,
+    "priorCloudAnswers": {
+      "theme": {
+        "type": "choice",
+        "choice": "technical",
+        "confidence": 0.62,
+        "probabilities": {
+          "clean": 0.28,
+          "soft": 0.02,
+          "expressive": 0,
+          "technical": 0.7,
+          "playful": 0
+        }
+      },
+      "widget.billAmount": {
+        "type": "choice",
+        "choice": "typed_number",
+        "confidence": 1,
+        "probabilities": {
+          "typed_number": 1,
+          "slider": 0
+        }
+      },
+      "asked.billAmount": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 0.98,
+        "probabilities": {
+          "asked": 0.99,
+          "added": 0.01
+        }
+      },
+      "widget.tipPercent": {
+        "type": "choice",
+        "choice": "typed_number",
+        "confidence": 0.58,
+        "probabilities": {
+          "typed_number": 0.72,
+          "stepper": 0.08,
+          "slider": 0.2
+        }
+      },
+      "asked.tipPercent": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 1,
+        "probabilities": {
+          "asked": 1,
+          "added": 0
+        }
+      },
+      "widget.people": {
+        "type": "choice",
+        "choice": "typed_number",
+        "confidence": 0.5,
+        "probabilities": {
+          "typed_number": 0.67,
+          "stepper": 0.33,
+          "slider": 0
+        }
+      },
+      "asked.people": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 1,
+        "probabilities": {
+          "asked": 1,
+          "added": 0
+        }
+      },
+      "asked.value.tipAmount": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 1,
+        "probabilities": {
+          "asked": 1,
+          "added": 0
+        }
+      },
+      "written.tipAmount": {
+        "type": "choice",
+        "choice": "right",
+        "confidence": 1,
+        "probabilities": {
+          "right": 1,
+          "wrong": 0
+        }
+      },
+      "expr.tipAmount": {
+        "type": "choice",
+        "choice": "percent_of:billAmount:tipPercent",
+        "confidence": 1,
+        "probabilities": {
+          "copy:billAmount:": 0,
+          "multiply:billAmount:people": 0,
+          "divide:billAmount:people": 0,
+          "divide_up:billAmount:people": 0,
+          "percent_of:billAmount:tipPercent": 1,
+          "add_percent:billAmount:tipPercent": 0,
+          "subtract_percent:billAmount:tipPercent": 0,
+          "round_up:billAmount:": 0,
+          "unavailable": 0
+        }
+      },
+      "steps.tipAmount": {
+        "type": "choice",
+        "choice": "one",
+        "confidence": 0.92,
+        "probabilities": {
+          "one": 0.96,
+          "more": 0.04
+        }
+      },
+      "show.tipAmount": {
+        "type": "choice",
+        "choice": "stat",
+        "confidence": 0.97,
+        "probabilities": {
+          "stat": 0.98,
+          "hero": 0.02,
+          "progress": 0
+        }
+      },
+      "asked.value.totalAmount": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 1,
+        "probabilities": {
+          "asked": 1,
+          "added": 0
+        }
+      },
+      "written.totalAmount": {
+        "type": "choice",
+        "choice": "right",
+        "confidence": 1,
+        "probabilities": {
+          "right": 1,
+          "wrong": 0
+        }
+      },
+      "expr.totalAmount": {
+        "type": "choice",
+        "choice": "add:billAmount:tipAmount",
+        "confidence": 0.97,
+        "probabilities": {
+          "copy:billAmount:": 0,
+          "copy:tipAmount:": 0,
+          "add:billAmount:tipAmount": 0.97,
+          "subtract:billAmount:tipAmount": 0,
+          "subtract:tipAmount:billAmount": 0,
+          "multiply:billAmount:people": 0,
+          "divide:billAmount:people": 0,
+          "divide:tipAmount:people": 0,
+          "divide_up:billAmount:people": 0,
+          "divide_up:tipAmount:people": 0,
+          "percent_of:billAmount:tipPercent": 0,
+          "percent_of:tipAmount:tipPercent": 0,
+          "add_percent:billAmount:tipPercent": 0.03,
+          "add_percent:tipAmount:tipPercent": 0,
+          "subtract_percent:billAmount:tipPercent": 0,
+          "subtract_percent:tipAmount:tipPercent": 0,
+          "round_up:billAmount:": 0,
+          "round_up:tipAmount:": 0,
+          "unavailable": 0
+        }
+      },
+      "steps.totalAmount": {
+        "type": "choice",
+        "choice": "one",
+        "confidence": 1,
+        "probabilities": {
+          "one": 1,
+          "more": 0
+        }
+      },
+      "show.totalAmount": {
+        "type": "choice",
+        "choice": "stat",
+        "confidence": 0.89,
+        "probabilities": {
+          "stat": 0.93,
+          "hero": 0.07,
+          "progress": 0
+        }
+      },
+      "asked.value.perPerson": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 1,
+        "probabilities": {
+          "asked": 1,
+          "added": 0
+        }
+      },
+      "written.perPerson": {
+        "type": "choice",
+        "choice": "right",
+        "confidence": 1,
+        "probabilities": {
+          "right": 1,
+          "wrong": 0
+        }
+      },
+      "expr.perPerson": {
+        "type": "choice",
+        "choice": "divide:totalAmount:people",
+        "confidence": 0.88,
+        "probabilities": {
+          "copy:billAmount:": 0,
+          "copy:tipAmount:": 0,
+          "copy:totalAmount:": 0,
+          "add:billAmount:tipAmount": 0,
+          "add:billAmount:totalAmount": 0,
+          "add:tipAmount:totalAmount": 0,
+          "subtract:billAmount:tipAmount": 0,
+          "subtract:billAmount:totalAmount": 0,
+          "subtract:tipAmount:billAmount": 0,
+          "subtract:tipAmount:totalAmount": 0,
+          "subtract:totalAmount:billAmount": 0,
+          "subtract:totalAmount:tipAmount": 0,
+          "multiply:billAmount:people": 0,
+          "divide:billAmount:people": 0,
+          "divide:tipAmount:people": 0,
+          "divide:totalAmount:people": 0.88,
+          "divide_up:billAmount:people": 0,
+          "divide_up:tipAmount:people": 0,
+          "divide_up:totalAmount:people": 0.11,
+          "percent_of:billAmount:tipPercent": 0,
+          "percent_of:tipAmount:tipPercent": 0,
+          "percent_of:totalAmount:tipPercent": 0,
+          "add_percent:billAmount:tipPercent": 0,
+          "add_percent:tipAmount:tipPercent": 0,
+          "add_percent:totalAmount:tipPercent": 0,
+          "subtract_percent:billAmount:tipPercent": 0,
+          "subtract_percent:tipAmount:tipPercent": 0,
+          "subtract_percent:totalAmount:tipPercent": 0,
+          "round_up:billAmount:": 0,
+          "round_up:tipAmount:": 0,
+          "round_up:totalAmount:": 0,
+          "unavailable": 0.01
+        }
+      },
+      "steps.perPerson": {
+        "type": "choice",
+        "choice": "one",
+        "confidence": 0.96,
+        "probabilities": {
+          "one": 0.98,
+          "more": 0.02
+        }
+      },
+      "show.perPerson": {
+        "type": "choice",
+        "choice": "stat",
+        "confidence": 0.94,
+        "probabilities": {
+          "stat": 0.96,
+          "hero": 0.04,
+          "progress": 0
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "theme": {
+        "type": "choice",
+        "choice": "technical",
+        "probabilities": {
+          "clean": 0.10782123523473039,
+          "expressive": 0.003839692686553871,
+          "playful": 0.014483864714039228,
+          "soft": 0.04675575880789726,
+          "technical": 0.8270994485567792
+        }
+      },
+      "widget.billAmount": {
+        "type": "choice",
+        "choice": "typed_number",
+        "probabilities": {
+          "slider": 0.006200172348616778,
+          "typed_number": 0.9937998276513832
+        }
+      },
+      "asked.billAmount": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.033175892601335744,
+          "asked": 0.9668241073986643
+        }
+      },
+      "widget.tipPercent": {
+        "type": "choice",
+        "choice": "typed_number",
+        "probabilities": {
+          "slider": 0.004557737387520822,
+          "stepper": 0.23535263025480838,
+          "typed_number": 0.7600896323576708
+        }
+      },
+      "asked.tipPercent": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.019151800586067642,
+          "asked": 0.9808481994139324
+        }
+      },
+      "widget.people": {
+        "type": "choice",
+        "choice": "typed_number",
+        "probabilities": {
+          "slider": 0.002297976973223606,
+          "stepper": 0.15286626921446916,
+          "typed_number": 0.8448357538123072
+        }
+      },
+      "asked.people": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.02249672374821674,
+          "asked": 0.9775032762517833
+        }
+      },
+      "asked.value.tipAmount": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.03627512617043974,
+          "asked": 0.9637248738295603
+        }
+      },
+      "written.tipAmount": {
+        "type": "choice",
+        "choice": "wrong",
+        "probabilities": {
+          "right": 0.38462982961905223,
+          "wrong": 0.6153701703809478
+        }
+      },
+      "expr.tipAmount": {
+        "type": "choice",
+        "choice": "unavailable",
+        "probabilities": {
+          "add_percent:billAmount:tipPercent": 0.016516692992216794,
+          "copy:billAmount:": 0.03838559122043289,
+          "divide:billAmount:people": 0.008173551231168743,
+          "divide_up:billAmount:people": 0.013815043977469998,
+          "multiply:billAmount:people": 0.03818719052191243,
+          "percent_of:billAmount:tipPercent": 0.05758379685346915,
+          "round_up:billAmount:": 0.018294927048150486,
+          "subtract_percent:billAmount:tipPercent": 0.014118388183505502,
+          "unavailable": 0.794924817971674
+        }
+      },
+      "steps.tipAmount": {
+        "type": "choice",
+        "choice": "one",
+        "probabilities": {
+          "more": 0.2828712068506034,
+          "one": 0.7171287931493966
+        }
+      },
+      "show.tipAmount": {
+        "type": "choice",
+        "choice": "stat",
+        "probabilities": {
+          "hero": 0.27140174333073913,
+          "progress": 0.010693366204361466,
+          "stat": 0.7179048904648995
+        }
+      },
+      "asked.value.totalAmount": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.058442803591316345,
+          "asked": 0.9415571964086837
+        }
+      },
+      "written.totalAmount": {
+        "type": "choice",
+        "choice": "wrong",
+        "probabilities": {
+          "right": 0.41402936151719094,
+          "wrong": 0.585970638482809
+        }
+      },
+      "expr.totalAmount": {
+        "type": "choice",
+        "choice": "unavailable",
+        "probabilities": {
+          "add:billAmount:tipAmount": 0.0195562564444809,
+          "add_percent:billAmount:tipPercent": 0.012439672479085593,
+          "add_percent:tipAmount:tipPercent": 0.013194966895235504,
+          "copy:billAmount:": 0.033394674236745,
+          "copy:tipAmount:": 0.017775807779651,
+          "divide:billAmount:people": 0.00591945875625282,
+          "divide:tipAmount:people": 0.00940006853665348,
+          "divide_up:billAmount:people": 0.012543902537530616,
+          "divide_up:tipAmount:people": 0.010393311656792484,
+          "multiply:billAmount:people": 0.02421461105076387,
+          "percent_of:billAmount:tipPercent": 0.01747544887673237,
+          "percent_of:tipAmount:tipPercent": 0.02150158653303784,
+          "round_up:billAmount:": 0.012971441681867785,
+          "round_up:tipAmount:": 0.009980988305720988,
+          "subtract:billAmount:tipAmount": 0.010032121945369617,
+          "subtract:tipAmount:billAmount": 0.009798735155284106,
+          "subtract_percent:billAmount:tipPercent": 0.007732882786977749,
+          "subtract_percent:tipAmount:tipPercent": 0.00800130324039761,
+          "unavailable": 0.7436727611014207
+        }
+      },
+      "steps.totalAmount": {
+        "type": "choice",
+        "choice": "one",
+        "probabilities": {
+          "more": 0.2593866819741454,
+          "one": 0.7406133180258546
+        }
+      },
+      "show.totalAmount": {
+        "type": "choice",
+        "choice": "stat",
+        "probabilities": {
+          "hero": 0.37670352366201537,
+          "progress": 0.005230409806534235,
+          "stat": 0.6180660665314504
+        }
+      },
+      "asked.value.perPerson": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.03966203484507381,
+          "asked": 0.9603379651549261
+        }
+      },
+      "written.perPerson": {
+        "type": "choice",
+        "choice": "wrong",
+        "probabilities": {
+          "right": 0.4113670727953787,
+          "wrong": 0.5886329272046212
+        }
+      },
+      "expr.perPerson": {
+        "type": "choice",
+        "choice": "unavailable",
+        "probabilities": {
+          "add:billAmount:tipAmount": 0.007804293164123445,
+          "add:billAmount:totalAmount": 0.007733906332111752,
+          "add:tipAmount:totalAmount": 0.014035742669143845,
+          "add_percent:billAmount:tipPercent": 0.013359404885379416,
+          "add_percent:tipAmount:tipPercent": 0.00924944837716631,
+          "add_percent:totalAmount:tipPercent": 0.006001366891329014,
+          "copy:billAmount:": 0.03827216149228343,
+          "copy:tipAmount:": 0.012116350113537937,
+          "copy:totalAmount:": 0.007798008429608034,
+          "divide:billAmount:people": 0.006710455366153422,
+          "divide:tipAmount:people": 0.007567001414121795,
+          "divide:totalAmount:people": 0.005869981744947669,
+          "divide_up:billAmount:people": 0.011471310922852921,
+          "divide_up:tipAmount:people": 0.009340829921215458,
+          "divide_up:totalAmount:people": 0.005746287930967555,
+          "multiply:billAmount:people": 0.01187634275504689,
+          "percent_of:billAmount:tipPercent": 0.02930893950344675,
+          "percent_of:tipAmount:tipPercent": 0.01474631392841002,
+          "percent_of:totalAmount:tipPercent": 0.009323768675514469,
+          "round_up:billAmount:": 0.009535702088926581,
+          "round_up:tipAmount:": 0.008485363149223898,
+          "round_up:totalAmount:": 0.005343764351743485,
+          "subtract:billAmount:tipAmount": 0.009099364588283396,
+          "subtract:billAmount:totalAmount": 0.007346600866826838,
+          "subtract:tipAmount:billAmount": 0.010200365325691836,
+          "subtract:tipAmount:totalAmount": 0.008776075576091405,
+          "subtract:totalAmount:billAmount": 0.006048121834413995,
+          "subtract:totalAmount:tipAmount": 0.007264199870832052,
+          "subtract_percent:billAmount:tipPercent": 0.008450710158335904,
+          "subtract_percent:tipAmount:tipPercent": 0.008185606066483258,
+          "subtract_percent:totalAmount:tipPercent": 0.005452835982789334,
+          "unavailable": 0.6774793756229979
+        }
+      },
+      "steps.perPerson": {
+        "type": "choice",
+        "choice": "one",
+        "probabilities": {
+          "more": 0.271248762813833,
+          "one": 0.7287512371861671
+        }
+      },
+      "show.perPerson": {
+        "type": "choice",
+        "choice": "stat",
+        "probabilities": {
+          "hero": 0.3108031431749465,
+          "progress": 0.00855754917849038,
+          "stat": 0.6806393076465632
+        }
+      }
+    }
+  },
+  {
+    "sha256": "914a74aa5e2cd7b62eab95203bf692332ebcdd00e09de600cdb99cc318729e6e",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Request: Build a tip calculator. Let me enter the bill amount, select a tip percentage and the number of people, then show the tip, total, and each person's share.\\nThe app's state (every field) is saved and restored by the phone between visits without any code for it.\\nThe section, as code:\\n<classes>\\n</classes>\\n<fields>\\n</fields>\\n<functions>\\n</functions>\\n<view>\\n{\\n  let c_bill: number = strings.toNumber(state.billAmountText, 0);\\n  let c_tipPct: number = strings.toNumber(state.tipPercentText, 0);\\n  let c_people: number = strings.toNumber(state.peopleText, 0);\\n  let c_tip: number = c_bill * c_tipPct / 100;\\n  let c_total: number = c_bill + c_tip;\\n  let c_each: number = share(c_total, c_people);\\n  sections.push(ui.Section(\\\"summary\\\", \\\"\\\", \\\"\\\", [\\n    ui.MetricGroup(\\\"default\\\", 3, [\\n      ui.NumberStat(\\\"default\\\", \\\"Tip\\\", c_tip, \\\"$\\\", \\\"\\\", 1, \\\"\\\", \\\"\\\", 2),\\n      ui.NumberStat(\\\"accent\\\", \\\"Total\\\", c_total, \\\"$\\\", \\\"\\\", 1, \\\"\\\", \\\"\\\", 2),\\n      ui.NumberStat(\\\"success\\\", \\\"Each person pays\\\", c_each, \\\"$\\\", \\\"\\\", 1, \\\"\\\", \\\"\\\", 2)\\n    ])\\n  ]));\\n}\\n</view>\",\"questions\":{\"does.0\":{\"type\":\"choice\",\"instructions\":\"Does this section of the app do \\\"the figure \\\"Tip\\\": the tip in money (money: show it with its currency sign $) (the plan works it out as billAmount * tipPercent / 100; for billAmount = 50, tipPercent = 18 that is 9)\\\"?\",\"criteria\":{\"yes\":\"yes: used as written, it really does that\",\"no\":\"no: it only says it cannot, asks the person to do it some other way, shows made-up data, or does something else\"}},\"does.1\":{\"type\":\"choice\",\"instructions\":\"Does this section of the app do \\\"the figure \\\"Total\\\": the bill plus the tip (money: show it with its currency sign $) (the plan works it out as billAmount + tipAmount; for billAmount = 50, tipAmount = 9 that is 59)\\\"?\",\"criteria\":{\"yes\":\"yes: used as written, it really does that\",\"no\":\"no: it only says it cannot, asks the person to do it some other way, shows made-up data, or does something else\"}},\"does.2\":{\"type\":\"choice\",\"instructions\":\"Does this section of the app do \\\"the figure \\\"Each person pays\\\": the total split between the people (money: show it with its currency sign $) (the plan works it out as totalAmount / people; for totalAmount = 59, people = 2 that is 29.5)\\\"?\",\"criteria\":{\"yes\":\"yes: used as written, it really does that\",\"no\":\"no: it only says it cannot, asks the person to do it some other way, shows made-up data, or does something else\"}}}}",
+    "comparison": "1794387706941-ccea3056",
+    "questions": 3,
+    "priorCloudMs": 297.09941699999035,
+    "priorLocalMs": 1562.578125,
+    "priorCloudAnswers": {
+      "does.0": {
+        "type": "choice",
+        "choice": "yes",
+        "confidence": 0.98,
+        "probabilities": {
+          "yes": 0.99,
+          "no": 0.01
+        }
+      },
+      "does.1": {
+        "type": "choice",
+        "choice": "yes",
+        "confidence": 0.98,
+        "probabilities": {
+          "yes": 0.99,
+          "no": 0.01
+        }
+      },
+      "does.2": {
+        "type": "choice",
+        "choice": "yes",
+        "confidence": 0.76,
+        "probabilities": {
+          "yes": 0.88,
+          "no": 0.12
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "does.0": {
+        "type": "choice",
+        "choice": "yes",
+        "probabilities": {
+          "no": 0.3732773551856043,
+          "yes": 0.6267226448143958
+        }
+      },
+      "does.1": {
+        "type": "choice",
+        "choice": "yes",
+        "probabilities": {
+          "no": 0.3971293056642844,
+          "yes": 0.6028706943357156
+        }
+      },
+      "does.2": {
+        "type": "choice",
+        "choice": "yes",
+        "probabilities": {
+          "no": 0.44671793411437294,
+          "yes": 0.5532820658856271
+        }
+      }
+    }
+  },
+  {
+    "sha256": "e61669bdcaa7e301560b6bf431da93a55927165cbbd854f0e43330ccd4ac8029",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Request: Make a simple tea timer. Let me choose a steeping time in minutes, start or reset the countdown, and show a clear message when the time is up.\\nThe app has:\\n- input \\\"Steeping time\\\" (amount, minutes)\\n- a countdown: Steeping countdown, as long as \\\"Steeping time\\\"\\n- shows \\\"Steeping time\\\": the chosen steeping time converted to seconds for the countdown\\n- a ready-made section for: Shows a clear message that the steeping time is up, such as 'Tea is ready!'\",\"questions\":{\"ready.0\":{\"type\":\"choice\",\"instructions\":\"The request needs \\\"Shows a clear message that the steeping time is up, such as 'Tea is ready!'\\\". Which of these sections does exactly that?\",\"criteria\":{\"checklist\":\"A browsable list of items the person can check off or mark one at a time; it is not a deck of cards to flip, a quiz or a game\",\"key_facts\":\"A small block of a couple of read-only labelled facts, with no taps or inputs\",\"trend_chart\":\"A simple line chart of ONE series of a handful of data points trending over a sequence (a measurement by year, a reading over months); it cannot compare several groups -- not interactive, no taps, no editable inputs\",\"spotlight\":\"A single featured highlight or callout, display-only, with no taps or inputs\",\"search_list\":\"A short list of named items with a box where the person types part of a name to narrow the list\",\"data_table\":\"A small table of records with three labelled columns that are read down and across, such as items with a quantity and a price\",\"timeline\":\"Steps or events in time order, such as an itinerary, a daily schedule or a history, each with a time\",\"bar_chart\":\"A bar chart comparing a handful of named categories by one number each, display-only, such as spending per category or votes per option\",\"itinerary\":\"An ordered list of places or steps with a time window and duration each, which the person marks as reached one by one; it can also open a stop in the maps app and add stops to the phone calendar. A day plan, a tour, a route of stops\",\"live_facts\":\"One to three figures that change from minute to minute (an exchange rate, a price, the weather right now, a live score) that the screen keeps refreshing from the internet, shown with their source; only when the request asks for the current value or to keep watching it; not for a value at a stated time or date, a past or forecast figure, or a fact that does not change\",\"none\":\"none of these: it needs something none of these sections does\"}},\"whose.0\":{\"type\":\"choice\",\"instructions\":\"What does \\\"Shows a clear message that the steeping time is up, such as 'Tea is ready!'\\\" show?\",\"criteria\":{\"own\":\"the person's own records: notes, entries, contacts, messages or files they keep, which nobody else could write\",\"written\":\"facts, places, steps, figures or suggestions that anyone could look up or write for the request\"}},\"real_data\":{\"type\":\"choice\",\"instructions\":\"Does this request need particular real, named, or externally-sourced information (real places, real contacts, real recipes, real prices, etc.) rather than generic interchangeable placeholder content?\",\"criteria\":{\"true\":\"yes\",\"false\":\"no, generic placeholder content is fine\"}}}}",
+    "comparison": "1794387722052-d1633fdc",
+    "questions": 3,
+    "priorCloudMs": 319.95174999999995,
+    "priorLocalMs": 671.9093749999884,
+    "priorCloudAnswers": {
+      "ready.0": {
+        "type": "choice",
+        "choice": "spotlight",
+        "confidence": 0.81,
+        "probabilities": {
+          "checklist": 0,
+          "key_facts": 0.01,
+          "trend_chart": 0,
+          "spotlight": 0.83,
+          "search_list": 0,
+          "data_table": 0,
+          "timeline": 0,
+          "bar_chart": 0,
+          "itinerary": 0,
+          "live_facts": 0,
+          "none": 0.16
+        }
+      },
+      "whose.0": {
+        "type": "choice",
+        "choice": "written",
+        "confidence": 0.96,
+        "probabilities": {
+          "own": 0.02,
+          "written": 0.98
+        }
+      },
+      "real_data": {
+        "type": "choice",
+        "choice": "false",
+        "confidence": 1,
+        "probabilities": {
+          "true": 0,
+          "false": 1
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "ready.0": {
+        "type": "choice",
+        "choice": "none",
+        "probabilities": {
+          "bar_chart": 0.006580398147866907,
+          "checklist": 0.036315432115853585,
+          "data_table": 0.04997011140614115,
+          "itinerary": 0.005146999720889694,
+          "key_facts": 0.15284181664741125,
+          "live_facts": 0.01177303550366043,
+          "none": 0.3961586422720527,
+          "search_list": 0.014553829014023136,
+          "spotlight": 0.28658890705255663,
+          "timeline": 0.03668532748245512,
+          "trend_chart": 0.0033855006370894867
+        }
+      },
+      "whose.0": {
+        "type": "choice",
+        "choice": "written",
+        "probabilities": {
+          "own": 0.10589430708520463,
+          "written": 0.8941056929147954
+        }
+      },
+      "real_data": {
+        "type": "choice",
+        "choice": "false",
+        "probabilities": {
+          "false": 0.9049896643012643,
+          "true": 0.09501033569873575
+        }
+      }
+    }
+  },
+  {
+    "sha256": "8793e069723217b2983d0da6f65891ef01b517f37c86ac549cd6ad18923d7b74",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Request: Make a simple tea timer. Let me choose a steeping time in minutes, start or reset the countdown, and show a clear message when the time is up.\\nThe app has:\\n- input \\\"Steeping time\\\" (amount, minutes)\\n- a countdown: Steeping countdown, as long as \\\"Steeping time\\\"\\n- shows \\\"Steeping time\\\": the chosen steeping time converted to seconds for the countdown\\n- a ready-made section for: Shows a clear message that the steeping time is up, such as 'Tea is ready!'\",\"questions\":{\"theme\":{\"type\":\"choice\",\"instructions\":\"Which overall look fits this app best?\",\"criteria\":{\"clean\":\"restrained and neutral\",\"soft\":\"calm and friendly\",\"expressive\":\"bold and atmospheric\",\"technical\":\"precise, for numbers and tools\",\"playful\":\"light and fun\"}},\"widget.steepMinutes\":{\"type\":\"choice\",\"instructions\":\"How should the person set \\\"Steeping time\\\"? Follow the request where it names a control.\",\"criteria\":{\"typed_number\":\"a text field the person types a number into\",\"slider\":\"a slider across a range, for a percentage or a level\"}},\"asked.steepMinutes\":{\"type\":\"choice\",\"instructions\":\"Does the request ask for the person to set \\\"Steeping time\\\"?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"asked.value.steepSeconds\":{\"type\":\"choice\",\"instructions\":\"Does the request ask to see \\\"Steeping time\\\" (the chosen steeping time converted to seconds for the countdown)?\",\"criteria\":{\"asked\":\"the request asks for it or clearly needs it\",\"added\":\"the request neither asks for it nor needs it\"}},\"written.steepSeconds\":{\"type\":\"choice\",\"instructions\":\"Going by the request, is \\\"Steeping time\\\" (the chosen steeping time converted to seconds for the countdown) worked out as (\\\"Steeping time\\\" x 60)?\",\"criteria\":{\"right\":\"yes: exactly that, with the right numbers, operations and units\",\"wrong\":\"no: it uses a wrong number, operation or unit, or works out something else\"}},\"expr.steepSeconds\":{\"type\":\"choice\",\"instructions\":\"Which of these is exactly how \\\"Steeping time\\\" (the chosen steeping time converted to seconds for the countdown) is worked out? One that is only part of the calculation is wrong.\",\"criteria\":{\"copy:steepMinutes:\":\"Steeping time, as it is, turned from minutes into seconds\",\"round_up:steepMinutes:\":\"Steeping time, rounded up to a whole number, turned from minutes into seconds\",\"unavailable\":\"none of these is exactly it: it takes another operation, more steps, or other numbers\"}},\"steps.steepSeconds\":{\"type\":\"choice\",\"instructions\":\"The app already has these numbers: Steeping time. Starting from them, how is \\\"Steeping time\\\" worked out: the chosen steeping time converted to seconds for the countdown?\",\"criteria\":{\"one\":\"one of those numbers as it is, or one step from them: two added, subtracted, multiplied or divided, a percent of one, one as a percent of another, one rounded up, or one divided by another and rounded up\",\"more\":\"more than one step, or something other than arithmetic\"}},\"show.steepSeconds\":{\"type\":\"choice\",\"instructions\":\"How should \\\"Steeping time\\\" be shown?\",\"criteria\":{\"stat\":\"one figure among the others in a row of figures\",\"hero\":\"the one big number the screen is about\",\"progress\":\"a progress bar (the value is a fraction from 0 to 1)\"}},\"countdown.length\":{\"type\":\"choice\",\"instructions\":\"What sets how many seconds the countdown \\\"Steeping countdown\\\" runs?\",\"criteria\":{\"steepMinutes\":\"input \\\"Steeping time\\\" (amount, minutes), in minutes\",\"steepSeconds\":\"the worked-out \\\"Steeping time\\\": the chosen steeping time converted to seconds for the countdown, in seconds\"}},\"unit.steepMinutes\":{\"type\":\"choice\",\"instructions\":\"Going by the request and these labels, is the number of \\\"Steeping time\\\" (1 to 15, starting at 3, unit minutes) a number of seconds or of minutes?\",\"criteria\":{\"seconds\":\"a number of seconds\",\"minutes\":\"a number of minutes\",\"neither\":\"not a length of time\"}},\"within.input.steepMinutes\":{\"type\":\"choice\",\"instructions\":\"Is setting \\\"Steeping time\\\" part of one of these?\",\"criteria\":{\"ready.0\":\"part of the ready-made section for: Shows a clear message that the steeping time is up, such as 'Tea is ready!'\",\"none\":\"no: something of its own, apart from all of these\"}},\"within.value.steepSeconds\":{\"type\":\"choice\",\"instructions\":\"Is showing \\\"Steeping time\\\" (the chosen steeping time converted to seconds for the countdown) part of one of these?\",\"criteria\":{\"ready.0\":\"part of the ready-made section for: Shows a clear message that the steeping time is up, such as 'Tea is ready!'\",\"none\":\"no: something of its own, apart from all of these\"}}}}",
+    "comparison": "1794387722052-d1633fdc",
+    "questions": 12,
+    "priorCloudMs": 251.01070800000002,
+    "priorLocalMs": 1917.4581250000047,
+    "priorCloudAnswers": {
+      "theme": {
+        "type": "choice",
+        "choice": "soft",
+        "confidence": 0.41,
+        "probabilities": {
+          "clean": 0.26,
+          "soft": 0.53,
+          "expressive": 0,
+          "technical": 0.2,
+          "playful": 0.01
+        }
+      },
+      "widget.steepMinutes": {
+        "type": "choice",
+        "choice": "typed_number",
+        "confidence": 1,
+        "probabilities": {
+          "typed_number": 1,
+          "slider": 0
+        }
+      },
+      "asked.steepMinutes": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 1,
+        "probabilities": {
+          "asked": 1,
+          "added": 0
+        }
+      },
+      "asked.value.steepSeconds": {
+        "type": "choice",
+        "choice": "asked",
+        "confidence": 0.14,
+        "probabilities": {
+          "asked": 0.57,
+          "added": 0.43
+        }
+      },
+      "written.steepSeconds": {
+        "type": "choice",
+        "choice": "right",
+        "confidence": 0.98,
+        "probabilities": {
+          "right": 0.99,
+          "wrong": 0.01
+        }
+      },
+      "expr.steepSeconds": {
+        "type": "choice",
+        "choice": "copy:steepMinutes:",
+        "confidence": 0.88,
+        "probabilities": {
+          "copy:steepMinutes:": 0.92,
+          "round_up:steepMinutes:": 0.03,
+          "unavailable": 0.05
+        }
+      },
+      "steps.steepSeconds": {
+        "type": "choice",
+        "choice": "one",
+        "confidence": 0.96,
+        "probabilities": {
+          "one": 0.98,
+          "more": 0.02
+        }
+      },
+      "show.steepSeconds": {
+        "type": "choice",
+        "choice": "stat",
+        "confidence": 0.55,
+        "probabilities": {
+          "stat": 0.7,
+          "hero": 0.28,
+          "progress": 0.02
+        }
+      },
+      "countdown.length": {
+        "type": "choice",
+        "choice": "steepSeconds",
+        "confidence": 0.98,
+        "probabilities": {
+          "steepMinutes": 0.01,
+          "steepSeconds": 0.99
+        }
+      },
+      "unit.steepMinutes": {
+        "type": "choice",
+        "choice": "minutes",
+        "confidence": 1,
+        "probabilities": {
+          "seconds": 0,
+          "minutes": 1,
+          "neither": 0
+        }
+      },
+      "within.input.steepMinutes": {
+        "type": "choice",
+        "choice": "none",
+        "confidence": 0.98,
+        "probabilities": {
+          "ready.0": 0.01,
+          "none": 0.99
+        }
+      },
+      "within.value.steepSeconds": {
+        "type": "choice",
+        "choice": "none",
+        "confidence": 0.94,
+        "probabilities": {
+          "ready.0": 0.03,
+          "none": 0.97
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "theme": {
+        "type": "choice",
+        "choice": "technical",
+        "probabilities": {
+          "clean": 0.20105961322725052,
+          "expressive": 0.003932022952329509,
+          "playful": 0.01930780854275332,
+          "soft": 0.10606469219763934,
+          "technical": 0.6696358630800272
+        }
+      },
+      "widget.steepMinutes": {
+        "type": "choice",
+        "choice": "typed_number",
+        "probabilities": {
+          "slider": 0.00462195763720281,
+          "typed_number": 0.9953780423627971
+        }
+      },
+      "asked.steepMinutes": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.09268688640805575,
+          "asked": 0.9073131135919443
+        }
+      },
+      "asked.value.steepSeconds": {
+        "type": "choice",
+        "choice": "asked",
+        "probabilities": {
+          "added": 0.0896807406987665,
+          "asked": 0.9103192593012335
+        }
+      },
+      "written.steepSeconds": {
+        "type": "choice",
+        "choice": "wrong",
+        "probabilities": {
+          "right": 0.44127609845923005,
+          "wrong": 0.55872390154077
+        }
+      },
+      "expr.steepSeconds": {
+        "type": "choice",
+        "choice": "unavailable",
+        "probabilities": {
+          "copy:steepMinutes:": 0.1446962873842636,
+          "round_up:steepMinutes:": 0.0850824972289944,
+          "unavailable": 0.7702212153867419
+        }
+      },
+      "steps.steepSeconds": {
+        "type": "choice",
+        "choice": "one",
+        "probabilities": {
+          "more": 0.298840207297723,
+          "one": 0.7011597927022769
+        }
+      },
+      "show.steepSeconds": {
+        "type": "choice",
+        "choice": "stat",
+        "probabilities": {
+          "hero": 0.46238661675822623,
+          "progress": 0.01165702152654426,
+          "stat": 0.5259563617152295
+        }
+      },
+      "countdown.length": {
+        "type": "choice",
+        "choice": "steepSeconds",
+        "probabilities": {
+          "steepMinutes": 0.29688019548078676,
+          "steepSeconds": 0.7031198045192133
+        }
+      },
+      "unit.steepMinutes": {
+        "type": "choice",
+        "choice": "seconds",
+        "probabilities": {
+          "minutes": 0.37347886865865776,
+          "neither": 0.13482619212022334,
+          "seconds": 0.4916949392211189
+        }
+      },
+      "within.input.steepMinutes": {
+        "type": "choice",
+        "choice": "none",
+        "probabilities": {
+          "none": 0.6372980665910717,
+          "ready.0": 0.3627019334089284
+        }
+      },
+      "within.value.steepSeconds": {
+        "type": "choice",
+        "choice": "none",
+        "probabilities": {
+          "none": 0.6387465453981186,
+          "ready.0": 0.3612534546018815
+        }
+      }
+    }
+  },
+  {
+    "sha256": "a3b3ddb346b7e0ed12f359e4849b84b7f1cd6f489c44634eae7981334d78113e",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Make a simple tea timer. Let me choose a steeping time in minutes, start or reset the countdown, and show a clear message when the time is up.\",\"questions\":{\"section1.spotlight.spotlight_style\":{\"type\":\"choice\",\"instructions\":\"Should the highlight be plain or bold/accented?\",\"criteria\":{\"plain\":\"restrained and neutral\",\"accent\":\"bold and highlighted\"}}}}",
+    "comparison": "1794387722052-d1633fdc",
+    "questions": 1,
+    "priorCloudMs": 178.17550000000006,
+    "priorLocalMs": 51.59437500000058,
+    "priorCloudAnswers": {
+      "section1.spotlight.spotlight_style": {
+        "type": "choice",
+        "choice": "accent",
+        "confidence": 0.34,
+        "probabilities": {
+          "plain": 0.33,
+          "accent": 0.67
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "section1.spotlight.spotlight_style": {
+        "type": "choice",
+        "choice": "accent",
+        "probabilities": {
+          "accent": 0.6355871784560264,
+          "plain": 0.3644128215439736
+        }
+      }
+    }
+  },
+  {
+    "sha256": "2b464f3fdc7188d14315e0fb5ef0219bdef4978b5aa609fdcd84fbccb1fe0526",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Make a simple tea timer. Let me choose a steeping time in minutes, start or reset the countdown, and show a clear message when the time is up.\",\"questions\":{\"need.0\":{\"type\":\"choice\",\"instructions\":\"A person asked for an app. One thing it must do: \\\"Shows a clear message that the steeping time is up, such as 'Tea is ready!'\\\". Which ready-made part of the screen does exactly that on its own, with nothing important missing? Answer none if no listed part does it. The screen already shows \\\"Steeping time\\\", \\\"Steeping time\\\": a part that would only repeat one of these, or count something else, is not what is asked.\",\"criteria\":{\"checklist\":\"A browsable list of items the person can check off or mark one at a time; it is not a deck of cards to flip, a quiz or a game\",\"calendar_event\":\"A single real calendar event the person can add with one button, with a live result\",\"progress_goal\":\"A single visual progress bar toward a goal, with a button to add progress and one to reset\",\"key_facts\":\"A small block of a couple of read-only labelled facts, with no taps or inputs\",\"trend_chart\":\"A simple line chart of ONE series of a handful of data points trending over a sequence (a measurement by year, a reading over months); it cannot compare several groups -- not interactive, no taps, no editable inputs\",\"note\":\"A single note the person can type and edit, with no other fields\",\"rating\":\"A single slider from 1 to 10 the person can set, with a live readout\",\"spotlight\":\"A single featured highlight or callout, display-only, with no taps or inputs\",\"search_list\":\"A short list of named items with a box where the person types part of a name to narrow the list\",\"data_table\":\"A small table of records with three labelled columns that are read down and across, such as items with a quantity and a price\",\"timeline\":\"Steps or events in time order, such as an itinerary, a daily schedule or a history, each with a time\",\"bar_chart\":\"A bar chart comparing a handful of named categories by one number each, display-only, such as spending per category or votes per option\",\"record_log\":\"A form where the person adds records one at a time, each tagged with one of several named people or categories and an amount (with cents), plus a note; the records are listed newest first and can be removed or cleared. The source of figures worked out per person or category: totals, an average, who is above or below it. Also fits one plain running list with a single total and no named people or categories (a note and an amount per entry)\",\"itinerary\":\"An ordered list of places or steps with a time window and duration each, which the person marks as reached one by one; it can also open a stop in the maps app and add stops to the phone calendar. A day plan, a tour, a route of stops\",\"reminders\":\"A list the person builds one entry at a time, each with a title, a time of day (hour and minute) and whether it repeats every day; entries can be put into the phone calendar with a reminder and removed, and the list shows what is scheduled and what the calendar answered. For medicines, habits, appointments, daily reminders; not a day plan made of places\",\"live_facts\":\"One to three figures that change from minute to minute (an exchange rate, a price, the weather right now, a live score) that the screen keeps refreshing from the internet, shown with their source; only when the request asks for the current value or to keep watching it; not for a value at a stated time or date, a past or forecast figure, or a fact that does not change\",\"none\":\"no listed part does it\"}},\"whose.0\":{\"type\":\"choice\",\"instructions\":\"What does \\\"Shows a clear message that the steeping time is up, such as 'Tea is ready!'\\\" show or do?\",\"criteria\":{\"own\":\"the person's own data, or what is worked out from it or done with it: what they entered, their totals, who owes whom, their progress, marks they make on their own entries\",\"written\":\"facts, places, steps, figures or suggestions that anyone could look up or write for the request, before the person enters anything\"}},\"real_data\":{\"type\":\"choice\",\"instructions\":\"Does this request need particular real, named, or externally-sourced information (real places, real contacts, real recipes, real prices, etc.) rather than generic interchangeable placeholder content?\",\"criteria\":{\"true\":\"yes\",\"false\":\"no, generic placeholder content is fine\"}}}}",
+    "comparison": "1794387722052-d1633fdc",
+    "questions": 3,
+    "priorCloudMs": 281.2331669999985,
+    "priorLocalMs": 439.70570799999405,
+    "priorCloudAnswers": {
+      "need.0": {
+        "type": "choice",
+        "choice": "none",
+        "confidence": 0.8,
+        "probabilities": {
+          "checklist": 0,
+          "calendar_event": 0.01,
+          "progress_goal": 0,
+          "key_facts": 0,
+          "trend_chart": 0,
+          "note": 0.01,
+          "rating": 0,
+          "spotlight": 0.06,
+          "search_list": 0,
+          "data_table": 0,
+          "timeline": 0,
+          "bar_chart": 0,
+          "record_log": 0,
+          "itinerary": 0,
+          "reminders": 0.11,
+          "live_facts": 0,
+          "none": 0.81
+        }
+      },
+      "whose.0": {
+        "type": "choice",
+        "choice": "written",
+        "confidence": 0.42,
+        "probabilities": {
+          "own": 0.29,
+          "written": 0.71
+        }
+      },
+      "real_data": {
+        "type": "choice",
+        "choice": "false",
+        "confidence": 1,
+        "probabilities": {
+          "true": 0,
+          "false": 1
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "need.0": {
+        "type": "choice",
+        "choice": "none",
+        "probabilities": {
+          "bar_chart": 0.010694300362679971,
+          "calendar_event": 0.019000782863495786,
+          "checklist": 0.058713727618103805,
+          "data_table": 0.07906931327360335,
+          "itinerary": 0.01877800224495018,
+          "key_facts": 0.11358035586728643,
+          "live_facts": 0.045919987651450424,
+          "none": 0.2586876827347131,
+          "note": 0.04539850974386667,
+          "progress_goal": 0.059997213845314035,
+          "rating": 0.008593638298031909,
+          "record_log": 0.012675390555556014,
+          "reminders": 0.01564423193334779,
+          "search_list": 0.016353960046768076,
+          "spotlight": 0.11223483905167281,
+          "timeline": 0.11497634601353508,
+          "trend_chart": 0.009681717895624602
+        }
+      },
+      "whose.0": {
+        "type": "choice",
+        "choice": "written",
+        "probabilities": {
+          "own": 0.4148036505693371,
+          "written": 0.5851963494306629
+        }
+      },
+      "real_data": {
+        "type": "choice",
+        "choice": "false",
+        "probabilities": {
+          "false": 0.8434560357132888,
+          "true": 0.15654396428671125
+        }
+      }
+    }
+  },
+  {
+    "sha256": "e111e101df47adad4eafe70e74ebf5f9609f78befc4eec5b366308964518acb7",
+    "body": "{\"model\":\"jev-latest\",\"state\":\"Request: Make a simple tea timer. Let me choose a steeping time in minutes, start or reset the countdown, and show a clear message when the time is up.\\nThe app's state (every field) is saved and restored by the phone between visits without any code for it.\\nThe section, as code:\\nimport * as ui from \\\"std/ui\\\"\\n\\n@jsonable\\nclass AppState {\\n  elapsedMs: number;\\n  running: boolean;\\n  finished: boolean;\\n  steepMinutesText: string;\\n  steepSeconds: number;\\n}\\n\\nfunction init(): AppState {\\n  return {elapsedMs: 0, running: false, finished: false, steepMinutesText: \\\"3\\\", steepSeconds: 180};\\n}\\n\\nfunction countdownSeconds(state: AppState): number {\\n  let steepMinutes: number = strings.toNumber(state.steepMinutesText, 0);\\n  let steepSeconds: number = state.steepSeconds;\\n  return steepSeconds;\\n}\\n\\nfunction onTick(state: AppState, elapsedMs: number): AppState {\\n  if (!state.running) { return state; }\\n  let total: number = countdownSeconds(state) * 1000;\\n  let next: number = state.elapsedMs + elapsedMs;\\n  if (next < total) { return {elapsedMs: next, running: state.running, finished: state.finished, steepMinutesText: state.steepMinutesText, steepSeconds: state.steepSeconds}; }\\n  return {elapsedMs: total, running: false, finished: true, steepMinutesText: state.steepMinutesText, steepSeconds: state.steepSeconds};\\n}\\n\\nfunction onStart(state: AppState, ignored: number): AppState {\\n  let startAt: number = state.elapsedMs;\\n  if (state.finished) { startAt = 0; }\\n  return {running: true, finished: false, elapsedMs: startAt, steepMinutesText: state.steepMinutesText, steepSeconds: state.steepSeconds};\\n}\\n\\nfunction onStop(state: AppState, ignored: number): AppState {\\n  return {running: false, elapsedMs: state.elapsedMs, finished: state.finished, steepMinutesText: state.steepMinutesText, steepSeconds: state.steepSeconds};\\n}\\n\\nfunction onReset(state: AppState, ignored: number): AppState {\\n  return {running: false, finished: false, elapsedMs: 0, steepMinutesText: state.steepMinutesText, steepSeconds: state.steepSeconds};\\n}\\n\\nfunction share(a: number, b: number): number {\\n  if (b === 0) { return 0; }\\n  return a / b;\\n}\\n\\n\\n\\nfunction set_steepMinutes(state: AppState, value: string): AppState {\\n  return {steepMinutesText: value, elapsedMs: state.elapsedMs, running: state.running, finished: state.finished, steepSeconds: state.steepSeconds};\\n}\\n\\nfunction set_steepSeconds(state: AppState, value: number): AppState {\\n  return {steepSeconds: value, elapsedMs: 0, running: false, finished: false, steepMinutesText: state.steepMinutesText};\\n}\\n\\n\\n\\n\\n\\n\\n\\nfunction view(state: AppState): ui.View {\\n  let sections: ui.View[] = [];\\n  sections.push(ui.Header(\\\"default\\\", \\\"Tea Timer\\\", \\\"STEEP TIMER\\\", \\\"Pick your steeping time and let the countdown tell you when the tea is ready.\\\", \\\"clock\\\"));\\n  {\\n    sections.push(ui.Ticker(\\\"default\\\", \\\"clock\\\", 200, state.running, \\\"onTick\\\"));\\n      let steepMinutes: number = strings.toNumber(state.steepMinutesText, 0);\\n      let steepSeconds: number = state.steepSeconds;\\n      let duration: number = countdownSeconds(state);\\n      let elapsed: number = math.min(state.elapsedMs / 1000, duration);\\n      let remaining: number = duration - elapsed;\\n    sections.push(ui.Section(\\\"hero\\\", \\\"\\\", \\\"\\\", [ui.Hero(\\\"accent\\\", \\\"Steeping countdown\\\", ui.durationToString(math.ceil(remaining)), \\\"\\\", [ui.ActionBar(\\\"spread\\\", [ui.Button(\\\"primary\\\", \\\"Start\\\", \\\"onStart\\\", 0, !state.running), ui.Button(\\\"secondary\\\", \\\"Stop\\\", \\\"onStop\\\", 0, state.running), ui.Button(\\\"secondary\\\", \\\"Reset\\\", \\\"onReset\\\", 0, true)])])]));\\n    sections.push(ui.Section(\\\"content\\\", \\\"\\\", \\\"\\\", [ui.TextField(\\\"default\\\", \\\"Steeping time (minutes)\\\", state.steepMinutesText, \\\"set_steepMinutes\\\", \\\"number\\\"), ui.NumberField(\\\"default\\\", \\\"Steeping time (seconds)\\\", state.steepSeconds, 1, 720, \\\"set_steepSeconds\\\")]));\\n  }\\n  return ui.AppTheme(\\\"technical\\\", \\\"\\\", sections);\\n}\",\"questions\":{\"does.0\":{\"type\":\"choice\",\"instructions\":\"Does this section of the app do \\\"Shows a clear message that the steeping time is up, such as 'Tea is ready!'\\\"?\",\"criteria\":{\"yes\":\"yes: used as written, it really does that\",\"no\":\"no: it only says it cannot, asks the person to do it some other way, shows made-up data, or does something else\"}}}}",
+    "comparison": "1794387722052-d1633fdc",
+    "questions": 1,
+    "priorCloudMs": 227.79529199999524,
+    "priorLocalMs": 1421.478792000009,
+    "priorCloudAnswers": {
+      "does.0": {
+        "type": "choice",
+        "choice": "no",
+        "confidence": 0.94,
+        "probabilities": {
+          "yes": 0.03,
+          "no": 0.97
+        }
+      }
+    },
+    "priorLocalAnswers": {
+      "does.0": {
+        "type": "choice",
+        "choice": "yes",
+        "probabilities": {
+          "no": 0.41705819901082863,
+          "yes": 0.5829418009891714
+        }
+      }
+    }
+  }
+]

@@ -1352,11 +1352,37 @@ function buildStdStringsModule(): ModuleInterface {
 }
 
 /**
+ * The functions a program calls beside the catalogue's components, as 'math.floor' -> 'math.floor(x: number): number': the
+ * tables the compiler checks calls with, so a line cannot disagree with what compiles (LocalSignatures.ets). `namesOf` gives
+ * what a function's arguments are called; used only when it gives one for each.
+ */
+export function stdFunctionLines(namesOf: (name: string) => string[] = (_name: string): string[] => []): Map<string, string> {
+  let out: Map<string, string> = new Map<string, string>()
+  let typeOf = (t: VeraType): string => t.display().replace(new RegExp('\\bView\\b', 'g'), 'ui.View')
+  let add = (prefix: string, module: ModuleInterface): void => {
+    for (let f of module.functions) {
+      let args: string[] = []
+      let names = namesOf(prefix + '.' + f.name)
+      for (let i = 0; i < f.parameters.length; i++) {
+        let named = names.length === f.parameters.length ? names[i] + ': ' + typeOf(f.parameters[i]) : typeOf(f.parameters[i])
+        args.push(i < f.required ? named : '[' + named + ']')
+      }
+      out.set(prefix + '.' + f.name, prefix + '.' + f.name + '(' + args.join(', ') + '): ' + typeOf(f.result))
+    }
+  }
+  add('ui', buildStdUiModule())
+  add('math', buildStdMathModule())
+  add('strings', buildStdStringsModule())
+  add('time', buildStdTimeModule())
+  return out
+}
+
+/**
  * The one way a program reaches anything outside itself: the OpenHarmony system API surface (found through
  * find_sdk_function, VeraSdkIndex, built offline by tools/build-sdk-index.py
  * from interface_sdk-js) and device intents (found through
  * find_intent_function, VeraIntentIndex) -- both the curated, probed rows
- * and the raw device registry. See docs/selector-design.md.
+ * and the raw device registry.
  *
  *   sdk.call("CameraKit.CameraManager.setTorchMode", ["mode", "0"], "onAnswer")
  *   sdk.call("com.huawei.hmos.meetimeservice/phone_default/IntentUIAbility/SendTextMessage",
@@ -1581,7 +1607,6 @@ class Analyzer {
         this.addError('E2115', 'widget must be synchronous: function widget(state: init return type[, size: number]): ui.View', placeOf('widget'))
       }
     }
-    // The card's periodic update (LiveFormService.liveFormRefresh): the state brought up to date with the clock.
     let refresh = this.model.functions.get('widgetRefresh')
     if (refresh !== undefined) {
       let init = this.model.functions.get('init')

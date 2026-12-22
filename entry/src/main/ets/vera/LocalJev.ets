@@ -12,6 +12,17 @@ export class LocalJev {
   statusNote(): string { return this.note }
   identity(): string { return this.source }
 
+  /** The model the bundle reported when it loaded ('model' in its status), or '' before that and when it did not load. */
+  modelName(): string {
+    if (!this.ready) { return '' }
+    try {
+      let model = (JSON.parse(this.source) as Record<string, Object>)['model']
+      return typeof model === 'string' ? model as string : ''
+    } catch (_e) {
+      return ''
+    }
+  }
+
   prepare(): Promise<void> {
     if (this.loading !== null) { return this.loading! }
     this.note = 'loading'
@@ -21,7 +32,7 @@ export class LocalJev {
 
   private async load(): Promise<void> {
     try {
-      let text = await nativeLocalJev.status()
+      let text: string = await nativeLocalJev.status()
       let status = JSON.parse(text) as Record<string, Object>
       this.ready = status['ready'] === true && status['abi'] === 1 && status['productionAllowed'] === false
       this.source = text
@@ -39,7 +50,7 @@ export class LocalJev {
     if (!this.ready) { return this.uncertain(this.note) }
     try {
       // Rust validates requests, scores and option IDs. No UI-thread inference.
-      let text = await nativeLocalJev.experimentalDecisions(body)
+      let text: string = await nativeLocalJev.experimentalDecisions(body)
       throwIfCancelled(cancellation)
       let reply = JSON.parse(text) as Record<string, Object>
       let local = reply['local'] as Record<string, Object>

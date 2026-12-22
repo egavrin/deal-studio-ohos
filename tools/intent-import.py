@@ -345,29 +345,29 @@ def review_reason(row, answer, jev_risk):
 # ---------------------------------------------------------------- output
 
 def arkts(row):
-    """A paste-ready row, with what is still missing marked as TODO."""
+    """A paste-ready row in IntentSpec's shape, with what is still missing marked as TODO."""
+    def q(text):
+        return "'" + str(text).replace('\\', '\\\\').replace("'", "\\'") + "'"
+
     def literal(values):
-        return '[' + ', '.join(f"'{v}'" for v in values) + ']'
+        return '[' + ', '.join(q(v) for v in values) + ']'
 
     params = []
     for p in row['params']:
-        values = literal(p['values'])
-        default = f", '{p['defaultValue']}'" if p['defaultValue'] else ''
+        default = f", {q(p['defaultValue'])}" if p['defaultValue'] else ''
         params.append(
-            f"    new IntentParam('{p['name']}', '{p['kind']}', '{p['platformName']}', {values},\n"
-            f"      new Map<string, string>(), 'TODO: what this field is'{default})")
-    fixed = ', '.join(f"['{k}', '{v}']" for k, v in row['fixed'].items())
+            f"    new IntentParam({q(p['name'])}, {q(p['kind'])}, {q(p['platformName'])}, "
+            f"{literal(p['values'])},\n      new Map<string, string>(){default})")
+    fixed = ', '.join(f"[{q(k)}, {q(v)}]" for k, v in row['fixed'].items())
     name = row['tool'][0].lower() + row['tool'][1:]
     return (
         f"  // TODO: where the contract came from, what the probe showed, and what the\n"
         f"  // target ignored. Declared modes: {row['modesDeclared']}, versionCode {row['versionCode']}.\n"
-        f"  new IntentSpec('{name}', '{row['tool'][0].upper() + row['tool'][1:]}Params',\n"
-        f"    '{row['bundle']}', '{row['module']}', '{row['ability']}', '{row['intentName']}',\n"
+        f"  new IntentSpec({q(name)},\n"
+        f"    {q(row['bundle'])}, {q(row['module'])}, {q(row['ability'])}, {q(row['intentName'])},\n"
         f"    [\n" + ',\n'.join(params) + "\n    ],\n"
-        f"    'TODO: one line for the prompt', 'schema', '{row['mode']}', 'intent',\n"
-        f"    new Map<string, string>([{fixed}]),\n"
-        f"    '{row['risk']}', '{row['domain']}', 'TODO: the line a person reads', "
-        f"'{row['versionCode']}'),\n")
+        f"    'TODO: one line for the prompt', 'schema', {q(row['mode'])}, 'intent',\n"
+        f"    new Map<string, string>([{fixed}])),\n")
 
 
 def catalog_file(rows) -> dict:
@@ -378,9 +378,9 @@ def catalog_file(rows) -> dict:
     versionCode belonging to one device and one firmware, which is the
     operator's material rather than the product's. See VeraCatalogFile.ets.
 
-    Risk travels with the row but does not buy silence: the app treats anything
-    from a file as 'act' or 'critical', so a file can name an intent and phrase
-    it for a person, and cannot decide that it runs without asking.
+    Only the fields VeraCatalogFile.parseRow reads: risk and domain stay in
+    intent-candidates.json for the person sorting the worklist, and are not
+    written here, because the app reads neither.
     """
     out = []
     for row in rows:
@@ -388,23 +388,25 @@ def catalog_file(rows) -> dict:
             'name': row['tool'][0].lower() + row['tool'][1:],
             'target': f"{row['bundle']}/{row['module']}/{row['ability']}/{row['intentName']}",
             'mode': row['mode'],
-            'risk': row['risk'],
-            'domain': row['domain'],
+            # Written by a person, in English: celia's descriptions are not copied (see the top of this file). The
+            # app refuses the row until it is (VeraCatalogFile.parseRow).
             'summary': 'TODO: one line for the prompt',
-            'titleForUser': 'TODO: the line a person reads before allowing it',
-            'verifiedVersion': row['versionCode'],
         }
         if row['fixed']:
             entry['fixed'] = row['fixed']
         if row['params']:
-            entry['params'] = [{
-                'name': p['name'],
-                'platformName': p['platformName'],
-                'kind': p['kind'],
-                'values': p['values'],
-                'defaultValue': p['defaultValue'],
-                'summary': 'TODO: what this field is',
-            } for p in row['params']]
+            params = []
+            for p in row['params']:
+                param = {
+                    'name': p['name'],
+                    'platformName': p['platformName'],
+                    'kind': p['kind'],
+                    'values': p['values'],
+                }
+                if p['defaultValue']:
+                    param['defaultValue'] = p['defaultValue']
+                params.append(param)
+            entry['params'] = params
         out.append(entry)
     return {'rows': out}
 
@@ -451,7 +453,9 @@ def main():
         json.dumps(catalog_file(rows), ensure_ascii=False, indent=1))
     print(f'\n{len(rows)} candidates -> {out}/intent-candidates.json, rows.ets.txt, '
           f'intent-catalog.json')
-    print('  the catalogue file goes to the phone, never into this repository:')
+    print('  write each row\'s "summary" first: the app refuses a row whose summary is empty or starts with TODO')
+    print('  (VeraCatalogFile.parseRow), because the summary is the text find_intent_function searches.')
+    print('  Then the file goes to the phone, never into this repository:')
     print('    hdc file send intent-catalog.json '
           '/data/app/el2/100/base/com.vera.probe.dyn/haps/entry/files/vera/')
 

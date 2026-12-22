@@ -32,11 +32,12 @@ const {settings} = loadVera('SettingsStore')
 const {GenerateRequest} = loadVera('LlamaEngine')
 const {SEARCH_TOOL_NAME} = loadVera('VeraWebSearch')
 const {OperationController, PredicateCancellation, isCancelled, throwIfCancelled} = loadVera('OperationCancellation')
-const sdkIndex = loadSource(path.join(__dirname, 'src/VeraSdkIndex.ts'))
+const capabilities = loadVera('VeraCapabilities')
 const sdkEmbedding = loadVera('VeraSdkEmbeddingCache')
-const intentIndex = loadVera('VeraIntentIndex')
 const intentEmbedding = loadVera('VeraIntentEmbeddingCache')
+const registry = loadVera('VeraIntentRegistry')
 const {resetToolLog, toolCalls} = loadVera('ToolLog')
+const {resetServiceHealth, serviceNotes, SERVICE_SEARCH} = loadVera('ServiceHealth')
 
 function deferred() {
   let resolve, reject
@@ -224,7 +225,7 @@ async function searchBudget() {
       return {role: 'tool', tool_call_id: call.id, content: 'found'}
     }]
   ], async () => {
-    const result = await engine.generate(request('x'), () => {})
+    const result = await engine.runCodeWorkflow(request('x'), () => {})
     assert.equal(result.text, 'fn view() {}')
     assert.equal(ran, 2, 'web searches that ran in one generation')
     assert.equal(engine.lastToolRounds(), 2)
@@ -235,12 +236,12 @@ async function searchBudget() {
 async function overlappingGenerations() {
   await withTransport(async (engine, clients) => {
     const aTokens = [], bTokens = [], aProgress = [], bProgress = []
-    const a = observe(engine.generate(request('old'), t => aTokens.push(t), p => aProgress.push({...p})))
+    const a = observe(engine.runCodeWorkflow(request('old'), t => aTokens.push(t), p => aProgress.push({...p})))
     await until(() => clients[0]?.body, 'first generation starts')
     const aBytes = new TextEncoder().encode(sse({content: 'old café'}))
     const split = aBytes.indexOf(0xc3) + 1
     clients[0].emit(aBytes.slice(0, split))
-    const b = observe(engine.generate(request('new'), t => bTokens.push(t), p => bProgress.push({...p})))
+    const b = observe(engine.runCodeWorkflow(request('new'), t => bTokens.push(t), p => bProgress.push({...p})))
     await until(() => clients[1]?.body, 'second generation starts')
     const bLine = sse({content: 'new '})
     clients[1].emit(bLine.slice(0, 19))
@@ -275,14 +276,13 @@ async function sideCallsOverlap() {
   await withTransport(async (engine, clients) => {
     engine.setThinking(true)
     const tokens = [], progress = [], sketchText = []
-    const generation = observe(engine.generate(request('program'), t => tokens.push(t), p => progress.push({...p})))
+    const generation = observe(engine.runCodeWorkflow(request('program'), t => tokens.push(t), p => progress.push({...p})))
     await until(() => clients[0]?.body, 'generation starts')
     const line = sse({content: 'program '})
     clients[0].emit(line.slice(0, 17))
     const sketch = observe(engine.extractSketch('system', 'sketch', text => sketchText.push(text)))
     const template = observe(engine.extractTemplateContent('system', 'template', 100))
     await until(() => clients.length === 3 && clients.every(c => c.body), 'side calls overlap generation')
-    assert.equal(await engine.extractUiNeeds('busy'), null, 'UI-needs retains its idle-only gate')
     assert.equal(clients.length, 3)
     assert.equal(clients[0].body.thinking.type, 'enabled')
     assert.equal(clients[1].body.thinking.type, 'disabled')
@@ -304,15 +304,11 @@ async function sideCallsOverlap() {
     assert.deepEqual(engine.getSideCalls().map(c => [c.purpose, c.inputTokens, c.ok]), [
       ['Text for the blocks', 2, true], ['Plan of needs', 3, true]
     ])
-    const uiNeeds = observe(engine.extractUiNeeds('idle'))
-    await until(() => clients[3]?.body, 'idle UI-needs starts')
-    clients[3].answer('["numeric value display"]')
-    assert.deepEqual((await promptly(uiNeeds, 'UI-needs')).value, ['numeric value display'])
   })
 }
 
 const operations = [
-  ['generate', (engine, owner, tokens, progress) => engine.generate(request('generate'), t => tokens.push(t), p => progress.push({...p}), owner)],
+  ['generate', (engine, owner, tokens, progress) => engine.runCodeWorkflow(request('generate'), t => tokens.push(t), p => progress.push({...p}), owner)],
   ['sketch', (engine, owner, tokens) => engine.extractSketch('system', 'sketch', t => tokens.push(t), false, owner)],
   ['template', (engine, owner) => engine.extractTemplateContent('system', 'template', 100, 'Text', false, owner)]
 ]
@@ -350,7 +346,7 @@ async function oldCancellationCannotStopNew() {
     const old = observe(engine.extractSketch('system', 'chat plan', t => oldText.push(t), false, oldOwner))
     await until(() => clients[0]?.body, 'old chat-side operation starts')
     clients[0].emit(sse({content: 'old'}))
-    const next = observe(engine.generate(request('Generate handoff'), t => newText.push(t), p => newProgress.push({...p}), newOwner))
+    const next = observe(engine.runCodeWorkflow(request('Generate handoff'), t => newText.push(t), p => newProgress.push({...p}), newOwner))
     await until(() => clients[1]?.body, 'new Generate operation starts')
     oldOwner.cancel()
     await cancelled(old, 'old chat-side operation')
@@ -378,7 +374,7 @@ async function scopedStop() {
     const owner = new OperationController(), other = new OperationController()
     const first = observe(engine.extractSketch('system', 'first', () => {}, false, owner))
     const second = observe(engine.extractTemplateContent('system', 'second', 100, 'Text', false, owner))
-    const third = observe(engine.generate(request('other'), () => {}, () => {}, other))
+    const third = observe(engine.runCodeWorkflow(request('other'), () => {}, () => {}, other))
     const unowned = observe(engine.extractTemplateContent('system', 'unowned', 100))
     await until(() => clients.length === 4 && clients.every(c => c.body), 'scoped operations start')
     engine.stop(new OperationController())
@@ -395,7 +391,7 @@ async function scopedStop() {
     await cancelled(unowned, 'unscoped stop unowned operation')
     assert.deepEqual(clients.map(c => c.destroyed), [1, 1, 1, 1])
     engine.stop()
-    const fresh = observe(engine.generate(request('fresh'), () => {}, () => {}, owner))
+    const fresh = observe(engine.runCodeWorkflow(request('fresh'), () => {}, () => {}, owner))
     await until(() => clients[4]?.body, 'stopped owner can start a fresh worker')
     clients[4].answer('fresh')
     assert.equal((await promptly(fresh, 'fresh worker')).value.text, 'fresh')
@@ -410,7 +406,7 @@ async function cancellationBeforeStart() {
       await cancelled(observe(start(engine, owner, [], [])), name + ' pre-cancelled owner')
     }
     const immediateOwner = new OperationController()
-    const immediate = observe(engine.generate(request('not started'), () => assert.fail('cancelled token'), () => assert.fail('cancelled progress'), immediateOwner))
+    const immediate = observe(engine.runCodeWorkflow(request('not started'), () => assert.fail('cancelled token'), () => assert.fail('cancelled progress'), immediateOwner))
     immediateOwner.cancel()
     await cancelled(immediate, 'cancelled before operation microtask')
     assert.equal(clients.length, 0, 'cancelled operations never create a transport')
@@ -422,7 +418,7 @@ async function cancellationInsideCallbacks() {
     await withTransport(async (engine, clients) => {
       const owner = new OperationController()
       const tokens = [], progress = []
-      const result = observe(engine.generate(request(phase), token => {
+      const result = observe(engine.runCodeWorkflow(request(phase), token => {
         tokens.push(token)
         if (phase === 'token') owner.cancel()
       }, p => {
@@ -458,8 +454,7 @@ async function discoveryBoundaries() {
   let sdkAnswer = () => Promise.resolve([])
   let intentAnswer = () => Promise.resolve([])
   await patched([
-    [sdkIndex, 'findSdkFunctionFromCache', () => { calls.push('sdk keywords'); return [] }],
-    [intentIndex, 'findIntentFunction', () => { calls.push('intent keywords'); return [] }],
+    [capabilities, 'searchReady', async () => { calls.push('ready') }],
     [sdkEmbedding, 'findSdkFunctionByEmbedding', (...args) => { calls.push('sdk embedding'); return sdkAnswer(...args) }],
     [intentEmbedding, 'findIntentFunctionByEmbedding', (...args) => { calls.push('intent embedding'); return intentAnswer(...args) }]
   ], async () => {
@@ -468,56 +463,148 @@ async function discoveryBoundaries() {
       resetToolLog()
       const owner = new OperationController()
       owner.cancel()
-      await cancelled(observe(discoveryToolResult(name, 'need', 1, false, owner)), name + ' entry boundary')
+      await cancelled(observe(discoveryToolResult(name, 'need', 1, owner)), name + ' entry boundary')
       assert.deepEqual(calls, [])
       assert.deepEqual(toolCalls(), [])
     }
-    for (const [name, boundary, rejects] of [
-      ['find_sdk_function', 'embedding', false],
-      ['find_intent_function', 'embedding', false],
-      ['find_intent_function', 'curated SDK', false],
-      ['find_intent_function', 'curated SDK', true]
+    for (const [name, rejects] of [
+      ['find_sdk_function', false],
+      ['find_sdk_function', true],
+      ['find_intent_function', false],
+      ['find_intent_function', true]
     ]) {
       calls.length = 0
       resetToolLog()
       const pending = deferred(), entered = deferred(), owner = new OperationController()
-      sdkAnswer = () => { entered.resolve(); return pending.promise }
-      intentAnswer = () => {
-        if (boundary === 'curated SDK') return Promise.resolve([])
-        entered.resolve()
-        return pending.promise
-      }
-      const result = observe(discoveryToolResult(name, 'need', 1, false, owner))
-      await promptly(entered.promise, name + ' reaches ' + boundary)
+      sdkAnswer = intentAnswer = () => { entered.resolve(); return pending.promise }
+      const result = observe(discoveryToolResult(name, 'need', 1, owner))
+      await promptly(entered.promise, name + ' reaches the embedding search')
       owner.cancel()
       const before = toolCalls()
       if (rejects) pending.reject(Error('late embedding failure'))
-      else pending.resolve(null)
-      await cancelled(result, name + ' after ' + boundary)
+      else pending.resolve([])
+      await cancelled(result, name + ' after the embedding search')
       assert.deepEqual(toolCalls(), before, 'cancelled discovery emits no late tool log')
-      assert.deepEqual(calls, boundary === 'curated SDK' ? ['intent keywords', 'intent embedding', 'sdk embedding'] :
-        name === 'find_sdk_function' ? ['sdk keywords', 'sdk embedding'] : ['intent keywords', 'intent embedding'], 'no fallback or downstream lookup after cancellation')
+      // Each tool searches its own kind only: no second search, and no other kind's lookup riding along.
+      assert.deepEqual(calls, ['ready', name === 'find_sdk_function' ? 'sdk embedding' : 'intent embedding'])
     }
     sdkAnswer = () => Promise.resolve([])
     intentAnswer = () => Promise.resolve([])
     for (const name of ['find_sdk_function', 'find_intent_function']) {
-      assert.deepEqual(JSON.parse(await discoveryToolResult(name, 'need')).results, [], 'uncancelled discovery still returns results')
+      const body = JSON.parse(await discoveryToolResult(name, 'need'))
+      assert.deepEqual(body.results, [], 'uncancelled discovery still returns results')
+      assert.deepEqual(Object.keys(body), ['results'], name + ' answers its own results only')
     }
   })
+}
+
+// A search that cannot answer tells the model why instead of taking the generation down, and the Metrics tab shows it.
+async function discoveryUnavailable() {
+  const reasons = [
+    ['the search model did not download, code 13', {ready: async () => { throw Error('the search model did not download, code 13') }}],
+    ['the search model could not embed the query', {search: async () => { throw Error('the search model could not embed the query') }}]
+  ]
+  for (const [reason, fail] of reasons) {
+    await patched([
+      [capabilities, 'searchReady', fail.ready || (async () => {})],
+      [sdkEmbedding, 'findSdkFunctionByEmbedding', fail.search || (async () => [])],
+      [intentEmbedding, 'findIntentFunctionByEmbedding', fail.search || (async () => [])]
+    ], async () => {
+      for (const name of ['find_sdk_function', 'find_intent_function']) {
+        resetToolLog()
+        resetServiceHealth()
+        const body = JSON.parse(await discoveryToolResult(name, 'need', 2))
+        assert.ok(body.error.includes(reason), name + ': the model is told why: ' + body.error)
+        assert.equal(body.results, undefined)
+        const [call] = toolCalls()
+        assert.equal(call.ok, false)
+        assert.ok(call.note.includes(reason), 'the tool call says why: ' + call.note)
+        const [note] = serviceNotes()
+        assert.equal(note.service, SERVICE_SEARCH)
+        assert.equal(note.failed, 1)
+        assert.equal(note.lastError, reason)
+      }
+      // Cancelled while it fails: still the cancellation, not an answer.
+      const owner = new OperationController()
+      const failing = fail.ready ? [capabilities, 'searchReady', async () => { owner.cancel(); throw Error(reason) }]
+        : [sdkEmbedding, 'findSdkFunctionByEmbedding', async () => { owner.cancel(); throw Error(reason) }]
+      await patched([failing], async () => {
+        await cancelled(observe(discoveryToolResult('find_sdk_function', 'need', 1, owner)), 'cancelled failing search')
+      })
+    })
+  }
+  // A registry the system refused: the intent tool says why without searching, the SDK tool still searches.
+  await patched([
+    [capabilities, 'searchReady', async () => {}],
+    [registry, 'registryFailure', () => 'error 202: not a system app'],
+    [sdkEmbedding, 'findSdkFunctionByEmbedding', async () => []],
+    [intentEmbedding, 'findIntentFunctionByEmbedding', async () => { throw Error('the intents were searched') }]
+  ], async () => {
+    resetToolLog()
+    const intents = JSON.parse(await discoveryToolResult('find_intent_function', 'need'))
+    assert.ok(intents.error.includes('the phone\'s intents could not be read: error 202: not a system app'), intents.error)
+    assert.deepEqual(JSON.parse(await discoveryToolResult('find_sdk_function', 'need')).results, [])
+    assert.deepEqual(toolCalls().map(c => c.ok), [false, true])
+  })
+  // A search that answers counts as answered.
+  await patched([
+    [capabilities, 'searchReady', async () => {}],
+    [intentEmbedding, 'findIntentFunctionByEmbedding', async () => []]
+  ], async () => {
+    resetServiceHealth()
+    await discoveryToolResult('find_intent_function', 'need')
+    assert.equal(serviceNotes()[0].answered, 1)
+  })
+}
+
+// Both searches give the cloud model 16 and the on-device model 8 (its context is small), with the same least similarity.
+async function intentLimitPerModel() {
+  const asked = []
+  const local = settings.useLocalModel
+  await patched([
+    [capabilities, 'searchReady', async () => {}],
+    [intentEmbedding, 'findIntentFunctionByEmbedding', async (_need, limit, minScore) => { asked.push(['intent', limit, minScore]); return [] }],
+    [sdkEmbedding, 'findSdkFunctionByEmbedding', async (_need, limit, _only, minScore) => { asked.push(['sdk', limit, minScore]); return [] }]
+  ], async () => {
+    try {
+      for (const onPhone of [false, true]) {
+        settings.useLocalModel = () => onPhone
+        await discoveryToolResult('find_intent_function', 'need')
+        await discoveryToolResult('find_sdk_function', 'need')
+      }
+    } finally {
+      settings.useLocalModel = local
+    }
+  })
+  const min = engineModule.exports.SEARCH_MIN_SCORE
+  assert(min > 0 && min < 1, 'a least similarity is set')
+  assert.deepEqual(asked, [['intent', 16, min], ['sdk', 16, min], ['intent', 8, min], ['sdk', 8, min]])
+}
+
+// Below the least similarity nothing is returned, above it at most the limit, best first.
+async function searchKeepsOnlyNearCandidates() {
+  const intents = [0.9, 0.7, 0.65, 0.5].map(score => new intentEmbedding.ScoredIntent({kind: 'raw', name: 's' + score}, score))
+  const names = list => list.map(e => e.name)
+  assert.deepEqual(names(intentEmbedding.nearestIntents(intents, 16, 0.64)), ['s0.9', 's0.7', 's0.65'])
+  assert.deepEqual(names(intentEmbedding.nearestIntents(intents, 2, 0.64)), ['s0.9', 's0.7'])
+  assert.deepEqual(intentEmbedding.nearestIntents(intents, 16, 0.95), [])
+  assert.equal(intentEmbedding.nearestIntents(intents, 16, Number.NEGATIVE_INFINITY).length, 4)
+  const sdk = [0.8, 0.66, 0.6].map(score => new sdkEmbedding.ScoredSdk({kit: 'K', module: 'm', name: 'f' + score}, score))
+  assert.deepEqual(names(sdkEmbedding.nearestSdk(sdk, 16, 0.64)), ['f0.8', 'f0.66'])
+  assert.deepEqual(sdkEmbedding.nearestSdk(sdk, 16, 0.9), [])
 }
 
 async function cancelledDiscoveryCannotResumeGeneration() {
   for (const name of ['find_sdk_function', 'find_intent_function']) {
     const pending = deferred(), entered = deferred()
     await patched([
-      [sdkIndex, 'findSdkFunctionFromCache', () => []],
-      [intentIndex, 'findIntentFunction', () => []],
+      [capabilities, 'searchReady', async () => {}],
       [sdkEmbedding, 'findSdkFunctionByEmbedding', () => { entered.resolve(); return pending.promise }],
       [intentEmbedding, 'findIntentFunctionByEmbedding', () => { entered.resolve(); return pending.promise }]
     ], async () => {
       await withTransport(async (engine, clients) => {
         const owner = new OperationController(), progress = [], tokens = []
-        const result = observe(engine.generate(request('discover'), t => tokens.push(t), p => progress.push({...p}), owner))
+        const result = observe(engine.runCodeWorkflow(request('discover'), t => tokens.push(t), p => progress.push({...p}), owner))
         await until(() => clients[0]?.body, 'discovery generation starts')
         clients[0].emit(sse({tool_calls: [{index: 0, id: 'lookup', function: {name, arguments: '{"need":"need"}'}}]}, 'tool_calls'))
         clients[0].finish()
@@ -527,7 +614,7 @@ async function cancelledDiscoveryCannotResumeGeneration() {
         assert.equal(engine.isGenerating(), false)
         const snapshot = progress.slice()
         resetToolLog()
-        pending.resolve(null)
+        pending.resolve([])
         await new Promise(resolve => setImmediate(resolve))
         assert.equal(clients.length, 1, 'late discovery cannot send another model round')
         assert.deepEqual(progress, snapshot, 'late discovery cannot publish progress')
@@ -539,10 +626,84 @@ async function cancelledDiscoveryCannotResumeGeneration() {
   }
 }
 
+async function typedWriterTurns() {
+  const {ConversationTurnResponse: CodeResponse} = loadVera('codewriter/routing/CodeRequestRouter');
+  const engine=new DeepSeekEngine(),requests=[],tokens=[]
+  const selected=async task=>{
+    requests.push(structuredClone(task))
+    const answer=new CodeResponse()
+    answer.text='return source only'
+    answer.finishReason='stop'
+    answer.metadata.inputTokens=7;answer.metadata.outputTokens=3
+    return answer
+  }
+  await patched([[globalThis,'__veraHttp',()=>assert.fail('Injected writer must not use default inference')]],async()=>{
+    const prepared=JSON.parse(JSON.stringify(engine.prepareCodeWorkflow(request('typed generation'))))
+    const result=await engine.resumeCodeWorkflow(prepared,t=>tokens.push(t),()=>{},undefined,selected)
+    assert.equal(requests.length,1)
+    assert.equal('kind' in requests[0],false)
+    assert.equal(requests[0].conversation.messages.at(-1).content,'typed generation')
+    assert.equal(result.inputTokens,7);assert.equal(result.outputTokens,3)
+    await engine.resumeCodeWorkflow(prepared,()=>{},()=>{},undefined,selected)
+    assert.deepEqual(requests[0],requests[1],'Legacy tool workflow JSON resumes must match until coder response')
+  })
+}
+
+async function inferenceServerContract() {
+  const {inferencePrompt: chatPrefix, InferenceOptions} = loadVera('codewriter/inference/InferenceServer')
+  const {createApplicationCodeRequestHandler} = loadVera('codewriter/CodeRequestHandlers')
+  const {SectionInitialRequest} = loadVera('codewriter/routing/CodeRequestRouter')
+  const {SectionWriterRequest} = loadVera('codewriter/routing/CodeRequestRouter')
+  const engine = new DeepSeekEngine(), owner = new OperationController(), seen = []
+  const server = engine.codeInferenceServer(owner)
+  const task = Object.assign(new SectionInitialRequest(4321, true), {
+    section: Object.assign(new SectionWriterRequest(), {language: 'language', prompt: 'task'})
+  })
+  await patched([[globalThis, '__veraHttp', () => {
+    let receive
+    return {
+      on(_event, listener) { receive = listener }, off() {}, destroy() {},
+      async requestInStream(_url, options) {
+        seen.push(JSON.parse(options.extraData))
+        const bytes = Buffer.from(sse({content: '```vera\nraw code\n```'}, 'length', {prompt_tokens: 11, completion_tokens: 5}))
+        receive(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+        return 200
+      }
+    }
+  }]], async () => {
+    const raw = await server.complete(chatPrefix('system', 'user'), new InferenceOptions(321))
+    assert.equal(raw.text, '```vera\nraw code\n```', 'HTTP server must not decode code')
+    assert.equal(raw.inputTokens, 11)
+    assert.equal(raw.outputTokens, 5)
+    assert.equal(raw.finishReason, 'length')
+    const decoded = await createApplicationCodeRequestHandler(server, owner)(task)
+    assert.equal(decoded.text, 'raw code', 'application pipeline retains historical source extraction')
+    assert.equal(seen.at(-1).max_tokens, 4321)
+    assert.equal(seen.at(-1).stream, true)
+    assert.equal(seen.at(-1).temperature, .2)
+  })
+  await patched([[globalThis, '__veraHttp', () => ({on() {}, off() {}, destroy() {},
+    async requestInStream() { throw Error('HTTP offline') }})]], async () => {
+    await assert.rejects(server.complete(chatPrefix('s', 'u'), new InferenceOptions(100)), /HTTP offline/)
+    assert.equal((await createApplicationCodeRequestHandler(server, owner)(task)).text, null, 'historical application failure policy stays in pipeline')
+  })
+  const waiting = deferred(), started = deferred(); let destroyed = 0
+  await patched([[globalThis, '__veraHttp', () => ({on() {}, off() {}, destroy() { destroyed++ },
+    async requestInStream() { started.resolve(); return waiting.promise }})]], async () => {
+    const pending = observe(server.complete(chatPrefix('s', 'u'), new InferenceOptions(100)))
+    await started.promise
+    owner.cancel()
+    await cancelled(pending, 'inference cancellation')
+    assert.equal(destroyed, 1)
+    waiting.resolve(200)
+  })
+}
+
 ;(async () => {
-  const tests = [cancellationContract, searchBudget, overlappingGenerations, sideCallsOverlap,
+  const tests = [inferenceServerContract,typedWriterTurns,cancellationContract, searchBudget, overlappingGenerations, sideCallsOverlap,
     cancellationDestroysTransport, oldCancellationCannotStopNew, scopedStop, cancellationBeforeStart,
-    cancellationInsideCallbacks, staleSideCalls, discoveryBoundaries, cancelledDiscoveryCannotResumeGeneration]
+    cancellationInsideCallbacks, staleSideCalls, discoveryBoundaries, discoveryUnavailable, intentLimitPerModel, searchKeepsOnlyNearCandidates,
+    cancelledDiscoveryCannotResumeGeneration]
   let failures = 0
   await patched([[settings, 'getApiKey', () => 'sk-test'], [settings, 'hasApiKey', () => true], [settings, 'hasExaKey', () => true]], async () => {
     for (const test of tests) {

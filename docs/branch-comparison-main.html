@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Branch Comparison — cortex/jev-local-hybrid vs origin/main</title>
+<style>
+  :root {
+    --ink: #1a1a2e; --grey: #5a5a6e; --light: #f5f6fa; --line: #e2e4ec;
+    --blue: #0b5ca8; --blue-bg: #eaf1fa; --green: #0e6e63; --green-bg: #e9f3f1;
+    --amber: #b46a00; --amber-bg: #fdf3e4; --red: #b3402a; --red-bg: #fbeeea;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', -apple-system, sans-serif; color: var(--ink); background: var(--light); line-height: 1.65; font-size: 15px; }
+  .page { max-width: 1000px; margin: 0 auto; padding: 40px 32px 80px; }
+  header { border-bottom: 3px solid var(--blue); padding-bottom: 20px; margin-bottom: 32px; }
+  header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
+  header .sub { color: var(--grey); margin-top: 6px; font-size: 14px; }
+  h2 { font-size: 20px; margin: 40px 0 14px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 26px 0 10px; color: var(--blue); }
+  p { margin: 10px 0; max-width: 78ch; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0 22px; font-size: 14px; background: #fff; }
+  th { background: var(--blue); color: #fff; text-align: left; padding: 8px 12px; font-weight: 600; font-size: 13px; }
+  td { padding: 7px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:nth-child(even) td { background: #fafbfd; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .callout { border-left: 4px solid var(--blue); background: var(--blue-bg); padding: 14px 18px; margin: 18px 0; border-radius: 0 6px 6px 0; }
+  .callout.green { border-color: var(--green); background: var(--green-bg); }
+  .callout.amber { border-color: var(--amber); background: var(--amber-bg); }
+  .callout.red { border-color: var(--red); background: var(--red-bg); }
+  .callout strong { display: block; margin-bottom: 4px; }
+  code { font-family: 'Cascadia Code', Consolas, monospace; font-size: 13px; background: #eef0f5; padding: 1px 5px; border-radius: 3px; }
+  pre { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 14px 18px; margin: 14px 0; overflow-x: auto; font-family: 'Cascadia Code', Consolas, monospace; font-size: 13px; line-height: 1.5; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 18px; }
+  .card h4 { font-size: 14px; color: var(--grey); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px; }
+  .card ul { padding-left: 18px; }
+  .card li { margin: 5px 0; font-size: 14px; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .tag.ours { background: var(--green-bg); color: var(--green); }
+  .tag.theirs { background: var(--blue-bg); color: var(--blue); }
+  .tag.both { background: var(--amber-bg); color: var(--amber); }
+  .tag.clean { background: var(--green-bg); color: var(--green); }
+  .tag.conflict { background: var(--red-bg); color: var(--red); }
+  .toc { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 24px; margin: 0 0 24px; }
+  .toc a { color: var(--blue); text-decoration: none; font-size: 14px; }
+  .toc a:hover { text-decoration: underline; }
+  .toc ol { padding-left: 20px; }
+  .toc li { margin: 4px 0; }
+  .verdict { font-size: 17px; font-weight: 600; color: var(--ink); }
+  .small { color: var(--grey); font-size: 13px; }
+  footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--grey); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <h1>Branch Comparison — <code style="background:none;font-size:22px">cortex/jev-local-hybrid</code> vs <code style="background:none;font-size:22px">origin/main</code></h1>
+  <div class="sub">The detailed analysis of the divergence, the common parts, and the merge surface &middot; 2026-12-21</div>
+</header>
+
+<div class="toc">
+<strong>Contents</strong>
+<ol>
+  <li><a href="#summary">Executive summary</a></li>
+  <li><a href="#divergence">The divergence at a glance</a></li>
+  <li><a href="#common">The common part — what both branches share</a></li>
+  <li><a href="#main">What main built (the 71 commits)</a></li>
+  <li><a href="#ours">What our branch built (the 156 commits)</a></li>
+  <li><a href="#overlap">The overlap — the 17 files both changed</a></li>
+  <li><a href="#merge">The merge surface (measured by dry-run)</a></li>
+  <li><a href="#integration">The integration plan</a></li>
+  <li><a href="#strategic">The strategic picture</a></li>
+</ol>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="summary">1. Executive summary</h2>
+
+<div class="callout green">
+<strong>The one-line finding</strong>
+The two branches built <em>complementary halves of the same pipeline</em>. Main's work is the on-phone <strong>code writer</strong> (VERA v4, Qwen3.5-2B running via llama.cpp on the CPU); ours is the on-phone <strong>decision model</strong> (the fine-tuned Laya running on the NPU). They barely overlap: <strong>17 files changed by both, 8 real conflicts (18 hunks)</strong> — a tractable merge whose result would give the phone both halves: its own code writer <em>and</em> the 0.69&thinsp;s decision tier.
+</div>
+
+<p>The divergence point is <code>184bb0c</code> — PR&nbsp;#63, <em>the local-Jev integration</em>, merged 2026-11-26. That commit integrated the first version of the Laya decision engine into main's generation pipeline. Since then the two branches went in different directions:</p>
+
+<div class="grid2">
+  <div class="card">
+    <h4>origin/main <span class="tag theirs">theirs</span></h4>
+    <ul>
+      <li><strong>VERA v2&rarr;v4</strong> — Qwen3.5-2B fine-tuned to write the program <em>code</em> on the phone</li>
+      <li>Phone functions: the embeddings-only intent/SDK search</li>
+      <li>AppState persistence &amp; VM safety (Stage 1B)</li>
+      <li>Widget snapshot pipeline (Stage 1C)</li>
+      <li>Dead-code cleanup, settings reorder</li>
+    </ul>
+    <p class="small" style="margin-top:10px">71 commits &middot; 415 files &middot; +71,007/&minus;13,442</p>
+  </div>
+  <div class="card">
+    <h4>cortex/jev-local-hybrid <span class="tag ours">ours</span></h4>
+    <ul>
+      <li><strong>The calibrated Laya</strong> — the decision tier in production (the fine-tuning campaign, the risk-tiered serving)</li>
+      <li><strong>The NPU path</strong> — the HiAI graphs, the boundary discovery, the double-head fix: 0.69&thinsp;s on the Mate 90</li>
+      <li>The distillation (&minus;41%), the memory optimizations (&minus;451&thinsp;MB disk)</li>
+      <li>The token A/B campaigns, the four decks, the measurement infrastructure and the data-integrity law</li>
+    </ul>
+    <p class="small" style="margin-top:10px">156 commits &middot; 222 files &middot; +64,277/&minus;152</p>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="divergence">2. The divergence at a glance</h2>
+
+<table>
+<tr><th></th><th>merge-base (PR&nbsp;#63)</th><th>origin/main</th><th>cortex/jev-local-hybrid</th></tr>
+<tr><td><strong>tip</strong></td><td><code>184bb0c</code> (2026-11-26)</td><td><code>6daac91</code> — PR&nbsp;#75 (2026-12-18)</td><td><code>7400552</code> (2026-12-21)</td></tr>
+<tr><td><strong>commits since base</strong></td><td>—</td><td class="num">71</td><td class="num">156</td></tr>
+<tr><td><strong>files changed</strong></td><td>—</td><td class="num">415</td><td class="num">222</td></tr>
+<tr><td><strong>insertions</strong></td><td>—</td><td class="num">+71,007</td><td class="num">+64,277</td></tr>
+<tr><td><strong>deletions</strong></td><td>—</td><td class="num">&minus;13,442</td><td class="num">&minus;152</td></tr>
+<tr><td><strong>merged PRs</strong></td><td>—</td><td>#68, #70, #72, #73, #74, #75, #76, #77, #78</td><td>— (single long-running branch)</td></tr>
+</table>
+
+<p class="small">Note the shape difference: main's deletions (&minus;13,442) reflect the dead-code cleanup (the legacy Qwen2.5+GBNF mode and the Server mode were removed); ours is almost purely additive (&minus;152 — the engine and the docs only grew).</p>
+
+<h3>Main's merged PRs since the divergence</h3>
+<table>
+<tr><th>PR</th><th>title</th><th>what it is</th></tr>
+<tr><td>#68</td><td>add-state-manager</td><td>AppState persistence &amp; VM safety: StateIo, LOST recovery, transactions</td></tr>
+<tr><td>#70</td><td>local-qwen</td><td>the on-device model v2 (Qwen, behind <code>--ps localModel 1</code>), the local-live viewer</td></tr>
+<tr><td>#72</td><td>codewriter_specialization</td><td>the codewriter routing/pipelines/inference separated from the app operations</td></tr>
+<tr><td>#73</td><td>search-embeddings-only</td><td>phone function search: embeddings only, find_sdk/find_intent strictly apart</td></tr>
+<tr><td>#74</td><td>intent-catalog-cleanup</td><td>the hand-checked intent catalogue, the parameter passing</td></tr>
+<tr><td>#75</td><td>search-relevance</td><td>the similarity threshold, the form-only system for the local model, VERA v4</td></tr>
+<tr><td>#76</td><td>widget-state-manager</td><td>Stage 1C: the widget snapshot pipeline, the frame builder, background refresh</td></tr>
+<tr><td>#77</td><td>dead-code-cleanup</td><td>removed the legacy on-phone mode (Qwen2.5-Coder-3B+GBNF), the Server mode, unused code</td></tr>
+<tr><td>#78</td><td>local-paths-cleanup</td><td>Settings reorganized in the order a screen is made (Plan, Blocks, Writer)</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="common">3. The common part — what both branches share</h2>
+
+<p>Everything below is from the merge-base and <strong>untouched (or barely touched) by the divergence</strong> — it merges cleanly by construction:</p>
+
+<table>
+<tr><th>the shared layer</th><th>what it is</th><th>main's changes since base</th><th>ours</th></tr>
+<tr><td><code>native/local-jev/src/</code></td><td>the Laya Rust engine: laya.rs, laya_backbone.rs, lib.rs, the candle vendor tree</td><td><strong>NONE</strong> (a README tweak only)</td><td>+1,672 lines (npu.rs, the head-skip, the profiling)</td></tr>
+<tr><td>the agent architecture</td><td>VeraAgent, NeedsChoose, NeedsPlan, AgentHost, AgentAppHost — the needs-plan flow</td><td>extended (fillBlocks, the codewriter seams)</td><td>extended (our local-decision injection)</td></tr>
+<tr><td>the selector plumbing</td><td>LocalJev.ets, JevProxy.ets, SelectorMetrics, the launch-parameter system</td><td>evolved (the cloud-proxy refinement)</td><td>evolved (the local-decision backend)</td></tr>
+<tr><td>the build</td><td><code>VERA_LOCAL_JEV_ARCHIVE</code> in CMakeLists — the Rust engine linked into the HAP</td><td>unchanged</td><td>the hiai graph paths</td></tr>
+<tr><td>the infrastructure</td><td>usb-net, the NAPI glue (napi_local_jev.cpp), the traps, the harness</td><td>the harness grew (the codewriter checks)</td><td>the harness grew (the selector checks)</td></tr>
+</table>
+
+<div class="callout">
+<strong>The crucial fact for the merge</strong>
+Main never touched <code>native/local-jev/src/</code> — the entire Rust engine (the NPU path, the head-skip fix, the memory optimizations, the profiling) <strong>merges clean</strong>. The conflicts live only in the ArkTS plumbing, where both sides evolved the same wiring.
+</div>
+
+<h3>The one architectural seam both use</h3>
+
+<p>Both branches inject the decision function at exactly the same place — this is the integration point where the two halves would meet:</p>
+
+<pre>AgentAppHost.ets
+  host.askJev = (body) =&gt; askJev(body, settings.getSelectorKey(), operation)
+                                                            │
+                        VeraCompose.ets: askJev() ──────────┘
+                            main:  return askSelector(body, apiKey, ...)     ← the plain transport
+                            ours:  if (settings.useJevLocal())
+                                     return askJevViaLocal(...)             ← the hybrid: the calibrated
+                                        ...                                    Laya + the NPU + the cloud
+                                        return askJevCloud(...)                 fallback for the declines</pre>
+
+<p>Main's <code>askJev</code> routes to <code>askSelector</code> — the shared transport that picks TypeSafe / the cloud proxy / the uncalibrated <code>local-experimental</code> path. Ours routes through the hybrid local path (the manifest-calibrated Laya with the NPU serving, the declined questions falling back to the cloud). Both still call the same <code>askJev</code> from the same <code>AgentAppHost</code>; the difference is what happens inside that one function.</p>
+
+<!-- ============================================================ -->
+<h2 id="main">4. What main built (the 71 commits)</h2>
+
+<h3>The on-device code writer (VERA v2&rarr;v4)</h3>
+<p>The centerpiece. A Qwen3.5 model (0.8B&rarr;2B, fully fine-tuned on the vera-tuning data) that <strong>writes the actual program code on the phone</strong>, run by llama.cpp on the CPU:</p>
+<ul>
+<li>Described by <code>rawfile/local-model.json</code> (name, template, files with URL/bytes/SHA-256) — a new model is a change of that one file</li>
+<li>1.27&thinsp;GB, downloaded once into <code>{filesDir}/models</code>, hash-checked</li>
+<li>Enabled with <code>--ps localModel 1</code> or the Settings switch; answers every request on the phone (the cloud key is not needed while it is on)</li>
+<li>The writer/refine/repair adapters; three in four of Qwen's layers are recurrent, so a shared prompt prefix is kept up to a checkpoint of their state</li>
+<li>The old modes were <strong>removed</strong>: the legacy Qwen2.5-Coder-3B with the GBNF grammar, and the Server mode — Generate's mode selector simplified accordingly</li>
+</ul>
+
+<h3>Phone functions (the intent/SDK search)</h3>
+<ul>
+<li>Embeddings-only search (llama.cpp): <code>find_intent_function</code> and <code>find_sdk_function</code> strictly apart; no keyword fallback (a build without llama.cpp cannot search and says so)</li>
+<li>The hand-checked intent catalogue; a row's fixed parameters sent with the call; the similarity threshold and the relevance rules (PR&nbsp;#75)</li>
+</ul>
+
+<h3>AppState persistence &amp; VM safety (Stage 1B, PR&nbsp;#68)</h3>
+<ul>
+<li>StateIo storage engine, state format 2, the task pool and ProjectStore migration</li>
+<li>LOST recovery and replacement race control; AppActor transaction integration; lifecycle validation, the form boundary</li>
+</ul>
+
+<h3>The widget snapshot pipeline (Stage 1C, PR&nbsp;#76)</h3>
+<ul>
+<li>The shared WidgetFrameBuilder, WidgetSnapshotStore, WidgetStateReader</li>
+<li>The form fallback; CardRefresh: the main-process push and the FormBindings; background execution via WidgetActionPort and a headless AppActor</li>
+</ul>
+
+<h3>The cleanup and the settings (PRs #77, #78)</h3>
+<ul>
+<li>Removed: VeraPrograms.ets, the UI-needs step, the section pick, functions/imports nothing calls, the two host checks CLAUDE.md listed</li>
+<li>Settings reorganized in the order a screen is made (Plan, Blocks, Writer); the model pickers</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="ours">5. What our branch built (the 156 commits)</h2>
+
+<h3>The decision tier — the Laya model in production</h3>
+<ul>
+<li>The fine-tuning campaign: the head &rarr; 4-layer &rarr; 8-layer progression, the 1,093-pair optimum, the clean-test-set method, the per-type thresholds, the risk-tiered manifest — the local Jev answers 19/19 on the tip body, 80% of decisions on-device, the selection tokens &minus;72%</li>
+<li>The calibration harness (bundle-refit, the fixture serving checks), the moment/list/does/show tier expansions</li>
+</ul>
+
+<h3>The NPU path (36 commits)</h3>
+<ul>
+<li>The HiAI graph generator (hiai-gen.py) and the engine's NPU serving (npu.rs) — the batched graphs, the compiled-cache lifecycle</li>
+<li>The three measurement traps found and fixed: the stale <code>.compiled</code> cache (which faked the 27&thinsp;s baseline and two wrong NPU verdicts), the fast-mode boundary (below ~1,800 ops the runtime's aggressive optimization corrupts the numerics), the double-head bug (the engine re-ran the candle head on the full graph's already-headed output)</li>
+<li>The result on the Mate 90: <strong>the Jev call at 0.69&thinsp;s — 4.8&times; the cloud, 21&times; the Mate 80's NPU</strong>, the answers identical to the CPU</li>
+</ul>
+
+<h3>The optimization campaigns (45 commits)</h3>
+<ul>
+<li>The distillation: the 12-layer student, &minus;41% (n=3), deployed</li>
+<li>The closed levers, each measured: the prefix-state (quality), the fused kernel (neutral), the early-exit, the batch-16, the temperature, the decision cache, the F16 on the 80</li>
+<li>The memory: the QEmbedTable, the zero-copy weights, the &minus;50% RAM; on the 90 the .pb deletion (&minus;302&thinsp;MB device) and the F16 package (&minus;149&thinsp;MB), with the RAM honestly unchanged</li>
+<li>The Mate 90 campaign: the CPU 13.1&thinsp;s, the NPU 2.5&rarr;0.69&thinsp;s, the cloud 3.3&thinsp;s — the local beats the cloud on the call for the first time</li>
+</ul>
+
+<h3>The measurement infrastructure and the materials (29 commits)</h3>
+<ul>
+<li>The run log (stageCalls, the per-stage tokens), the A/B harness, the data-consistency sweep + the Stop hook, the data-integrity law in CLAUDE.md</li>
+<li>The four decks (EN + native Chinese, full + concise), the host-eval measurement log, the honest-attribution discipline (every claim traced to its measurement, every stale number hunted by the sweep)</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="overlap">6. The overlap — the 17 files both changed</h2>
+
+<p>Only 17 files were touched by both branches. Of those, 9 auto-merge (the changes landed in different regions — CLAUDE.md, VeraCompose.ets, SettingsStore.ets, VeraRunLog.ets, VeraComposition.ets, docs/agent.md, CMakeLists.txt and 2 harness checks). The other 8 produce the real conflicts:</p>
+
+<table>
+<tr><th>file</th><th>ours (diff lines)</th><th>main (diff lines)</th><th>what each side did</th></tr>
+<tr><td><code>pages/GeneratePage.ets</code></td><td class="num">140</td><td class="num">2,015</td><td>ours: the stage metrics, the jevLocal flags &middot; theirs: the codewriter integration, the mode removals (the file rewritten)</td></tr>
+<tr><td><code>pages/SettingsPage.ets</code></td><td class="num">—</td><td class="num">714</td><td>theirs: the model-settings reorder &middot; ours: the local-Jev toggles</td></tr>
+<tr><td><code>entryability/EntryAbility.ets</code></td><td class="num">275</td><td class="num">459</td><td>ours: the NPU release on background, the launch params &middot; theirs: the VM-safety benchmark, the local-model launch</td></tr>
+<tr><td><code>vera/VeraSelector.ets</code></td><td class="num">25</td><td class="num">13</td><td><strong>the integration seam</strong>: ours the cloudOnly hybrid routing &middot; theirs the simplified backend pick + the <code>getCloudModel</code> rename</td></tr>
+<tr><td><code>components/LaunchTrust.ets</code></td><td class="num">small</td><td class="num">small</td><td>both extended the trusted-launch keys</td></tr>
+<tr><td><code>docs/local-selector-integration.md</code></td><td class="num">small</td><td class="num">small</td><td>both documented their side of the selector</td></tr>
+<tr><td><code>tools/.../caller-snapshot-check.js</code></td><td class="num">small</td><td class="num">small</td><td>the loader mock</td></tr>
+<tr><td><code>tools/.../visual-check.js</code></td><td class="num">small</td><td class="num">small</td><td>the field-host mock</td></tr>
+</table>
+
+<p class="small">The diff-line counts are since the merge-base, not the conflict size — the dry-run measured the actual merge below.</p>
+
+<!-- ============================================================ -->
+<h2 id="merge">7. The merge surface (measured by dry-run)</h2>
+
+<p>A real merge dry-run (<code>git merge --no-commit origin/main</code> on a temp branch, then aborted) measured the actual conflicts:</p>
+
+<table>
+<tr><th>the conflicted file</th><th class="num">conflict hunks</th><th>file size</th></tr>
+<tr><td><code>pages/SettingsPage.ets</code></td><td class="num">8</td><td class="num">714 lines</td></tr>
+<tr><td><code>entryability/EntryAbility.ets</code></td><td class="num">3</td><td class="num">1,224 lines</td></tr>
+<tr><td><code>pages/GeneratePage.ets</code></td><td class="num">2</td><td class="num">4,220 lines</td></tr>
+<tr><td><code>docs/local-selector-integration.md</code></td><td class="num">1</td><td class="num">297 lines</td></tr>
+<tr><td><code>components/LaunchTrust.ets</code></td><td class="num">1</td><td class="num">102 lines</td></tr>
+<tr><td><code>vera/VeraSelector.ets</code></td><td class="num">1</td><td class="num">96 lines</td></tr>
+<tr><td><code>tools/.../caller-snapshot-check.js</code></td><td class="num">1</td><td class="num">312 lines</td></tr>
+<tr><td><code>tools/.../visual-check.js</code></td><td class="num">1</td><td class="num">2,407 lines</td></tr>
+<tr><td><strong>total</strong></td><td class="num"><strong>18 hunks in 8 files</strong></td><td></td></tr>
+</table>
+
+<p>Everything else — CLAUDE.md (both appended different sections at the end), VeraCompose.ets (their formula-naming work and our local-decision block in different regions), SettingsStore.ets, and all 400+ new files each side added — merges clean.</p>
+
+<h3>The one conflict that is a design decision, not a mechanical fix</h3>
+
+<p><code>VeraSelector.ets</code> is the seam. The conflict hunk:</p>
+
+<pre>&lt;&lt;&lt;&lt;&lt;&lt;&lt; ours (the hybrid routing)
+  // The hybrid decision route sends the questions its on-device model declines
+  // to the cloud even when the selector itself is configured local: one local
+  // model must not silently stand in for the other.
+  let backend = !cloudOnly &amp;&amp; settings.useLocalSelector() ? 'local-experimental' :
+    (settings.useJevProxy() ? 'llm' : 'typesafe')
+  let call = beginSelectorCall(backend, backend === 'llm' ? settings.getModel() :
+=======
+  let backend = settings.useLocalSelector() ? 'local-experimental' : (settings.useJevProxy() ? 'llm' : 'typesafe')
+  let call = beginSelectorCall(backend, backend === 'llm' ? settings.getCloudModel() :
+&gt;&gt;&gt;&gt;&gt;&gt;&gt; theirs (the simplified pick)</pre>
+
+<p>Ours subsumes theirs (the <code>cloudOnly</code> escape is an addition, not a removal; the <code>getModel&rarr;getCloudModel</code> rename is mechanical). The resolution: take our routing, apply their rename.</p>
+
+<!-- ============================================================ -->
+<h2 id="integration">8. The integration plan</h2>
+
+<div class="callout amber">
+<strong>The steps, in order (estimated: a focused day)</strong>
+<ol style="margin:8px 0 0 20px">
+<li><strong>Resolve the 8 files.</strong> Mostly keep-both: their codewriter/settings content + our stage metrics/flags. The VeraSelector hunk: take our hybrid routing, apply their <code>getCloudModel</code> rename.</li>
+<li><strong>Rebase our GeneratePage instrumentation onto their flow.</strong> The stage recording (runStageCalls, the reset sites) applies to their new mode structure; our jevLocal flag handling moves into their settings order.</li>
+<li><strong>The rename pass:</strong> <code>getModel()&rarr;getCloudModel()</code> where their settings split the writer-model from the cloud model (ours only ever had one).</li>
+<li><strong>The two on-device models coexist:</strong> Qwen (the writer, 1.27&thinsp;GB, llama.cpp, CPU) + Laya (the decisions, 323&thinsp;MB, the NPU). The flags are independent — <code>--ps localModel 1 --ps jevLocal 1</code> would give the phone both halves. Verify no llama.cpp/NPU resource contention (both use the CPU heavily; the NPU path's polling adds ~2.2 cores during its 0.69&thinsp;s call).</li>
+<li><strong>The verification:</strong> the harness checks from both sides (theirs: the codewriter benchmarks; ours: the selector checks, the sweep, the audit) — run the full set after the merge.</li>
+</ol>
+</div>
+
+<h3>What the merged app would gain</h3>
+<table>
+<tr><th>the tier</th><th>main's state today</th><th>after the merge</th></tr>
+<tr><td>the code writing</td><td>the phone (VERA v4, Qwen3.5-2B, llama.cpp)</td><td>unchanged — ours didn't touch the writer</td></tr>
+<tr><td>the decisions (Jev)</td><td>cloud (TypeSafe / the proxy) or the <em>uncalibrated</em> local-experimental</td><td><strong>the calibrated Laya on the NPU (0.69&thinsp;s), the hybrid cloud fallback</strong> — our entire campaign</td></tr>
+<tr><td>the tokens</td><td>the cloud Jev's full cost</td><td>the selection &minus;72% (our campaign's measured result)</td></tr>
+<tr><td>the offline story</td><td>the code on the phone, the decisions in the cloud</td><td>both on the phone — the full offline generation</td></tr>
+<tr><td>the measurement</td><td>their RunStages (the who-did-what breakdown)</td><td>ours adds the stage tokens, the sweep, the integrity law</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="strategic">9. The strategic picture</h2>
+
+<div class="callout">
+<strong>The deepest finding</strong>
+The branches did not compete — they never worked on the same function. Main's commits say <em>"the phone writes"</em>; ours say <em>"the phone decides"</em>. The merge is not a reconciliation of rival designs but a composition of two halves that were designed to plug into the same seam (<code>AgentAppHost &rarr; askJev</code>). The 18 conflict hunks are the plumbing both sides evolved around that seam, not a design clash.
+</div>
+
+<h3>The risks the merge would need to manage</h3>
+<ul>
+<li><strong>The combined footprint:</strong> Qwen 1.27&thinsp;GB (downloaded) + the F16 graph 171&thinsp;MB (in the HAP) + the .compiled 308&thinsp;MB + the Laya 323&thinsp;MB (embedded in the .so) — a heavy app; worth measuring both models active together.</li>
+<li><strong>The mode matrix:</strong> main's <code>localModel</code> (the writer) &times; our <code>jevLocal</code> (the decisions) — four combinations, each needs a smoke test. The both-local combination is the fully-offline generation (the first time that exists).</li>
+<li><strong>The measurement discipline:</strong> main's flow removed stages we instrumented; our stage recording needs re-verification against their RunStages (which is richer than the base's — both describe who did what, ours adds the tokens).</li>
+<li><strong>The run-log contract:</strong> our A/B tooling reads the run log's shape; their GeneratePage may record differently. The RunLogRecord/VeraRunLog.ets changes auto-merge, but the semantics need a check.</li>
+</ul>
+
+<h3>The honest bottom line</h3>
+<p class="verdict">The merge is worth doing and cheap: 18 hunks, a day of work, and the phone gains its own decision tier — the 0.69&thinsp;s NPU path with the answers identical to the CPU — beside its own code writer. The full offline generation, the &minus;72% selection tokens, and the measurement discipline come with it.</p>
+
+<footer>
+Generated from the git history on 2026-12-21 &middot; merge-base <code>184bb0c</code> &middot; main <code>6daac91</code> &middot; ours <code>7400552</code> &middot; the conflict numbers measured by a merge dry-run, not estimated &middot; not committed (a working document)
+</footer>
+
+</div>
+</body>
+</html>

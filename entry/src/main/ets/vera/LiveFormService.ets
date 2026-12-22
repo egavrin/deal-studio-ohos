@@ -1,160 +1,244 @@
 import { formBindingData } from '@kit.FormKit'
-import { store } from './ProjectStore'
-import { formBindings, refreshLedger } from './FormBindings'
-import { LiveFrame, WidgetSession, SourceRequest, compactFrame } from './VeraLiveWidget'
+import { common, contextConstant } from '@kit.AbilityKit'
+import { util } from '@kit.ArkTS'
+import { systemDateTime } from '@kit.BasicServicesKit'
+import { hilog } from '@kit.PerformanceAnalysisKit'
+import { WidgetSnapshotReader } from '../runtime/WidgetSnapshotStore'
+import { buildWidgetFrame, prepareWidgetFrame, createWidgetFrameBudget, placeholderFrame, removedAppFrame,
+  clockWidgetFrame, isClockWidgetError, WidgetFrameProgram, WidgetFrameError, LIVE_MAX_JSON } from '../runtime/WidgetFrameBuilder'
+import { stateDigestOf } from '../runtime/WidgetFrameDigest'
+import { cardJsonBytes } from '../widget/CardModel'
+import { compactWidgetDelivery } from '../widget/WidgetAction'
+import { store, STATE_MAX_BYTES } from './ProjectStore'
+import { formBindings } from './FormBindings'
+import { FormProjectStateReader, ProjectCommittedReadOnlyPort } from './ProjectStateMigration'
+import { StateIo, LoadResult } from '../runtime/StateIo'
+import { statePayloadBytes } from '../runtime/StateFileFormat'
+import type { LiveFrame } from './VeraLiveWidget'
 import { veraStateStamp } from './VeraStateStamp'
-import { sourceFetch } from './VeraSource'
+import { StateLifecycleDiag } from '../runtime/trace/StageTrace'
 
-export function liveFrame(projectId: string, dimension: number = 2): LiveFrame {
-  let fallback = new LiveFrame()
+class FormCommittedStateIo implements ProjectCommittedReadOnlyPort {
+  private io: StateIo
+
+  constructor(root: string) {
+    this.io = new StateIo(root, { directoryFsync: 'REQUIRED' })
+  }
+
+  readCommittedReadOnly(appId: string, expectedStamp: string): LoadResult {
+    const operation = StateLifecycleDiag.operation()
+    const started = StateLifecycleDiag.now()
+    StateLifecycleDiag.emit('FORM', 'READ_BEGIN', operation)
+    try {
+      const result = this.io.readCommittedReadOnly(appId, expectedStamp)
+      StateLifecycleDiag.emit('FORM', 'READ_END', operation, result.kind, StateLifecycleDiag.elapsed(started),
+        undefined, result.matchingStamp)
+      return result
+    } catch (error) {
+      StateLifecycleDiag.emit('FORM', 'READ_END', operation, 'REJECTED', StateLifecycleDiag.elapsed(started))
+      throw error as Error
+    }
+  }
+}
+
+export const FORM_RENDER_BUDGET_MS: number = 2000
+let snapshotReader: WidgetSnapshotReader | null = null
+let snapshotContext: common.Context | null = null
+
+export function formRenderNow(): number {
+  return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP)
+}
+
+export function withinFormRenderBudget(started: number, now: number = formRenderNow()): boolean {
+  return Number.isFinite(started) && Number.isFinite(now) && now >= started && now - started < FORM_RENDER_BUDGET_MS
+}
+
+export function initFormSnapshotReader(context: common.Context): void {
+  if (snapshotReader !== null) { return }
+  let stage = 'context'
+  try {
+    let dedicated = context.createModuleContext('entry')
+    if (dedicated === context) { throw new Error('EL1 cache requires a dedicated context') }
+    dedicated.area = contextConstant.AreaMode.EL1
+    snapshotContext = dedicated
+    stage = 'reader'
+    snapshotReader = new WidgetSnapshotReader(snapshotContext.cacheDir)
+  } catch (_error) {
+    snapshotReader = null
+    snapshotContext = null
+    try {
+      hilog.warn(0, 'VERA-FORM', '%{public}s', JSON.stringify({
+        event: 'CACHE_READER_INIT_FAILED', stage: stage,
+        code: stage === 'context' ? 'EL1_CONTEXT_UNAVAILABLE' : 'SNAPSHOT_READER_UNAVAILABLE'
+      }))
+    } catch (_diagnosticError) {}
+  }
+}
+
+function bindingForFrame(frame: LiveFrame, formId: string): formBindingData.FormBindingData {
+  let compact = compactWidgetDelivery(frame, formId, util.generateRandomUUID(),
+    frame.sourceVersion !== undefined ? util.generateRandomUUID() : '')
+  if (cardJsonBytes(JSON.stringify(compact)) > LIVE_MAX_JSON) { throw new WidgetFrameError('CARD_LIMIT') }
+  return formBindingData.createFormBindingData(compact)
+}
+
+export function unboundLiveBinding(formId: string, dimension: number = 2): formBindingData.FormBindingData {
+  let frame = placeholderFrame(dimension, '')
+  frame.status = 'Tap to choose an app'
+  return bindingForFrame(frame, formId)
+}
+
+class FormRefreshSource {
+  projectId: string
+  projectExists: boolean = false
+  versionId: string = ''
+
+  constructor(projectId: string) { this.projectId = projectId }
+
+  current(): boolean {
+    if (this.projectId.length === 0) { return true }
+    let exists = store.getProject(this.projectId) !== null
+    if (exists !== this.projectExists) { return false }
+    if (!exists) { return true }
+    let latest = store.getLatestVersion(this.projectId)
+    return (latest === null ? '' : latest.id) === this.versionId
+  }
+}
+
+function strictFormBinding(projectId: string, formId: string, update: boolean,
+    started: number, source: FormRefreshSource | null = null): formBindingData.FormBindingData | null {
+  let dimension: number
+  try { dimension = formId.length > 0 ? formBindings.dimensionFor(formId) : 2 }
+  catch (_error) {
+    console.warn('VERA-FORM dimension unavailable')
+    return update ? null : unboundLiveBinding(formId)
+  }
+  let fallback = placeholderFrame(dimension, '')
   fallback.projectId = projectId
-  fallback.dimension = dimension
-  if (projectId.length === 0) { fallback.status = 'Tap to choose an app'; return fallback }
-  let project = store.getProject(projectId)
-  if (project === null) {
-    fallback.title = 'App removed'
-    fallback.projectId = ''
-    return fallback
+  let appId = ''
+  let cached: LiveFrame | null = null
+  let cacheRead = false
+  let last = started
+  let remaining = (): number => {
+    let now = formRenderNow()
+    if (!Number.isFinite(now) || now < last || !Number.isFinite(started)) { throw new WidgetFrameError('OVERRUN') }
+    last = now
+    let left = FORM_RENDER_BUDGET_MS - (now - started)
+    if (left <= 0) { throw new WidgetFrameError('OVERRUN') }
+    return left
   }
-  fallback.title = project.name
-  fallback.icon = project.icon
-  let version = store.getLatestVersion(projectId)
-  if (version === null || version.vbc2.length === 0) { fallback.status = 'Open project'; return fallback }
-  try {
-    let saved = store.loadState(projectId, version.id, veraStateStamp(version.vbc2))
-    let session = new WidgetSession(version.vbc2, version.id, saved)
-    let frame = session.frame(projectId, project.name, project.icon, dimension)
-    // A clock-dependent init must not generate a different state/token on the first tap.
-    if (frame.live && saved.length === 0) {
-      store.saveState(projectId, version.id, veraStateStamp(version.vbc2), session.encodedState())
+  let readCache = (): LiveFrame | null => {
+    if (!cacheRead) {
+      cacheRead = true
+      if (snapshotReader !== null && appId.length > 0) {
+        cached = snapshotReader.read(appId, dimension)?.frame || null
+      }
     }
-    return frame
-  } catch (e) {
-    fallback.status = (e as Error).message
-    console.error('VERA-FORM render: ' + fallback.status)
-    return fallback
+    return cached
   }
-}
-
-/**
- * The program's live source call, if it asked for one, answered -- on the state saved by the time the answer arrives. The fetch
- * takes up to several seconds, and the app may save its state meanwhile (a tap in the app): then the app's state is kept and
- * the answer is handed to it, instead of the card's copy, loaded before the fetch, overwriting it. One call at most: the card's
- * update has about ten seconds, and a single GET (VeraSource.ets) fits in it.
- */
-async function answerSource(session: WidgetSession, requests: SourceRequest[], loaded: string, projectId: string,
-    versionId: string, vbc2: string, fetchSource: (params: Map<string, string>) => Promise<string>): Promise<WidgetSession> {
-  if (requests.length === 0) { return session }
-  let text = await fetchSource(requests[0].params)
-  let now = store.loadState(projectId, versionId, veraStateStamp(vbc2))
-  let target = now === loaded ? session : new WidgetSession(vbc2, versionId, now)
-  target.answer(requests[0].handler, text)
-  return target
-}
-
-export function liveBinding(projectId: string, formId: string = ''): formBindingData.FormBindingData {
-  let frame = liveFrame(projectId, formId.length > 0 ? formBindings.dimensionFor(formId) : 2)
-  frame.formId = formId
-  return formBindingData.createFormBindingData(compactFrame(frame))
-}
-
-/**
- * Render, validate event, dispatch, re-render, THEN commit. Failed/effectful taps never save. The one call a tap may make is the
- * program's live source (Vera.Source.fetch), made here before anything is drawn.
- */
-export async function liveFormTap(formId: string, message: string,
-    fetchSource: (params: Map<string, string>) => Promise<string> = sourceFetch): Promise<formBindingData.FormBindingData> {
-  let start = Date.now()
-  let projectId = formBindings.projectFor(formId)
-  let project = store.getProject(projectId)
-  let version = store.getLatestVersion(projectId)
-  if (project === null || version === null || version.vbc2.length === 0) { return liveBinding(projectId) }
-  let saved = store.loadState(projectId, version.id, veraStateStamp(version.vbc2))
-  // The seq of the frame the card showed (LiveCard), given back on a refusal: the card is not redrawn, so nothing plays for a refused tap.
-  let shownSeq = ''
   try {
-    let params = JSON.parse(message) as Record<string, Object>
-    if (typeof params['seq'] === 'string') { shownSeq = params['seq'] as string }
-    // A tap on a picture carries where it fell (x, y, in the picture's own units); a button's carries a number.
-    let atPoint = typeof params['x'] === 'number' && typeof params['y'] === 'number'
-    // A tap on a toggle or a checkbox says whether it is now on.
-    let atSwitch = typeof params['on'] === 'boolean'
-    if (typeof params['token'] !== 'string' || typeof params['handler'] !== 'string' || (!atPoint && !atSwitch && typeof params['value'] !== 'number')) {
-      throw new Error('Invalid widget event')
+    let frame = fallback
+    if (projectId.length === 0) { fallback.status = 'Tap to choose an app' }
+    else {
+      let project = store.getProject(projectId)
+      if (source !== null) { source.projectExists = project !== null }
+      if (project === null) { frame = removedAppFrame(dimension) }
+      else {
+        fallback.title = project.name
+        fallback.icon = project.icon
+        let version = store.getLatestVersion(projectId)
+        if (source !== null) { source.versionId = version === null ? '' : version.id }
+        if (version !== null && version.vbc2.length > 0) {
+          appId = projectId + '/' + version.id
+          fallback.versionId = version.id
+          remaining()
+          let stamp = veraStateStamp(version.vbc2)
+          let reader = new FormProjectStateReader(new FormCommittedStateIo(store.stateRoot()))
+          let result = reader.loadStateResult(projectId, version.id, stamp)
+          remaining()
+          if (result.kind === 'UNAVAILABLE') { frame = readCache() || fallback }
+          else if (result.kind === 'READY' && result.stamp === stamp && result.encodedState) {
+            let hit = result.format === 'FORMAT2' && result.header !== undefined ? readCache() : null
+            remaining()
+            if (hit !== null && hit.sourceVersion !== undefined &&
+                hit.sourceVersion.revision === result.header!.revision &&
+                hit.sourceVersion.stamp === stamp && hit.sourceVersion.versionId === version.id) {
+              frame = hit
+            } else {
+              if (statePayloadBytes(result.encodedState).byteLength > STATE_MAX_BYTES) { throw new WidgetFrameError('INVALID_STATE') }
+              let program: WidgetFrameProgram = { appId: appId, projectId: projectId, versionId: version.id,
+                title: project.name, icon: project.icon, vbc2: version.vbc2 }
+              let budget = createWidgetFrameBudget({ deadlineMs: Math.min(100, remaining()), now: formRenderNow })
+              let prepared = prepareWidgetFrame(program, result.encodedState, {
+                vmGeneration: result.format === 'FORMAT2' ? result.header!.vmGeneration : 0,
+                revision: result.format === 'FORMAT2' ? result.header!.revision : 0,
+                stamp: stamp, stateDigest: result.format === 'FORMAT2' ? undefined : ''
+              }, stateDigestOf, { budget: budget })
+              frame = buildWidgetFrame(prepared, dimension, { budget: budget })
+            }
+          }
+        }
+      }
     }
-    console.info('VERA-FORM event action=' + String(params['handler']) + (atPoint ? ' at=' + String(params['x']) + ',' + String(params['y']) : atSwitch ? ' on=' + String(params['on']) : ' value=' + String(params['value'])))
-    let session = new WidgetSession(version.vbc2, version.id, saved)
-    let dimension = formBindings.dimensionFor(formId)
-    let shown = session.frame(projectId, project.name, project.icon, dimension)
-    let requests = atPoint ?
-      session.tapSurface(shown, params['token'] as string, params['handler'] as string, params['x'] as number, params['y'] as number) :
-      atSwitch ? session.tapSwitch(shown, params['token'] as string, params['handler'] as string, params['on'] as boolean) :
-      session.tap(shown, params['token'] as string, params['handler'] as string, params['value'] as number)
-    // A Refresh button: its live source is fetched and the answer handled before the card is drawn and saved.
-    session = await answerSource(session, requests, saved, projectId, version.id, version.vbc2, fetchSource)
-    let frame = session.frame(projectId, project.name, project.icon, formBindings.dimensionFor(formId))
-    frame.formId = formId
-    frame.seq = Date.now().toString()
-    store.saveState(projectId, version.id, veraStateStamp(version.vbc2), session.encodedState())
-    console.info('VERA-FORM tap ms=' + (Date.now() - start).toString() + ' bytes=' + JSON.stringify(compactFrame(frame)).length.toString())
-    return formBindingData.createFormBindingData(compactFrame(frame))
-  } catch (e) {
-    let frame = liveFrame(projectId, formBindings.dimensionFor(formId))
-    frame.formId = formId
-    frame.seq = shownSeq
-    frame.status = (e as Error).message
-    console.warn('VERA-FORM tap rejected: ' + frame.status)
-    return formBindingData.createFormBindingData(compactFrame(frame))
+    remaining()
+    let data = bindingForFrame(frame, formId)
+    remaining()
+    return data
+  } catch (error) {
+    if (isClockWidgetError(error as Error)) {
+      return bindingForFrame(clockWidgetFrame(dimension, fallback.versionId, projectId, fallback.title, fallback.icon), formId)
+    }
+    let overrun = error instanceof WidgetFrameError && error.result === 'OVERRUN'
+    try { remaining() } catch (_error) { overrun = true }
+    if (update && (overrun || error instanceof WidgetFrameError && error.result === 'CARD_LIMIT')) { return null }
+    if (overrun) {
+      try {
+        let frame = readCache()
+        if (frame !== null) { return bindingForFrame(frame, formId) }
+      } catch (_error) {}
+    }
+    fallback = placeholderFrame(dimension, fallback.versionId)
+    fallback.projectId = projectId
+    return bindingForFrame(fallback, formId)
   }
 }
 
-/**
- * How often a project's widgetRefresh may run: under the live card's update period (form_config.json, updateDuration 1 =
- * 30 minutes), so a period's update is never skipped for arriving a little early, and over a burst of cards updated together.
- */
-export const REFRESH_EVERY_MS: number = 20 * 60 * 1000
+export function liveBinding(projectId: string, formId: string = '',
+    started: number = formRenderNow()): formBindingData.FormBindingData {
+  return strictFormBinding(projectId, formId, false, started)!
+}
 
 export class LiveRefresh {
   binding: formBindingData.FormBindingData
-  /** widgetRefresh ran and its state was saved: the project's other cards are to be redrawn. */
-  ran: boolean = false
-  constructor(binding: formBindingData.FormBindingData) { this.binding = binding }
+  publish: boolean = true
+  private source: FormRefreshSource | null
+
+  constructor(binding: formBindingData.FormBindingData, source: FormRefreshSource | null = null) {
+    this.binding = binding
+    this.source = source
+  }
+
+  current(projectId: string): boolean {
+    let source = this.source
+    return source !== null && source.projectId === projectId && source.current()
+  }
 }
 
-/**
- * The card's periodic update. A program with widgetRefresh has it bring the state up to date with the clock, as a tap runs a
- * handler: render the result, THEN commit; an effect or a failure leaves the state as it was. The one call it may make, its
- * live source (Vera.Source.fetch), is made here and its answer handled first, so the card shows the figures fetched now. Once per project per
- * REFRESH_EVERY_MS, however many cards show it. A program without one is redrawn over its saved state.
- */
-export async function liveFormRefresh(formId: string, now: number = Date.now(),
-    fetchSource: (params: Map<string, string>) => Promise<string> = sourceFetch): Promise<LiveRefresh> {
-  let projectId = formBindings.projectFor(formId)
-  let project = store.getProject(projectId)
-  let version = store.getLatestVersion(projectId)
-  if (project === null || version === null || version.vbc2.length === 0 || now - refreshLedger.lastRun(projectId) < REFRESH_EVERY_MS) {
-    return new LiveRefresh(liveBinding(projectId, formId))
+function suppressedRefresh(): LiveRefresh {
+  let result = new LiveRefresh(formBindingData.createFormBindingData('{}'))
+  result.publish = false
+  return result
+}
+
+export async function strictFormRefresh(formId: string, started: number = formRenderNow()): Promise<LiveRefresh> {
+  let projectId: string
+  try { projectId = formBindings.projectFor(formId) }
+  catch (_error) {
+    console.warn('VERA-FORM binding unavailable')
+    return suppressedRefresh()
   }
-  let stamp = veraStateStamp(version.vbc2)
-  try {
-    let loaded = store.loadState(projectId, version.id, stamp)
-    let session = new WidgetSession(version.vbc2, version.id, loaded)
-    if (!session.refreshes()) { return new LiveRefresh(liveBinding(projectId, formId)) }
-    // Marked before the fetch: the other cards of a burst updated together see it and do not fetch too.
-    refreshLedger.markRun(projectId, now)
-    // A live source widgetRefresh asked for is fetched here, and its answer handled, before anything is drawn or saved.
-    session = await answerSource(session, session.refresh(), loaded, projectId, version.id, version.vbc2, fetchSource)
-    let frame = session.frame(projectId, project.name, project.icon, formBindings.dimensionFor(formId))
-    frame.formId = formId
-    store.saveState(projectId, version.id, stamp, session.encodedState())
-    console.info('VERA-FORM refresh project=' + projectId)
-    let result = new LiveRefresh(formBindingData.createFormBindingData(compactFrame(frame)))
-    result.ran = true
-    return result
-  } catch (e) {
-    // Not tried again until the next period: a refresh that fails fails the same way every time.
-    refreshLedger.markRun(projectId, now)
-    console.warn('VERA-FORM refresh rejected: ' + (e as Error).message)
-    return new LiveRefresh(liveBinding(projectId, formId))
-  }
+  let source = new FormRefreshSource(projectId)
+  let binding = strictFormBinding(projectId, formId, true, started, source)
+  if (binding === null || !withinFormRenderBudget(started) || !source.current()) { return suppressedRefresh() }
+  return new LiveRefresh(binding, source)
 }

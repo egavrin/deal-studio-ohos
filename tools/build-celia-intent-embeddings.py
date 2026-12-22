@@ -4,8 +4,8 @@ Precomputes EmbeddingGemma vectors for every entry in entry/src/main/
 resources/rawfile/celia-intent-index.json, host-side, and writes them in the
 exact binary format VeraCeliaIntentEmbeddingCache.ets expects -- the celia
 corpus doesn't vary per device (unlike the old per-device intent-embeddings.
-json), so, like the SDK surface, it should embed once, offline, rather than
-pay the on-device cost per install.
+json), so, like the SDK surface, it is embedded once, offline: the phone only
+reads this file and reports one that does not match the index or the model.
 
 This is a structural copy of tools/build-sdk-embeddings.py -- same binary
 layout, same hash functions, same llama-embedding CLI invocation, same GGUF
@@ -54,9 +54,7 @@ def model_hash() -> int:
 
 
 def embedding_text(e: dict) -> str:
-    # Must match VeraCeliaIntentEmbeddingCache.ets's own embedding-text
-    # function exactly -- a different text here embeds a different thing
-    # than the live on-device path would for the same entry, silently.
+    # The text the query is compared with; the phone only reads the vectors.
     parts = [e['bundle'], e['intentName'], e['name'], e.get('description') or '']
     text = ' '.join(p for p in parts if p)
     return text.replace('\n', ' ').replace('\r', ' ')

@@ -1,42 +1,31 @@
 /**
- * On-device embedding cache for VeraIntentIndex's pool -- the curated
- * catalogue (7 rows) plus whatever VeraIntentRegistry has read off this
- * phone (0 to ~640, changes only when apps are installed/removed).
+ * The vectors find_intent_function ranks VeraIntentIndex's pool with, and the search itself.
  *
- * Different shape from VeraSdkEmbeddingCache.ets on purpose, not by
- * oversight: that corpus is a static, versioned rawfile recomputed whole on
- * any mismatch, because there are 16,511 of them and no identity worth
- * tracking row to row. This one is small and keyed by identity (catalog
- * name, or raw registry target) specifically so a phone's rarely-changing
- * intent set only ever pays to embed entries it hasn't seen before --
- * installing one more app should not re-embed the other 639.
+ * Three sources, all of them always there:
+ *  - celia's entries: VeraCeliaIntentEmbeddingCache.ets, its whole static corpus, bundled.
+ *  - the registry's intents: the bundled intent-embeddings.json (tools/build-intent-embeddings.py), made from
+ *    intent-summaries.json, the intents of the phone the summaries were taken from.
+ *  - what neither has: the 7 catalogue rows, and the intents of apps that phone did not have (the registry is this
+ *    phone's). They are embedded here, on the phone, the first time they are seen (~145 ms each), and kept in
+ *    {filesDir}/vera/intent-embeddings.json, so installing one more app embeds only its own intents.
  *
- * Persisted as JSON, not a flat binary buffer: at this size (≤~650 rows) the
- * parse cost is trivial, and a key->vector map is the natural shape for
- * "which keys are missing" -- no need for sdk-index.json-style layout
- * invalidation.
+ * Keyed by identity and text (entryKey), not by position: a description that changes is a new key and is embedded again.
  */
 
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { IntentEntry, allEntries, celiaEntryIfInstalled } from './VeraIntentIndex'
-import { embedBatch, embedOne, embeddingModelReady, MODEL_FILE } from './VeraEmbeddings'
+import { embedBatch, embedOne, MODEL_FILE } from './VeraEmbeddings'
 import { loadRawfileText } from './LlamaEngine'
-import { scoreCeliaCorpus, CeliaScored, celiaIntentEmbeddingsReady } from './VeraCeliaIntentEmbeddingCache'
+import { scoreCeliaCorpus } from './VeraCeliaIntentEmbeddingCache'
 import { resourceManager } from '@kit.LocalizationKit'
 
 const DOMAIN = 0x0000
-// See VeraSdkEmbeddingCache.ets's own comment on this constant -- same
-// reasoning, same number: ~145ms/entry on-device means one chunk's native
-// call blocks the main thread for about 1.2s, safely under the 3s warning
-// threshold HarmonyOS's freeze watchdog logs before a kill.
+/** Texts per native call: ~145 ms each, so a chunk is about a second of the embedding thread. */
 const CHUNK_SIZE = 8
 const BUNDLED_RAWFILE = 'intent-embeddings.json'
 
-/** FNV-1a over the embedded text, so a description that changes (a new
- * summary, a reworded one) is a different key and gets embedded again. The
- * cache used to be keyed by name alone, which kept serving the vector of the
- * old text. Same hash the SDK cache header uses. */
+/** FNV-1a over the embedded text, so a description that changes is a different key and gets embedded again. */
 function textHash(s: string): string {
   let h = 0x811c9dc5
   for (let i = 0; i < s.length; i++) {
@@ -62,61 +51,6 @@ function entryKey(e: IntentEntry): string {
   return e.kind + ':' + id + '#' + textHash(entryEmbeddingText(e))
 }
 
-/** key -> L2-normalized vector. Whatever's in here is usable; a key missing
- * from it (model never loaded, or not embedded yet) is simply skipped by
- * findIntentFunctionByEmbedding, not treated as a reason to fail. */
-let vectors: Map<string, number[]> = new Map<string, number[]>()
-let dimension = 0
-let loadedFromDisk = false
-let bundledTried = false
-let building: Promise<void> | null = null
-
-export function intentEmbeddingsReady(): boolean { return vectors.size > 0 }
-
-function cacheFilePath(filesDir: string): string { return filesDir + '/vera/intent-embeddings.json' }
-
-function readCache(filesDir: string): void {
-  if (loadedFromDisk) { return }
-  loadedFromDisk = true
-  try {
-    let stat = fs.statSync(cacheFilePath(filesDir))
-    if (stat.size === 0) { return }
-    let text = fs.readTextSync(cacheFilePath(filesDir))
-    let obj = JSON.parse(text) as Record<string, Object>
-    let dim = obj['dimension'] as number
-    let rows = obj['vectors'] as Record<string, Object>
-    if (rows === null || rows === undefined) { return }
-    for (let key of Object.keys(rows)) {
-      let v = rows[key] as number[]
-      if (v.length === dim) { vectors.set(key, v) }
-    }
-    dimension = dim
-    hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-EMBED cache hit, ' + vectors.size.toString() + ' vectors, dim=' + dim.toString())
-  } catch (_e) {
-    // No cache file yet, or an unreadable one -- start from empty, same as
-    // VeraIntentRegistry.loadRegistry()'s own "failure is not an error" rule.
-  }
-}
-
-function writeCache(filesDir: string): void {
-  try {
-    let rows: Record<string, Object> = {}
-    vectors.forEach((v: number[], key: string) => { rows[key] = v })
-    let obj: Record<string, Object> = {}
-    obj['dimension'] = dimension
-    obj['vectors'] = rows
-    let file = fs.openSync(cacheFilePath(filesDir),
-      fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
-    try {
-      fs.writeSync(file.fd, JSON.stringify(obj))
-    } finally {
-      fs.closeSync(file)
-    }
-  } catch (e) {
-    hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-EMBED cache write failed: ' + (e as Error).message)
-  }
-}
-
 /** FNV-1a over VeraEmbeddings.MODEL_FILE, the same number the SDK cache header
  * carries; tools/build-intent-embeddings.py computes it identically. */
 function modelHash(): number {
@@ -128,169 +62,198 @@ function modelHash(): number {
   return h
 }
 
-/**
- * Seeds `vectors` from the bundled rawfile (tools/build-intent-embeddings.py,
- * run host-side against intent-summaries.json and the same GGUF), so a fresh
- * install does not spend ~90 s embedding ~640 intents on the phone. Only what
- * the device cache does not already hold is taken, and a file built with a
- * different model is ignored outright -- its vectors live in another space.
- * Returns how many vectors were added.
- */
-async function readBundled(mgr: resourceManager.ResourceManager): Promise<number> {
-  if (bundledTried) { return 0 }
-  bundledTried = true
-  try {
-    let text = await loadRawfileText(mgr, BUNDLED_RAWFILE)
-    let obj = JSON.parse(text) as Record<string, Object>
-    if ((obj['modelHash'] as number) !== modelHash()) {
-      hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-EMBED bundled vectors built with another model -- ignored')
-      return 0
-    }
-    let dim = obj['dimension'] as number
-    if (dimension !== 0 && dimension !== dim) { return 0 }
-    let rows = obj['vectors'] as Record<string, Object>
-    let added = 0
-    for (let key of Object.keys(rows)) {
-      let v = rows[key] as number[]
-      if (v.length === dim && !vectors.has(key)) { vectors.set(key, v); added++ }
-    }
-    dimension = dim
-    hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-EMBED bundled ' + added.toString() + ' vectors, dim=' + dim.toString())
-    return added
-  } catch (e) {
-    hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-EMBED no usable bundled vectors: ' + (e as Error).message)
-    return 0
+/** key -> L2-normalized vector, bundled and embedded here together. */
+let vectors: Map<string, number[]> = new Map<string, number[]>()
+let dimension = 0
+
+function phoneFilePath(filesDir: string): string { return filesDir + '/vera/intent-embeddings.json' }
+
+/** {dimension, vectors: {key: vector}}, as both files hold them. */
+function readVectors(obj: Record<string, Object>): Map<string, number[]> {
+  let dim = obj['dimension'] as number
+  let rows = obj['vectors'] as Record<string, Object>
+  let out = new Map<string, number[]>()
+  for (let key of Object.keys(rows)) {
+    let v = rows[key] as number[]
+    if (v.length === dim) { out.set(key, v) }
   }
+  return out
 }
 
-async function build(filesDir: string, mgr: resourceManager.ResourceManager | null): Promise<void> {
-  readCache(filesDir)
-  if (mgr !== null) {
-    let added = await readBundled(mgr)
-    if (added > 0) { writeCache(filesDir) }
-  }
-  let entries = allEntries()
-  let missing: IntentEntry[] = []
-  for (let e of entries) {
-    // celia-tier entries are embedded once, offline, host-side, over celia's
-    // whole static corpus (VeraCeliaIntentEmbeddingCache.ets) -- embedding
-    // them again here, one device-present subset at a time, would duplicate
-    // that work on-device at the ~145ms/entry cost this file exists to avoid.
-    if (e.kind === 'celia') { continue }
-    if (!vectors.has(entryKey(e))) { missing.push(e) }
-  }
-  if (missing.length === 0) { return }
-  if (!embeddingModelReady()) { return }
-  // Drop vectors of texts that no longer exist, so the file does not grow by a
-  // full copy every time the descriptions are rewritten.
-  let live: Set<string> = new Set<string>()
-  for (let e of entries) { live.add(entryKey(e)) }
-  let stale: string[] = []
-  vectors.forEach((_v: number[], key: string) => { if (!live.has(key)) { stale.push(key) } })
-  for (let key of stale) { vectors.delete(key) }
+/** What this phone embedded itself before, and the texts it could not embed; nothing on its first start. */
+class PhoneVectors {
+  vectors: Map<string, number[]> = new Map<string, number[]>()
+  failed: Set<string> = new Set<string>()
+}
 
-  let startedAt = Date.now()
-  let embedded = 0
-  for (let start = 0; start < missing.length; start += CHUNK_SIZE) {
-    let chunk = missing.slice(start, Math.min(start + CHUNK_SIZE, missing.length))
-    let texts: string[] = []
-    for (let e of chunk) { texts.push(entryEmbeddingText(e)) }
-    let vecs = await embedBatch(texts)
-    if (vecs === null) {
-      hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-EMBED build aborted at ' + start.toString() +
-        '/' + missing.length.toString() + ' -- embedding became unavailable')
-      break
+function readPhoneVectors(filesDir: string): PhoneVectors {
+  let out = new PhoneVectors()
+  try {
+    let obj = JSON.parse(fs.readTextSync(phoneFilePath(filesDir))) as Record<string, Object>
+    out.vectors = readVectors(obj)
+    let failed = obj['failed'] as Object[]
+    if (Array.isArray(failed)) {
+      for (let key of failed) {
+        if (typeof key === 'string') { out.failed.add(key as string) }
+      }
     }
-    for (let i = 0; i < chunk.length; i++) {
-      let v = vecs[i]
-      if (v.length === 0) { continue } // this one entry failed to embed -- leave it absent, not zeroed
-      if (dimension === 0) { dimension = v.length }
-      if (v.length === dimension) {
-        vectors.set(entryKey(chunk[i]), v)
-        embedded++
+  } catch (_e) {}  // no file yet
+  return out
+}
+
+/**
+ * `failed`: the keys of texts the model gave no vector for. Keyed by text (entryKey), so one that changes is tried again; one
+ * that does not is not embedded, nor the file rewritten, on every start.
+ */
+function writePhoneVectors(filesDir: string, own: Map<string, number[]>, failed: Set<string>): void {
+  let rows: Record<string, Object> = {}
+  own.forEach((v: number[], key: string) => { rows[key] = v })
+  let obj: Record<string, Object> = {}
+  obj['dimension'] = dimension
+  obj['vectors'] = rows
+  let failedKeys: string[] = []
+  failed.forEach((key: string) => { failedKeys.push(key) })
+  obj['failed'] = failedKeys
+  let file: fs.File | null = null
+  let writeFailed = false
+  try {
+    file = fs.openSync(phoneFilePath(filesDir), fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+    fs.writeSync(file.fd, JSON.stringify(obj))
+  } catch (e) {
+    writeFailed = true
+    throw e as Error
+  } finally {
+    if (file !== null) {
+      try {
+        fs.closeSync(file)
+      } catch (e) {
+        if (!writeFailed) { throw e as Error }
+        hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-EMBED the phone\'s own vectors file could not be closed: ' + (e as Error).message)
       }
     }
   }
-  if (embedded > 0) {
-    hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-EMBED embedded ' + embedded.toString() + ' new of ' +
-      missing.length.toString() + ' missing in ' + (Date.now() - startedAt).toString() + 'ms')
-    writeCache(filesDir)
-  }
 }
 
 /**
- * Kicks off the cache build (missing-keys only), fire-and-forget safe from
- * GeneratePage.ets -- and safe to call again later (e.g. once
- * loadRegistry() actually finishes, or after a fresh app install changes
- * the registry): each call only coalesces with one already in flight, not
- * with one that has already finished, so a later call always re-checks
- * `allEntries()` for anything still missing. This matters in practice --
- * loadRegistry()'s own device read is a separate, independent async
- * operation with no ordering guarantee against this one, so the first call
- * here can genuinely run before the registry has populated at all (confirmed
- * on-device this session: a first pass embedded only the 7 catalog rows
- * plus a handful of early raw entries, not the full ~640).
+ * The bundled vectors, then the phone's own, then whatever the pool still has no vector for, embedded now; `onStatus`
+ * hears how far that has got. Run once the registry, the summaries and celia's index are read.
  */
-export function ensureIntentEmbeddings(filesDir: string,
-    mgr: resourceManager.ResourceManager | null = null): Promise<void> {
-  if (building === null) {
-    building = build(filesDir, mgr).then((): void => { building = null })
+export async function loadIntentEmbeddings(filesDir: string, mgr: resourceManager.ResourceManager,
+    onStatus: (status: string) => void): Promise<void> {
+  let bundled = JSON.parse(await loadRawfileText(mgr, BUNDLED_RAWFILE)) as Record<string, Object>
+  if ((bundled['modelHash'] as number) !== modelHash()) {
+    throw new Error(BUNDLED_RAWFILE + ' was built with another embedding model: rebuild it with tools/build-intent-embeddings.py')
   }
-  return building!
-}
-
-/**
- * The top `limit` intent candidates for `need` by cosine similarity --
- * null means "nothing embedded yet", which DeepSeekEngine.ets treats as
- * "fall back to findIntentFunction". Scores only entries that have a cached
- * vector; one that doesn't (never embedded, or failed to embed) is simply
- * absent from the ranking, not a zero score dragging it to the bottom --
- * either way it does not surface, but this way a partially-built cache
- * degrades by shrinking the candidate pool, not by never favouring anything.
- */
-export async function findIntentFunctionByEmbedding(need: string, limit: number = 8): Promise<IntentEntry[] | null> {
-  if (vectors.size === 0 && !celiaIntentEmbeddingsReady()) { return null }
-  // Same two-piece timing as VeraSdkEmbeddingCache.ets's findSdkFunctionByEmbedding
-  // -- see its comment for why queryEmbedMs and scanMs are kept apart.
-  let queryStartedAt = Date.now()
-  let q = await embedOne(need)
-  let queryEmbedMs = Date.now() - queryStartedAt
-  if (q === null) { return null }
-
-  let scanStartedAt = Date.now()
+  dimension = bundled['dimension'] as number
+  vectors = readVectors(bundled)
   let entries = allEntries()
-  let scored: IntentEntry[] = []
-  let scores: Map<string, number> = new Map<string, number>()
-  for (let e of entries) {
-    let v = vectors.get(entryKey(e))
-    if (v === undefined || v.length !== dimension) { continue }
-    let dot = 0
-    for (let d = 0; d < dimension; d++) { dot = dot + q[d] * v[d] }
-    scores.set(entryKey(e), dot)
-    scored.push(e)
-  }
-  // Celia tier: its own precomputed corpus, scanned natively against the
-  // same query vector, filtered to what this device actually has through
-  // the identical rule the token path uses (VeraIntentIndex.
-  // celiaEntryIfInstalled) -- one filter, never two copies that could drift.
-  let celiaScored = scoreCeliaCorpus(q)
-  if (celiaScored !== null) {
-    for (let cs of celiaScored) {
-      let e = celiaEntryIfInstalled(cs.entry)
-      if (e === null) { continue }
-      scores.set(entryKey(e), cs.score)
-      scored.push(e)
+  let live: Set<string> = new Set<string>()
+  for (let e of entries) { live.add(entryKey(e)) }
+  // The phone's own vectors of texts that no longer exist are dropped, so the file does not grow by a copy each time the
+  // descriptions are rewritten.
+  let own: Map<string, number[]> = new Map<string, number[]>()
+  let failed: Set<string> = new Set<string>()
+  let stale = 0
+  let saved = readPhoneVectors(filesDir)
+  saved.vectors.forEach((v: number[], key: string) => {
+    if (live.has(key) && !vectors.has(key) && v.length === dimension) { own.set(key, v); vectors.set(key, v) } else { stale++ }
+  })
+  saved.failed.forEach((key: string) => {
+    if (live.has(key) && !vectors.has(key)) { failed.add(key) } else { stale++ }
+  })
+  // celia's entries are scored from their own corpus (VeraCeliaIntentEmbeddingCache.ets), never embedded here.
+  let missing = entries.filter((e: IntentEntry): boolean =>
+    e.kind !== 'celia' && !vectors.has(entryKey(e)) && !failed.has(entryKey(e)))
+  let startedAt = Date.now()
+  let added = 0
+  let refused = 0
+  try {
+    for (let start = 0; start < missing.length; start += CHUNK_SIZE) {
+      onStatus('Preparing the phone\'s actions for search: ' + start.toString() + ' of ' + missing.length.toString())
+      let chunk = missing.slice(start, Math.min(start + CHUNK_SIZE, missing.length))
+      let vecs = await embedBatch(chunk.map((e: IntentEntry): string => entryEmbeddingText(e)))
+      if (vecs === null) { throw new Error('the search model stopped embedding') }
+      for (let i = 0; i < chunk.length; i++) {
+        // A text the model gives no vector for (an empty one) stays without one, is not found, and is not tried again.
+        if (vecs[i].length !== dimension) { failed.add(entryKey(chunk[i])); refused++; continue }
+        own.set(entryKey(chunk[i]), vecs[i])
+        vectors.set(entryKey(chunk[i]), vecs[i])
+        added++
+      }
+    }
+  } finally {
+    // Kept even when a chunk failed, so the next try embeds only what is still missing. The vectors are in memory already: a
+    // file that cannot be written (a full disk) costs only the next start's embedding, not the search.
+    if (added > 0 || refused > 0 || stale > 0) {
+      try {
+        writePhoneVectors(filesDir, own, failed)
+      } catch (e) {
+        hilog.warn(DOMAIN, 'VERA', 'VERA-INTENT-EMBED the phone\'s own vectors were not saved: ' + (e as Error).message)
+      }
     }
   }
-  scored.sort((a: IntentEntry, b: IntentEntry) => {
-    let sa = scores.get(entryKey(a)) as number
-    let sb = scores.get(entryKey(b)) as number
-    return sb - sa
-  })
-  let scanMs = Date.now() - scanStartedAt
+  hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-EMBED ' + vectors.size.toString() + ' vectors, ' + own.size.toString() +
+    ' of them the phone\'s own; embedded ' + added.toString() + (refused > 0 ? ', ' + refused.toString() + ' without a vector' : '') +
+    ' in ' + (Date.now() - startedAt).toString() + 'ms')
+}
 
+/** An intent and its cosine similarity to the query. */
+export class ScoredIntent {
+  entry: IntentEntry
+  score: number
+
+  constructor(entry: IntentEntry, score: number) {
+    this.entry = entry
+    this.score = score
+  }
+}
+
+/**
+ * Every intent candidate for `need` with its cosine similarity, best first: the catalogue and the registry by the
+ * vectors above, celia's entries this device has by their own corpus (the same model, so the same scale). Called once
+ * the search is ready (VeraCapabilities.searchReady).
+ */
+export async function scoreIntents(need: string): Promise<ScoredIntent[]> {
+  let queryStartedAt = Date.now()
+  let q = await embedOne(need)
+  if (q === null) { throw new Error('the search model could not embed the query') }
+  let queryEmbedMs = Date.now() - queryStartedAt
+
+  let scanStartedAt = Date.now()
+  let scored: ScoredIntent[] = []
+  for (let e of allEntries()) {
+    let v = vectors.get(entryKey(e))
+    if (v === undefined) { continue }
+    let dot = 0
+    for (let d = 0; d < dimension; d++) { dot = dot + q[d] * v[d] }
+    scored.push(new ScoredIntent(e, dot))
+  }
+  for (let cs of scoreCeliaCorpus(q)) {
+    let e = celiaEntryIfInstalled(cs.entry)
+    if (e === null) { continue }
+    scored.push(new ScoredIntent(e, cs.score))
+  }
+  scored.sort((a: ScoredIntent, b: ScoredIntent) => b.score - a.score)
   hilog.info(DOMAIN, 'VERA', 'VERA-INTENT-EMBED-TIMING queryEmbedMs=' + queryEmbedMs.toString() +
-    ' scanMs=' + scanMs.toString() + ' totalMs=' + (queryEmbedMs + scanMs).toString())
+    ' scanMs=' + (Date.now() - scanStartedAt).toString())
+  return scored
+}
 
-  return scored.slice(0, limit)
+/**
+ * The top `limit` intent candidates for `need` whose similarity is at least `minScore`, best first: none when nothing
+ * the phone can do is near the need.
+ */
+export async function findIntentFunctionByEmbedding(need: string, limit: number,
+    minScore: number = Number.NEGATIVE_INFINITY): Promise<IntentEntry[]> {
+  return nearestIntents(await scoreIntents(need), limit, minScore)
+}
+
+/** Of `scored`, best first, the first `limit` whose similarity is at least `minScore`. Pure. */
+export function nearestIntents(scored: ScoredIntent[], limit: number, minScore: number): IntentEntry[] {
+  let out: IntentEntry[] = []
+  for (let s of scored) {
+    if (out.length >= limit || s.score < minScore) { break }
+    out.push(s.entry)
+  }
+  return out
 }

@@ -39,6 +39,14 @@ for f in "$DIST/hap-sign-tool.jar" "$DIST/OpenHarmony.p12" \
   [[ -f "$f" ]] || { echo "ERROR: missing $f" >&2; exit 1; }
 done
 
+# ArkTS form pages are compiled into ets/widgets.abc, which the standard CLT
+# hvigor packages without; the launcher's form renderer needs it stored. Add it
+# when the build produced one (a project without forms has none).
+WIDGETS_ABC=$(find "$SCRIPT_DIR/entry/build" -path '*loader_out*/ets/widgets.abc' -print -quit 2>/dev/null || true)
+if [[ -n "$WIDGETS_ABC" ]]; then
+  bash "$SCRIPT_DIR/pack-widget-abc.sh" "$UNSIGNED" "$WIDGETS_ABC"
+fi
+
 echo "=== Sign profile ==="
 java -jar "$DIST/hap-sign-tool.jar" sign-profile \
   -mode localSign \

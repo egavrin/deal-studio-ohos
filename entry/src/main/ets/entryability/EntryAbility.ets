@@ -3,7 +3,10 @@ import nativeLocalJev from 'liblocaljev.so'
 import { window } from '@kit.ArkUI'
 import { AppNavigationSession, AppRouteParams } from '../vera/AppNavigation'
 import { hilog } from '@kit.PerformanceAnalysisKit'
-import { refreshForms } from '../vera/FormUpdater'
+import { refreshForms, reconcileProject, removeWidgetState, configureCardRefreshCommittedReader, flushCardRefreshes,
+  BACKGROUND_FLUSH_MS, sweepWidgetSnapshots, resolveAppRefreshTarget, configureCardRefreshAppBarrier,
+  appRefreshCovers } from '../vera/FormUpdater'
+import type { WidgetActionTarget } from '../vera/FormUpdater'
 import { store } from '../vera/ProjectStore'
 import { formBindings } from '../vera/FormBindings'
 import { settings } from '../vera/SettingsStore'
@@ -17,13 +20,11 @@ import { setLocalDecisionModel } from '../vera/VeraLocalDecision'
 import { setSelectorRecording } from '../vera/SelectorMetrics'
 import { localJev } from '../vera/LocalJev'
 import { resetLogprobsProbe } from '../vera/JevProxy'
-import { requestCalendarPermissions, requestMicrophonePermission } from '../vera/VeraPermissions'
+import { AbilityContext, requestCalendarPermissions, requestMicrophonePermission } from '../vera/VeraPermissions'
 import { runProbe } from '../vera/IntentProbe'
 import { runSdkProbe, requestSdkSearch } from '../vera/VeraSdkProbe'
-import { requestBenchmark } from '../vera/VeraSearchBenchmark'
+import { requestBenchmark, runVmSafetyBenchmark } from '../vera/VeraSearchBenchmark'
 import { requestSdkEval } from '../vera/VeraSdkEval'
-import { requestUiEval } from '../vera/VeraUiEval'
-import { requestUiAb } from '../vera/VeraUiAb'
 import { setComposeEnabled, setComposePlanEnabled, setCustomSectionsEnabled } from '../vera/VeraCompose'
 import { setWholeScreenEnabled } from '../vera/agent/VeraBuildRoute'
 import { setSurfaceRouteEnabled } from '../vera/agent/AgentSurface'
@@ -36,7 +37,13 @@ import { util } from '@kit.ArkTS'
 import { enableTemplateSelect, disableTemplateSelect } from '../vera/VeraTemplateSelectFlag'
 import { setFloorGainOverride } from '../vera/VeraLook3D'
 import { startedByApp, presentDevParameters, describeCaller } from '../components/LaunchTrust'
-import { StageTrace } from '../runtime/trace/StageTrace'
+import { StageTrace, StateLifecycleDiag } from '../runtime/trace/StageTrace'
+import { InProcessHost } from '../runtime/InProcessHost'
+import { widgetBackground, WidgetBackgroundGrant, BackgroundEvent, BackgroundOutcome } from '../runtime/WidgetBackground'
+import { initLocalModel, localModelPresent, downloadLocalModel, releaseLocalModel } from '../vera/LocalModel'
+import { loadLocalModelConfig } from '../vera/LocalModelConfig'
+import { runCodewriterBenchmarksDevice } from '../vera/benchmarks/DeviceBenchmarkAdapter'
+import { registerWidgetActionCall } from '../vera/WidgetActionCall'
 
 const DOMAIN = 0x0000
 
@@ -58,9 +65,36 @@ export default class EntryAbility extends UIAbility {
   private routeDrainGeneration: number = -1
   private navigationSession: AppNavigationSession | null = null
   private normalLayoutFullScreen: boolean = false
+  private diagnosticForegroundCount: number = 0
+  private foreground: boolean = false
+  private vmSafetyLaunchMode: string = 'normal'
+  private vmSafetyBenchmarkActive: boolean = false
+  private vmSafetyBenchmarkTimer: number = -1
+  private vmSafetyBenchmarkGeneration: number = 0
+  private widgetActionCleanup: (() => void) | null = null
+  private uiInitialized: boolean = false
+  private initialCallBackgroundPending: boolean = false
+  private runtimeMaintenanceInitialized: boolean = false
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onCreate')
+    const callLaunch = launchParam.launchReason === AbilityConstant.LaunchReason.CALL
+    if (!callLaunch && this.vmSafetyLaunchRequested(want)) {
+      const runId = this.vmSafetyRunId(want)
+      this.vmSafetyLaunchMode = runId.length > 0 ? 'benchmark' : 'ignored'
+      if (runId.length > 0) { this.scheduleVmSafetyBenchmark(runId) }
+      return
+    }
+    this.initialCallBackgroundPending = callLaunch
+    this.initializeRuntime(!callLaunch)
+    if (!callLaunch) {
+      this.initializeUi(want)
+      this.navigateToProject()
+    }
+  }
+
+  private initializeRuntime(runMaintenance: boolean): void {
+    StateLifecycleDiag.emit('MAIN', 'CREATE')
     try {
       this.context.setOnNewWantSkipScenarios(
         contextConstant.Scenarios.SCENARIO_MOVE_MISSION_TO_FRONT |
@@ -77,26 +111,107 @@ export default class EntryAbility extends UIAbility {
     settings.init(this.context.filesDir)
     store.init(this.context.filesDir)
     formBindings.init(this.context.filesDir)
-    // Before anything can be generated or compiled: the vocabulary a program is
-    // allowed to use must not change underneath a program that is being written.
+    AbilityContext.value = this.context
+    const host = InProcessHost.get()
+    configureCardRefreshCommittedReader((appId: string) => host.committedState(appId))
+    configureCardRefreshAppBarrier((projectId: string): Promise<void> => host.whenAppRefreshSettled(projectId))
+    host.configureAppRefreshCoverage((appId: string): Promise<boolean> => appRefreshCovers(appId))
+    this.widgetActionCleanup = registerWidgetActionCall(this.callee, this.context, host)
+    store.setWidgetStateRemovedListener(removeWidgetState)
+    store.setLiveVersionChanged((projectId: string): void => {
+      reconcileProject(projectId).catch((e: Error): void => {
+        hilog.error(DOMAIN, 'VERA', 'Live-version widget reconciliation failed: ' + e.message)
+      })
+    })
+    if (runMaintenance) { this.initializeRuntimeMaintenance() }
+  }
+
+  /**
+   * Card-wide cache sweeping and reconciliation are not prerequisites for a
+   * CALL-launched widget action. Defer them until the process receives UI intent.
+   */
+  private initializeRuntimeMaintenance(): void {
+    if (this.runtimeMaintenanceInitialized) { return }
+    this.runtimeMaintenanceInitialized = true
+    sweepWidgetSnapshots()
+  }
+
+  private initializeUi(want?: Want): void {
+    if (this.uiInitialized) { return }
+    this.uiInitialized = true
+    this.initialCallBackgroundPending = false
     loadCatalogFile(this.context.filesDir)
     // Register the in-app Candle local-Jev backend (liblocaljev.so). The hybrid
     // route falls back to the cloud whenever it returns empty answers.
     // NpuNapiLocalDecision registers the HiAI serving graph when the
     // rawfile is packaged; without it this degrades to the candle CPU path.
     setLocalDecisionModel(new NpuNapiLocalDecision(this.context))
+    loadLocalModelConfig(this.context)
+    initLocalModel(this.context.filesDir)
     startPowerKeyProbe()
-    this.extractProjectId(want)
-    this.extractDevParameters(want)
+    if (want !== undefined) {
+      this.extractProjectId(want)
+      this.extractDevParameters(want)
+    }
     if (settings.useLocalSelector()) { localJev.prepare() }
-    this.navigateToProject()
+    this.fetchLocalModel()
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onNewWant')
-    this.extractProjectId(want)
-    this.extractDevParameters(want)
+    if (launchParam.launchReason === AbilityConstant.LaunchReason.CALL) { return }
+    this.initializeRuntimeMaintenance()
+    if (this.vmSafetyLaunchMode !== 'normal' || this.vmSafetyLaunchRequested(want)) {
+      const runId = this.vmSafetyRunId(want)
+      if (runId.length > 0) {
+        if (this.vmSafetyLaunchMode === 'benchmark' && !this.vmSafetyBenchmarkActive) {
+          this.scheduleVmSafetyBenchmark(runId)
+        } else {
+          hilog.info(DOMAIN, 'VERA', 'VERA-P2 %{public}s', JSON.stringify({
+            protocol: 2, runId: runId, event: 'end', outcome: 'busy', restartRequired: this.vmSafetyLaunchMode !== 'benchmark'
+          }))
+        }
+      }
+      return
+    }
+    if (!this.uiInitialized) {
+      this.initializeUi(want)
+    } else {
+      this.extractProjectId(want)
+      this.extractDevParameters(want)
+    }
     this.navigateToProject()
+  }
+
+  private vmSafetyLaunchRequested(want: Want): boolean {
+    if (startedByApp(want) || want.parameters === null || want.parameters === undefined) { return false }
+    return Object.keys(want.parameters).indexOf('veraVmSafetyBenchmark') >= 0
+  }
+
+  private vmSafetyRunId(want: Want): string {
+    if (!this.vmSafetyLaunchRequested(want)) { return '' }
+    const runId = (want.parameters as Record<string, Object>)['veraVmSafetyBenchmark']
+    return typeof runId === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(runId) && runId.trim() === runId ? runId : ''
+  }
+
+  private scheduleVmSafetyBenchmark(runId: string): void {
+    const generation = ++this.vmSafetyBenchmarkGeneration
+    this.vmSafetyBenchmarkActive = true
+    this.vmSafetyBenchmarkTimer = setTimeout(async (): Promise<void> => {
+      this.vmSafetyBenchmarkTimer = -1
+      if (this.vmSafetyLaunchMode !== 'benchmark' || this.vmSafetyBenchmarkGeneration !== generation) { return }
+      try {
+        store.init(this.context.filesDir)
+        await runVmSafetyBenchmark(runId, (): boolean =>
+          this.vmSafetyLaunchMode === 'benchmark' && this.vmSafetyBenchmarkGeneration === generation)
+      } catch {
+        hilog.error(DOMAIN, 'VERA', 'VERA-P2 %{public}s', JSON.stringify({
+          protocol: 2, runId: runId, event: 'end', outcome: 'failed'
+        }))
+      } finally {
+        if (this.vmSafetyBenchmarkGeneration === generation) { this.vmSafetyBenchmarkActive = false }
+      }
+    }, 1500)
   }
 
   /**
@@ -126,6 +241,8 @@ export default class EntryAbility extends UIAbility {
 
     if (want.parameters === null || want.parameters === undefined) { return }
 
+    if (present.indexOf('veraVmSafetyBenchmark') >= 0) { return }
+
     this.extractApiKey(want)
     this.extractApiBase(want)
     this.extractApiModel(want)
@@ -150,21 +267,25 @@ export default class EntryAbility extends UIAbility {
       if (settings.useLocalSelector()) { localJev.prepare() }
       hilog.info(DOMAIN, 'VERA', 'Local Jev experimental mode: ' + String(settings.useLocalSelector()))
     }
+    this.extractLocalModel(want)
     this.extractExaKey(want)
     this.extractReasoningEffort(want)
-    this.extractServerUrl(want)
     this.extractProbe(want)
     this.extractSdkProbe(want)
     this.extractSdkSearchProbe(want)
     this.extractBenchmark(want)
     this.extractSdkEval(want)
-    this.extractUiEval(want)
-    this.extractUiAb(want)
     this.extractCompose(want)
     this.extractTemplateSelect(want)
     this.extractProof(want)
     this.extractWorldFloorGain(want)
     this.extractTrace(want)
+    let codewriterRelay = (want.parameters as Record<string, Object>)['codewriterBenchmarks']
+    if (typeof codewriterRelay === 'string') {
+      runCodewriterBenchmarksDevice(codewriterRelay, this.context.resourceManager).catch((e: Error): void => {
+        hilog.error(DOMAIN, 'VERA', 'Codewriter benchmarks launch failed: ' + e.message)
+      })
+    }
   }
 
   /**
@@ -555,16 +676,27 @@ export default class EntryAbility extends UIAbility {
   /**
    * Where vera-server lives, given the same way as the key:
    *     --ps veraServer http://host:port
+
+   * Whether every model request is answered on the phone (LocalModel.ets) instead of by the cloud:
+   *     --ps localModel 1      (and --ps localModel 0 to go back)
+   * Kept like the others. The first time it is on, the model file is downloaded (fetchLocalModel).
    */
-  private extractServerUrl(want: Want): void {
-    let params = want.parameters as Record<string, Object>
-    let url = params['veraServer']
-    if (url === null || url === undefined || typeof url !== 'string') { return }
-    let text = (url as string).trim()
-    if (text.length === 0) { return }
+  private extractLocalModel(want: Want): void {
+    let v = (want.parameters as Record<string, Object>)['localModel']
+    if (typeof v !== 'string' || (v as string).trim().length === 0) { return }
+    let on = (v as string).trim() === '1'
     settings.init(this.context.filesDir)
-    settings.setServerUrl(text)
-    hilog.info(DOMAIN, 'VERA', 'vera-server address updated from launch parameter')
+    settings.setLocalModel(on)
+    hilog.info(DOMAIN, 'VERA', 'On-device model ' + (on ? 'on' : 'off') + ' from launch parameter')
+    if (!on) { releaseLocalModel() }
+    this.fetchLocalModel()
+  }
+
+  /** While the on-device model is on and its file is not here yet, it is downloaded once in the background. */
+  private fetchLocalModel(): void {
+    settings.init(this.context.filesDir)
+    if (!settings.useLocalModel() || localModelPresent()) { return }
+    downloadLocalModel(this.context, (status: string): void => { hilog.info(DOMAIN, 'VERA', status) })
   }
 
   /**
@@ -602,12 +734,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
-   * Development only: runs find_sdk_function's own search (both token and
-   * embedding) for one `need` string, so a ranking change can be checked
-   * without a real generation. Only sets a flag here, same reasoning as
-   * extractBenchmark -- embedding search needs the SDK corpus cache already
-   * warm, which only happens inside GeneratePage.ets's own resource
-   * loading. See VeraSdkProbe.ets.
+   * Development only: runs find_sdk_function's own embedding search for one
+   * `need` string, so a ranking change can be checked without a real
+   * generation. Only sets a flag here, same reasoning as extractBenchmark --
+   * the search is ready only after GeneratePage.ets's own resource loading
+   * started it. See VeraSdkProbe.ets.
    */
   private extractSdkSearchProbe(want: Want): void {
     let params = want.parameters as Record<string, Object>
@@ -623,9 +754,9 @@ export default class EntryAbility extends UIAbility {
    *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn \
    *     --ps veraBenchmark 1
    *
-   * Only sets a flag here, not run directly: the benchmark needs both
-   * corpus caches already warm, which only happens inside
-   * GeneratePage.ets's own resource loading, not at this point.
+   * Only sets a flag here, not run directly: the benchmark needs the search
+   * ready, which only happens after GeneratePage.ets's own resource loading,
+   * not at this point.
    * GeneratePage.ensureEmbeddingsReady() is what actually calls
    * runSearchBenchmark(), once ready.
    */
@@ -638,9 +769,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
-   * Development only: dumps find_sdk_function's token and embedding rankings
-   * for the gold `need` strings (VeraSdkEval.ets). Sets a flag here, same as
-   * extractBenchmark; GeneratePage.ets runs it once the embedding caches are warm.
+   * Development only: dumps find_sdk_function's embedding rankings for the
+   * gold `need` strings (VeraSdkEval.ets). Sets a flag here, same as
+   * extractBenchmark; GeneratePage.ets runs it once the search is ready.
    *
    *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn --ps veraSdkEval 1
    */
@@ -650,30 +781,6 @@ export default class EntryAbility extends UIAbility {
     if (flag === null || flag === undefined) { return }
     requestSdkEval()
     hilog.info(DOMAIN, 'VERA', 'VERA-SDKEVAL requested from launch parameter')
-  }
-
-  /**
-   * Development only: scores the UI component selector on the gold prompts
-   * (VeraUiEval.ets). Sets a flag; GeneratePage.ets runs it once the embedding
-   * index is warm.
-   *
-   *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn --ps veraUiEval 1
-   */
-  private extractUiEval(want: Want): void {
-    let params = want.parameters as Record<string, Object>
-    let flag = params['veraUiEval']
-    if (flag === null || flag === undefined) { return }
-    requestUiEval()
-    hilog.info(DOMAIN, 'VERA', 'VERA-UI-EVAL requested from launch parameter')
-  }
-
-  /** Development only: `--ps veraUiAb 1` compares the UI selection modes (VeraUiAb.ets). */
-  private extractUiAb(want: Want): void {
-    let params = want.parameters as Record<string, Object>
-    let flag = params['veraUiAb']
-    if (flag === null || flag === undefined) { return }
-    requestUiAb()
-    hilog.info(DOMAIN, 'VERA', 'VERA-UI-AB requested from launch parameter')
   }
 
   private extractCompose(want: Want): void {
@@ -782,7 +889,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    if (this.vmSafetyLaunchMode !== 'normal') { return }
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onWindowStageCreate')
+    this.initializeRuntimeMaintenance()
+    this.initializeUi()
     this.contentReady = false
     let generation = ++this.windowStageGeneration
     this.activeWindowStage = windowStage
@@ -793,7 +903,12 @@ export default class EntryAbility extends UIAbility {
       if (generation !== this.windowStageGeneration) { return }
       this.navigateToProject()
     }
+    session.onProjectRefresh = (projectId: string, isCurrent: () => boolean): void => {
+      InProcessHost.get().postAppRefresh(projectId,
+        (): Promise<WidgetActionTarget | null> => resolveAppRefreshTarget(projectId, isCurrent), isCurrent)
+    }
     this.navigationSession = session
+    session.setForeground(this.foreground)
     let storage = new LocalStorage()
     storage.setOrCreate('navigationSession', session)
     this.normalLayoutFullScreen = false
@@ -863,6 +978,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private navigateToProject(): void {
+    if (this.vmSafetyLaunchMode !== 'normal') { return }
     let generation = this.windowStageGeneration
     if (!this.contentReady || this.activeWindowStage === null || this.pendingRoute === null ||
       this.navigationSession === null || this.navigationSession.pathStack === null ||
@@ -1009,6 +1125,18 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    this.widgetActionCleanup?.()
+    this.widgetActionCleanup = null
+    if (this.vmSafetyLaunchMode !== 'normal') {
+      this.vmSafetyLaunchMode = 'destroyed'
+      this.vmSafetyBenchmarkGeneration++
+      this.vmSafetyBenchmarkActive = false
+      if (this.vmSafetyBenchmarkTimer !== -1) {
+        clearTimeout(this.vmSafetyBenchmarkTimer)
+        this.vmSafetyBenchmarkTimer = -1
+      }
+      return
+    }
     this.invalidateWindowStage()
     this.launchRevision++
     this.pendingRoute = null
@@ -1017,20 +1145,65 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    if (this.vmSafetyLaunchMode !== 'normal') { return }
     this.invalidateWindowStage()
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onWindowStageDestroy')
   }
 
   onForeground(): void {
+    if (this.vmSafetyLaunchMode !== 'normal') { return }
+    this.initializeRuntimeMaintenance()
+    this.initialCallBackgroundPending = false
+    this.diagnosticForegroundCount++
+    StateLifecycleDiag.emit('MAIN', 'FOREGROUND')
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onForeground')
     AppStorage.setOrCreate('veraForeground', true)
     AppStorage.setOrCreate('veraResume', Date.now())
+    this.foreground = true
+    this.navigationSession?.setForeground(true)
     refreshForms()
   }
 
+  private async checkpointBackground(): Promise<void> {
+    const operation = StateLifecycleDiag.operation()
+    const started = StateLifecycleDiag.now()
+    const foregroundCount = this.diagnosticForegroundCount
+    try {
+      await widgetBackground.checkpoint(async (grant: WidgetBackgroundGrant | null): Promise<void> => {
+        try {
+          await InProcessHost.get().checkpointBackground()
+        } finally {
+          const budget = grant === null ? BACKGROUND_FLUSH_MS : Math.min(BACKGROUND_FLUSH_MS, grant.remainingMs())
+          try { await flushCardRefreshes(budget) }
+          catch {
+            try { hilog.error(DOMAIN, 'VERA', 'Background widget flush failed') } catch {}
+          }
+        }
+      }, (event: BackgroundEvent, outcome: BackgroundOutcome, expired?: boolean): void => {
+        if (event === 'BG_BEGIN') {
+          StateLifecycleDiag.emit('MAIN', event, operation)
+        } else {
+          StateLifecycleDiag.emit('MAIN', event, operation, outcome, StateLifecycleDiag.elapsed(started),
+            this.diagnosticForegroundCount !== foregroundCount, undefined, expired)
+        }
+      })
+    } catch {
+      try { hilog.error(DOMAIN, 'VERA', 'Background state checkpoint failed') } catch {}
+    }
+  }
+
   onBackground(): void {
+    if (this.vmSafetyLaunchMode !== 'normal') { return }
     hilog.info(DOMAIN, 'VERA', 'EntryAbility onBackground')
     AppStorage.setOrCreate('veraForeground', false)
+    this.foreground = false
+    this.navigationSession?.setForeground(false)
+    if (this.initialCallBackgroundPending) {
+      this.initialCallBackgroundPending = false
+      return
+    }
+    this.checkpointBackground()
+
     // The NPU model's ~2.2 GB returns to the system while backgrounded;
     // the next foreground generation pays the restore (~1-2 s) -- the
     // consecutive-generation rate is what this trade buys (no per-call

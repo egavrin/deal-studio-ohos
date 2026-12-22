@@ -57,6 +57,10 @@ if(EXISTS ${LLAMA_DIR}/CMakeLists.txt)
   # fully-static, dependency-free .so BUILD_SHARED_LIBS=OFF above is already
   # going for.
   set(GGML_OPENMP OFF CACHE BOOL "Use ggml's own thread pool, not libomp")
+  # Without it a cross build is baseline armv8-a, and the quantised matrix products run without the dot-product
+  # instructions: the on-device model read a prompt at ~48 tokens/s on a phone whose CPU has them. dotprod and fp16 are
+  # in every core HarmonyOS NEXT runs on; i8mm is not, and would be SIGILL on the phones without it.
+  set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "ggml's -march for the phone")
   # ggml's own CMakeLists.txt only defines _GNU_SOURCE when
   # CMAKE_SYSTEM_NAME matches "Linux" or "Android" (ggml/src/CMakeLists.txt);
   # the OHOS toolchain sets CMAKE_SYSTEM_NAME to "OHOS", so that guard never

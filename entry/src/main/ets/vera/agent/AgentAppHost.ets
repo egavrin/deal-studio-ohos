@@ -1,17 +1,23 @@
-import { AgentHost, HoleRecord, checkAgent, agentCancellation } from './AgentHost'
-import { BlockRequest, BlockFill, fillSections } from '../SectionFill'
+import { CodeRequest, CodeRequestHandler, CodeResponse } from '../codewriter/routing/CodeRequestRouter'
+import { AgentHost, HoleRecord, checkAgent, agentCancellation, lookupText } from './AgentHost'
+import { BlockRequest, BlockFill, PreparedSections, fillSections, prepareSections, resumeSections } from '../SectionFill'
 import { appBlockCalls } from '../SectionFillApp'
 import { askJev } from '../VeraCompose'
-import { deepseek, discoveryToolResult } from '../DeepSeekEngine'
+import { deepseek, discoveryToolResult, SEARCH_MIN_SCORE_AGAIN } from '../DeepSeekEngine'
+import { isSdkTargetImplemented } from '../VeraSdkBackend'
+import { poolTargetsIfBuilt } from '../VeraIntentIndex'
 import { settings } from '../SettingsStore'
 import { trace, traceLookup } from '../VeraTiming'
 import { OperationCancellation } from '../OperationCancellation'
 import { checkWidgetProgramOffMain } from './WidgetCheckTask'
+import { noteLocalLanguage } from '../LocalPrompt'
 
 export function appAgentHost(status: (text: string) => void, preview: (vbc2: string) => void,
     cancelled: () => boolean = (): boolean => false, language: string = '', surfaceGuide: string = '',
-    cancellation?: OperationCancellation): AgentHost {
+    cancellation?: OperationCancellation, handleCodeRequest?: CodeRequestHandler): AgentHost {
   let host = new AgentHost()
+  /** The route's own status line, put back after a search has waited for its model. */
+  let shown = ''
   host.cancellation = cancellation
   host.cancelled = (): boolean => cancelled() || (cancellation !== undefined && cancellation.isCancelled())
   let operation = cancellation !== undefined ? cancellation : agentCancellation(host)
@@ -36,36 +42,65 @@ export function appAgentHost(status: (text: string) => void, preview: (vbc2: str
   host.fillBlocks = async (request: BlockRequest): Promise<BlockFill> => {
     checkAgent(host)
     try {
-      return await fillSections(request, appBlockCalls(settings.hasExaKey(), host.status, host.cancelled, operation))
+      return await fillSections(request, appBlockCalls(settings.hasExaKey(), host.status, host.cancelled, operation, host.handleCodeRequest!))
     } finally {
       checkAgent(host)
     }
   }
+  host.prepareBlocks = (request: BlockRequest): Promise<PreparedSections> =>
+    prepareSections(request, appBlockCalls(settings.hasExaKey(), host.status, host.cancelled, operation, host.handleCodeRequest!))
+  host.resumeBlocks = (prepared: PreparedSections, request: BlockRequest): Promise<BlockFill> =>
+    resumeSections(prepared, request, appBlockCalls(settings.hasExaKey(), host.status, host.cancelled, operation, host.handleCodeRequest!))
   host.language = language
+  // The on-device model was trained with the language cut out of the hole writers' system prompts (LocalPrompt.ets).
+  noteLocalLanguage(language)
   // Make widget plays the app's clock to check the card: off the UI thread, or a game that never rests freezes the app.
   host.checkWidget = checkWidgetProgramOffMain
   host.surfaceGuide = surfaceGuide
-  host.askCode = async (system: string, user: string, budget: number, think: boolean): Promise<string | null> => {
+  let writer = handleCodeRequest !== undefined ? handleCodeRequest : deepseek.codeRequestHandler(operation)
+  host.handleCodeRequest = async <R extends CodeResponse>(request: CodeRequest<R>): Promise<R> => {
     checkAgent(host)
-    try {
-      let answer = await deepseek.extractTemplateAnswer(system, user, budget,
-        think ? 'A section of its own, thinking' : 'A section of its own', think, operation)
-      host.lastCodeFinish = answer.finishReason
-      return answer.text
-    } finally {
-      checkAgent(host)
-    }
+    try { return await writer(request) } finally { checkAgent(host) }
   }
-  host.lookup = async (need: string): Promise<string> => {
+  // An SDK function with an adapter, or an intent this phone is known to still have (poolTargetsIfBuilt: the registry's own
+  // targets, and a catalogue row only while the registry names its intent); while the pool is not built (the search not
+  // ready) or the registry was never read, what cannot be told is kept, as before.
+  host.callable = (target: string): boolean => {
+    if (isSdkTargetImplemented(target)) { return true }
+    let pool = poolTargetsIfBuilt()
+    return pool === null || pool.has(target)
+  }
+  host.lookup = async (need: string, again: boolean = false): Promise<string> => {
     checkAgent(host)
     let asked = need.substring(0, 300)
+    // What the search waits for (its model's download on the first start), then, once it is ready (''), the route's own
+    // line again: the route says what it does next only when it next does something.
+    let waited = false
+    let waiting = (text: string): void => {
+      if (host.cancelled()) { return }
+      if (text.length > 0) { waited = true; status(text) } else if (waited) { waited = false; status(shown) }
+    }
     try {
-      let intent = await discoveryToolResult('find_intent_function', asked, 0, true, operation)
-      traceLookup('find_intent_function', asked, true, intent)
+      let sdk = await discoveryToolResult('find_sdk_function', asked, 0, operation, waiting)
+      traceLookup('find_sdk_function', asked, sdk)
       checkAgent(host)
-      let sdk = await discoveryToolResult('find_sdk_function', asked, 0, false, operation)
-      traceLookup('find_sdk_function', asked, false, sdk)
-      return 'find_intent_function:\n' + intent + '\nfind_sdk_function:\n' + sdk
+      let intent = await discoveryToolResult('find_intent_function', asked, 0, operation, waiting)
+      traceLookup('find_intent_function', asked, intent)
+      let text = lookupText(sdk, intent)
+      // Nothing near a need the plan says the phone does, or near a change (AgentSectionEdit.ets, AgentSurfaceEdit.ets):
+      // ask again just under the cutoff (SEARCH_MIN_SCORE_AGAIN), which is where the measurement found working
+      // capabilities sitting. The writer is asked once and never looks again, so an empty answer here is the end of it;
+      // for every other need the cutoff stands, noise and all. The on-device model's shorter lists hold on both asks
+      // (LOCAL_SEARCH_LIMIT: 8 of each, not 16).
+      if (text.length === 0 && again) {
+        sdk = await discoveryToolResult('find_sdk_function', asked, 1, operation, waiting, undefined, SEARCH_MIN_SCORE_AGAIN)
+        traceLookup('find_sdk_function', asked, sdk)
+        checkAgent(host)
+        intent = await discoveryToolResult('find_intent_function', asked, 1, operation, waiting, undefined, SEARCH_MIN_SCORE_AGAIN)
+        traceLookup('find_intent_function', asked, intent)
+        text = lookupText(sdk, intent)
+      }
+      return text
     } finally {
       checkAgent(host)
     }
@@ -88,7 +123,10 @@ export function appAgentHost(status: (text: string) => void, preview: (vbc2: str
     fields['lookup'] = r.lookup
     trace('hole', fields)
   }
-  host.status = (text: string): void => { if (!host.cancelled()) { status(text) } }
+  host.status = (text: string): void => {
+    shown = text
+    if (!host.cancelled()) { status(text) }
+  }
   host.preview = (vbc2: string): void => { if (!host.cancelled()) { preview(vbc2) } }
   return host
 }

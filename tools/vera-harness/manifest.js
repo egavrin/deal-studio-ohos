@@ -54,11 +54,9 @@ const families = [
   ['section-', 'composition'],
   ['hole-', 'composition'],
   ['port-bind-', 'composition'],
-  ['verify-', 'composition'],
   ['intent-', 'composition'],
   ['idea-deck-', 'composition'],
   ['record-', 'composition'],
-  ['coverage-eval-', 'composition'],
   ['live-', 'live'],
   ['source-', 'live'],
   ['date-field-', 'ui'],
@@ -74,6 +72,12 @@ const families = [
 ]
 
 const overrides = {
+  'writer-parity-check.js': {
+    args: process.env.VERA_UPSTREAM_ETS_ROOT ? [process.env.VERA_UPSTREAM_ETS_ROOT] : [],
+    env: ['VERA_UPSTREAM_ETS_ROOT'],
+    family: 'agent',
+    timeout: 600000,
+  },
   'prompt-check.js': {
     args: [root, path.join(os.tmpdir(), 'vera-prompt-verification.json')],
     family: 'prompt',
@@ -95,11 +99,6 @@ const overrides = {
   'calendar-sdk-check.js': {
     env: ['VERA_CALENDAR_SDK_PATH'],
     family: 'ui',
-  },
-  'coverage-eval-check.js': {
-    skipOn: ['win32'],
-    family: 'composition',
-    reason: 'needs symlink support (EPERM on Windows)',
   },
 }
 

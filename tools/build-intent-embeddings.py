@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 Precomputes EmbeddingGemma vectors for every intent in tools/intent-summaries.json,
-host-side, and writes the rawfile VeraIntentEmbeddingCache.ets seeds its cache
-from, so a fresh install does not spend ~90 s embedding ~640 intents on the
-phone. The intent counterpart of tools/build-sdk-embeddings.py, with the same
+host-side, and writes the rawfile VeraIntentEmbeddingCache.ets reads first, so a
+fresh install does not spend ~90 s embedding ~640 intents on the phone; the phone
+embeds only what this file lacks (the catalogue rows, apps this phone did not
+have). The intent counterpart of tools/build-sdk-embeddings.py, with the same
 host llama-embedding and the same GGUF.
 
 Differences from the SDK file, on purpose: the set of intents is per-phone (the

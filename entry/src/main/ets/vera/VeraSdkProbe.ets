@@ -2,7 +2,7 @@
  * Calls one sdk.call target, named entirely on the command line, and writes
  * down what came back -- the same role IntentProbe.ets plays for the intent
  * registry, for VeraSdkBackend.ets's ADAPTERS instead. Also runs
- * find_sdk_function's own search directly (both token and embedding), so a
+ * find_sdk_function's own embedding search directly, so a
  * ranking change can be checked without going through a real generation.
  *
  *   hdc shell aa start -a EntryAbility -b com.vera.probe.dyn \
@@ -23,7 +23,7 @@
 
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { runSdkAdapter, isSdkTargetImplemented } from './VeraSdkBackend'
-import { findSdkFunctionFromCache, SdkEntry } from './VeraSdkIndex'
+import { SdkEntry } from './VeraSdkIndex'
 import { findSdkFunctionByEmbedding } from './VeraSdkEmbeddingCache'
 
 const DOMAIN = 0x0000
@@ -38,11 +38,8 @@ function describe(entries: SdkEntry[]): string {
 }
 
 export async function runSdkSearchProbe(need: string): Promise<void> {
-  let token = findSdkFunctionFromCache(need, 8)
-  hilog.info(DOMAIN, 'VERA', 'VERA-SDK-PROBE token need="' + need + '" ' + describe(token))
   let embedding = await findSdkFunctionByEmbedding(need, 8)
-  hilog.info(DOMAIN, 'VERA', 'VERA-SDK-PROBE embedding need="' + need + '" ' +
-    (embedding === null ? 'n/a' : describe(embedding)))
+  hilog.info(DOMAIN, 'VERA', 'VERA-SDK-PROBE embedding need="' + need + '" ' + describe(embedding))
 }
 
 // Embedding search needs the SDK corpus cache already warm, which only
