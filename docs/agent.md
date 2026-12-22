@@ -167,7 +167,7 @@ back from the classifier as `part` and from the plan as a tumbling coin, and too
 | spinning class schedule for the week with times and instructors | asked ("spinning"), none | no | 9.4 s |
 | tip calculator: bill amount, tip percent and number of people | not asked | no | 2.8 s |
 | water reminder every 2 hours with a log of glasses drunk today | not asked | no | 18.3 s |
-| coin flip to decide who goes first, with a count of heads and tails | none (was part) | built as an ordinary need | 22.1 s (was 48.3 s) |
+| coin flip to decide who goes first, with a count of heads and tails | none (was part) | built as an ordinary need | 22.1 s era-dependent (see README.md for the current baselines) |
 | a breathing exercise timer with an animated circle that grows and shrinks | part | yes, beside the countdown | 13.7-50.6 s |
 
 A gate word costs one classifier call of about 1.6 s. The breathing circle reads the countdown's phase but its label said

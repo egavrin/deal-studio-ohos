@@ -33,7 +33,7 @@ import { LOCAL_MODEL } from '../vera/LocalModelConfig'
 import { ensureCapabilities, searchReady, searchSucceeded } from '../vera/VeraCapabilities'
 import { loadCatalogFile } from '../vera/VeraCatalogFile'
 import { modelSupportNote } from '../vera/VeraEmbeddings'
-import { RunLogRecord, appendRunLog } from '../vera/VeraRunLog'
+import { RunLogRecord, appendRunLog, StageCall } from '../vera/VeraRunLog'
 import { benchmarkRequested, runSearchBenchmark } from '../vera/VeraSearchBenchmark'
 import { sdkSearchRequested, runSdkSearchProbe } from '../vera/VeraSdkProbe'
 import { selectUiForPrompt, UI_TOOL_NOTE } from '../vera/VeraUiSelect'
@@ -62,7 +62,7 @@ import { templateSelectEnabled } from '../vera/VeraTemplateSelectFlag'
 import { ToolCall, ToolTotal, toolCalls, resetToolLog, toolTotals, toolMs } from '../vera/ToolLog'
 import { ServiceNote, serviceNotes, resetServiceHealth, describeService, silent, serviceTrouble } from '../vera/ServiceHealth'
 import { Stage, addStage, appMs, yourMs, byWho, WHO_MODEL, WHO_JEV, WHO_SEARCH, WHO_PHONE, WHO_YOU } from '../vera/RunStages'
-import { SelectorCall, selectorCalls, selectorTotals, selectorStages, selectorLabel } from '../vera/SelectorMetrics'
+import { SelectorCall, selectorCalls, selectorTotals, selectorStages, selectorLabel, selectorRecording } from '../vera/SelectorMetrics'
 import { compositionFromJson, compositionToJson, editComposition, selectEdit, Composition, CompositionEdit, EditResult } from '../vera/VeraComposition'
 
 const MAX_RETRIES: number = 3
@@ -489,6 +489,8 @@ export struct GeneratePage {
   private metricCloudPriced: boolean = false
   private metricRates: number[] = []
   private metricSeenSideCalls: Set<SideCall> = new Set<SideCall>()
+  /** The stage-level calls of the current run, for the run log's stageCalls. */
+  private runStageCalls: StageCall[] = []
   private metricPendingRuns: Set<number> = new Set<number>()
   private metricStaleRuns: Set<number> = new Set<number>()
 
@@ -520,6 +522,9 @@ export struct GeneratePage {
     this.metricPriced = this.metricLocal || this.metricCloudPriced
     this.metricRates = [this.ratePerMillion('cache'), this.ratePerMillion('fresh'), this.ratePerMillion('output')]
     this.metricSeenSideCalls = new Set<SideCall>()
+    // The stage-level calls of THIS run (plan / compose side calls / writer
+    // attempts), for the run log's stageCalls breakdown.
+    this.runStageCalls = []
     // A new run starts its own figures here; the cumulative ones above go on
     // accumulating for the Metrics tab and the saved version.
     this.runMetrics = new VersionMetrics()
@@ -588,6 +593,14 @@ export struct GeneratePage {
     for (let call of deepseek.getSideCalls(this.activeOperation)) {
       if (this.metricSeenSideCalls.has(call)) { continue }
       this.metricSeenSideCalls.add(call)
+      // Record the stage call for the run log's breakdown.
+      let stage = new StageCall()
+      stage.purpose = call.purpose
+      stage.inputTokens = call.inputTokens
+      stage.cachedTokens = call.cachedTokens
+      stage.outputTokens = call.outputTokens
+      stage.ok = call.ok
+      this.runStageCalls.push(stage)
       // Every side call is one model request this run sent, answered or not.
       this.runModelCalls++
       if (!call.ok || (call.inputTokens === 0 && call.outputTokens === 0)) {
@@ -609,6 +622,16 @@ export struct GeneratePage {
   private recordMetricResult(run: number, result: GenerateResult): void {
     if (this.metricRunId !== run) { return }
     let known = result.inputTokens > 0 || result.outputTokens > 0
+    // The program (writer) attempt, recorded as a stage call for the run log.
+    let stage = new StageCall()
+    stage.purpose = 'Program (writer attempt)'
+    stage.inputTokens = known ? result.inputTokens : 0
+    stage.cachedTokens = result.cacheHitTokens
+    stage.outputTokens = known ? result.outputTokens : 0
+    stage.ok = known
+    this.runStageCalls.push(stage)
+    // The single writer is the cloud model (main removed the mode selector),
+    // so a complete run's cache hits are always comparable.
     let cached = known ? result.cacheHitTokens : -1
     this.addMetricUsage(known ? result.inputTokens : -1, cached,
       known ? result.outputTokens : -1, this.metricPriced, this.metricLocal)
@@ -683,8 +706,14 @@ export struct GeneratePage {
       rec.selectorCalls = this.selectorMetrics
       rec.selectorMs = selectors.ms
       rec.selectorHttpRequests = selectors.requests
-      rec.localSelectorCalls = selectors.localCalls
+      rec.localSelectorCalls = selectors.localSelectorCalls
+      rec.localDecisionCalls = selectors.localDecisionCalls
+      rec.localDecisionQuestions = selectors.localQuestions
+      rec.localDecisionAnswered = selectors.localAnswered
+      rec.localDecisionTypes = selectors.localTypes
+      rec.recordedBodies = selectorRecording()
       rec.modelCalls = this.runModelCalls + selectors.requests + selectors.localCalls
+      rec.stageCalls = this.runStageCalls
       rec.inputTokens = run.inputTokens
       rec.cacheHitTokens = run.cacheHitTokens
       rec.outputTokens = run.outputTokens
@@ -763,6 +792,7 @@ export struct GeneratePage {
     this.metricTotals = new VersionMetrics()
     this.metricRunId = -1
     this.metricSeenSideCalls = new Set<SideCall>()
+    this.runStageCalls = []
     this.compiledSource = ''
     this.compiledVbc2 = ''
     this.generatedSource = ''
@@ -2651,9 +2681,10 @@ host.worldGuide = this.worldGuide
   }
 
   private selectorDetail(call: SelectorCall): string {
-    let cost = call.backend === 'local-experimental' ? '$0 API cost' :
+    let onDevice = call.backend === 'local-experimental' || call.backend === 'local-decision'
+    let cost = onDevice ? '$0 API cost' :
       (call.estimatedUsd >= 0 ? '~' + this.formatUsd(call.estimatedUsd) : 'cost unknown')
-    let usage = call.backend === 'local-experimental' ? '' :
+    let usage = onDevice ? '' :
       (' · ' + (call.inputTokens >= 0 ? call.inputTokens.toString() : '?') + ' input / ' +
       (call.outputTokens >= 0 ? call.outputTokens.toString() : '?') + ' output tokens')
     return call.answered.toString() + '/' + call.questions.toString() + ' questions answered · ' +
@@ -2662,11 +2693,29 @@ host.worldGuide = this.worldGuide
       (!call.ok ? ' · ' + call.error : ''))
   }
 
+  /** The on-device served fraction, with its per-type breakdown, or ''. */
+  private localServedLine(): string {
+    let totals = selectorTotals(this.selectorMetrics)
+    if (totals.localQuestions === 0) { return '' }
+    let pct = Math.round(100 * totals.localAnswered / totals.localQuestions)
+    let line = 'On-device served ' + totals.localAnswered.toString() + '/' + totals.localQuestions.toString() +
+      ' questions (' + pct.toString() + '%)'
+    let types = Object.keys(totals.localTypes).sort()
+    for (let key of types) {
+      let pair = totals.localTypes[key]
+      line += ' · ' + key + ' ' + pair[1].toString() + '/' + pair[0].toString()
+    }
+    return line
+  }
+
   @LocalBuilder
   selectorPanel() {
-    MetricCard({ title: 'Selector calls', value: this.formatMs(selectorTotals(this.selectorMetrics).ms) }) {
-      Text('Separate from cloud planning and code writing. Local inference has no model API charge.')
+    MetricCard({ title: 'Jev decision calls', value: this.formatMs(selectorTotals(this.selectorMetrics).ms) }) {
+      Text('Every source this run used. Rows show each call\'s own time; the headline is wall-clock, so concurrent local and cloud calls are not double-counted. Local inference has no model API charge.')
         .fontSize(11).fontColor(app.inkMuted).width('100%')
+      if (this.localServedLine().length > 0) {
+        Text(this.localServedLine()).fontSize(11).fontColor(app.inkMuted).width('100%')
+      }
       ForEach(this.selectorMetrics, (call: SelectorCall, index: number) => {
         MetricLine({ title: selectorLabel(call.backend), right: this.formatMs(call.ms),
           detail: this.selectorDetail(call), bad: !call.ok })

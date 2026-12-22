@@ -14,6 +14,7 @@ import { app, TonalButton, QuietButton } from '../components/AppStyle'
  * is shown; nothing is handed back.
  */
 const SWITCH_USB: string = 'usb'
+const SWITCH_JEV_LOCAL: string = 'jev-local'
 const PLAN_CLOUD: string = 'plan-cloud'
 const WRITER_CLOUD: string = 'writer-cloud'
 const WRITER_LOCAL: string = 'writer-local'
@@ -28,6 +29,8 @@ export struct SettingsPage {
 
   @State model: string = ''
   @State selector: string = SELECTOR_TYPESAFE
+  @State localDecisionsOn: boolean = settings.useJevLocal()
+  @State sourceAdjusted: boolean = false
   @State localSelectorNote: string = ''
   @State usbNetStatus: string = 'off'
   @State localOn: boolean = false
@@ -191,6 +194,28 @@ export struct SettingsPage {
             .width('100%')
           }
           .width('100%')
+
+          // The on-device decision model (our branch's hybrid route): a toggle
+          // that says whether the phone's Laya answer the easy decisions,
+          // with the selected source answering the rest.
+          this.section('Jev decisions', '')
+          Column() {
+            this.switchRow(SWITCH_JEV_LOCAL)
+            if (this.sourceAdjusted) {
+              Text('The experimental on-device selector was switched off: the decision model needs a cloud source for the half it declines.')
+                .fontSize(12).fontColor(app.inkMuted).width('100%')
+                .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+            }
+            Text(this.localDecisionsOn
+              ? 'Simple decisions run on the phone; the selected source above answers code reading and anything the phone is unsure about. Saved across restarts.'
+              : 'Every Jev decision uses the selected source. Saved across restarts.')
+              .fontSize(12).fontColor(app.inkMuted).width('100%')
+              .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+          }
+          .width('100%')
+          .padding(14)
+          .backgroundColor(app.surface)
+          .borderRadius(14)
 
           // Every key on the phone, once: the steps above only say when one they need is missing.
           this.section('Keys', '')
@@ -502,23 +527,39 @@ export struct SettingsPage {
   }
 
   private switchOn(which: string): boolean {
+    if (which === SWITCH_JEV_LOCAL) { return settings.useJevLocal() }
     return usbNetIsOn(this.usbNetStatus)
   }
 
   private flip(which: string): void {
+    if (which === SWITCH_JEV_LOCAL) {
+      let on = !settings.useJevLocal()
+      settings.setJevLocalEnabled(on)
+      this.localDecisionsOn = settings.useJevLocal()
+      if (on && settings.useLocalSelector()) {
+        settings.setSelectorMode(settings.hasApiKey() ? SELECTOR_LLM : SELECTOR_TYPESAFE)
+        this.selector = settings.getSelectorMode()
+        this.sourceAdjusted = true
+      }
+      return
+    }
     this.toggleUsbNet()
   }
 
-  private switchTitle(which: string): string { return 'USB network' }
+  private switchTitle(which: string): string {
+    if (which === SWITCH_JEV_LOCAL) { return 'On-device decisions' }
+    return 'USB network'
+  }
 
   private switchLine(which: string): string {
+    if (which === SWITCH_JEV_LOCAL) {
+      return this.localDecisionsOn
+        ? 'Simple decisions on the phone; the selected source answers the rest'
+        : 'Every Jev decision uses the selected source'
+    }
     return this.usbNetLine()
   }
 
-  /**
-   * One switch. It is named, not given its state: a builder's arguments are copied when it is built, so a state passed in
-   * would leave the switch where it was drawn first; read here, it follows the state.
-   */
   @Builder
   switchRow(which: string) {
     Row({ space: 12 }) {

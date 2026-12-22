@@ -1,9 +1,9 @@
-{
+﻿{
   "apiType": "stageMode",
   "buildOption": {
     "externalNativeOptions": {
       "path": "./src/main/cpp/CMakeLists.txt",
-      "arguments": "",
+      "arguments": "-DVERA_LOCAL_JEV_ARCHIVE=/tmp/vlj/target-ohos/aarch64-unknown-linux-ohos/release/liblocal_jev.a",
       "cppFlags": ""
     }
   },

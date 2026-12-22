@@ -270,3 +270,17 @@ Adding a component means editing the catalogue, adding a case in
 validator and the prompt follow from the catalogue on their own. The renderer
 keeps a second hardcoded list of kinds it can draw and complains on startup if
 it drifts from the catalogue.
+
+## The data-integrity law (2026-12-17, learned the hard way)
+
+This project produces measurement decks and docs whose numbers carry decisions. Five rules, all non-negotiable:
+
+1. **Re-measure, don't reconcile.** When a number's correctness is questioned, run the experiment (n≥3, cold+warm) — never patch documents to make numbers agree. The run log is the instrument; both models' bundles are archived in `.local-jev/` and `/home/ls/backups/vera-model-archive-20261217.tar`.
+
+2. **Fix the class, not the instance.** When a stale number/claim is found, grep EVERY artifact for the pattern (all four decks + the README + host-eval), fix all hits, and attach the sweep output to the report. `python3 tools/local-jev/eval/data-consistency-sweep.py` must print ZERO before any commit that touches numbers. No sweep output in the report = the work is incomplete — push back.
+
+3. **Follow the dependency graph of claims.** When a premise falls (a baseline was wrong, a measurement was contaminated), grep for every CLAIM built on it — "parity", "dominated", "closed", speed percentages — not just the numbers. The NPU "parity" claim survived three number-fixes because it was a claim, not a number.
+
+4. **Comparison scope**: the analysis pages (before the lever table) compare the NON-DISTILLED baseline with the cloud; optimizations (the distill, the prefix) appear only in the lever table. The honest CPU baseline is 39.2/37.6 s (n=3, 2026-12-17); the 27 s historical figure was the stale-NPU-graph path, never the pure CPU.
+
+5. **The NPU graph traps (two, both measured to have silently corrupted results)**: never leave `hiai-graph-*.pb` in `entry/src/main/resources/rawfile/` (it re-lands on every deploy). AND any graph swap must clear `filesDir`'s `hiai-graph-*.compiled` + `*.buildlog` — the engine restores the compiled cache by NAME on every cold start and silently executes the OLD model (this faked the 27 s baseline and both bad NPU verdicts: the "drift" attribution era AND the misattributed "re-opening"; the resolution: the F16 drifts, the F32 is exact — found only by buildlog-verified compiles). A fresh compile is proven ONLY by the buildlog's `plain build ok (bytes)` line — `rm -f` succeeding is not evidence.

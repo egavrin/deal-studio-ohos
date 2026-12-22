@@ -1,6 +1,19 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { SelectorCall } from './SelectorMetrics'
 
+/** One stage-level model call of a run: the plan, a compose side call, or
+ *  a program (writer) attempt -- with its own token usage, so the run log
+ *  can break the generation down by stage (planning / composing / code
+ *  generation; the Jev selection is already per-call in selectorCalls). */
+export class StageCall {
+  purpose: string = ''
+  inputTokens: number = 0
+  cachedTokens: number = 0
+  outputTokens: number = 0
+  ok: boolean = true
+}
+
+
 /**
  * An append-only record of one completed generation run, kept so that
  * latency, token use, cost and correctness can be tracked across runs
@@ -37,15 +50,30 @@ export class RunLogRecord {
   attempts: number = 0
   /** How many model requests the run sent: program attempts and compile
    *  repairs, tool round trips inside them, the agent's auxiliary calls, selector
-   *  HTTP attempts (including retries), local selector invocations, and one for a server run's /compile request. Not the number of user
-   *  requests -- each record is already one of those. */
+   *  HTTP attempts (including retries), on-device Jev invocations (the local
+   *  selector and the hybrid Laya model), and one for a server run's /compile
+   *  request. Not the number of user requests -- each record is already one. */
   modelCalls: number = 0
   /** Writer-only requests, separate from paid selector HTTP and native inference. */
   writerCalls: number = 0
   selectorMs: number = 0
   selectorHttpRequests: number = 0
+  /** The experimental shared-state selector's on-device invocations. */
   localSelectorCalls: number = 0
+  /** The hybrid Laya decision model's on-device invocations. */
+  localDecisionCalls: number = 0
+  /** Questions the local decision model was asked, and how many it served. */
+  localDecisionQuestions: number = 0
+  localDecisionAnswered: number = 0
+  /** Per question-type prefix, [asked, served], over the local decision calls. */
+  localDecisionTypes: Record<string, number[]> = {}
+  /** Present only under dev selector recording: each call's body and reply. */
+  recordedBodies: boolean = false
   selectorCalls: SelectorCall[] = []
+  /** The stage-level model calls (plan / compose side calls / writer
+   *  attempts) with per-call tokens; the Jev selection lives in
+   *  selectorCalls. Empty on old records. */
+  stageCalls: StageCall[] = []
   /** Prompt tokens (-1 when the provider did not report usage). */
   inputTokens: number = -1
   /** Prompt tokens reported as a cache hit (-1 when not reported). */

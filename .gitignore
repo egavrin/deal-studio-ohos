@@ -48,3 +48,7 @@ tools/vera-harness/out/
 # Local selector models, playground records, and Rust output.
 /.local-jev/
 /native/local-jev/target/
+
+# Machine-local HiAI serving graphs (hiai-gen.py, ~271 MB each); the build
+# packages them but they are never committed.
+entry/src/main/resources/rawfile/hiai-graph-*.pb
