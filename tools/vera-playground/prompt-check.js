@@ -10,6 +10,7 @@ const {createPlayground} = require('./server')
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vera-fresh-prompts-'))
   const nativeFetch = global.fetch
+  const selectorEnv = process.env.VERA_SELECTOR, writerEnv = process.env.VERA_WRITER
   const requests = [], pairs = [], plans = []
   const water = 'Help me track how much water I drink each day, with a daily goal and a log.'
   const plants = 'I need a small plant-care diary with watering dates and a note for each plant.'
@@ -19,7 +20,7 @@ async function main() {
   const groceries = 'Track what is in my kitchen and make a shopping list when an ingredient runs low.'
   let candidates = [water], hold = false, holdNovelty=false, outage=false, noveltyFailures=0, held, gate, release, blockAt = Infinity
   global.fetch = async (url, options) => {
-    if (url !== 'https://api.deepseek.com/chat/completions') return nativeFetch(url, options)
+    assert.equal(url, 'https://api.deepseek.com/chat/completions', 'no live provider may participate')
     const body = JSON.parse(options.body), user = JSON.parse(body.messages[1].content)
     requests.push({system:body.messages[0].content,user,at:Date.now()})
     const noveltyCall=body.messages[0].content.includes('semantic novelty')
@@ -60,6 +61,8 @@ async function main() {
   }
   let client
   try {
+    delete process.env.VERA_SELECTOR
+    process.env.VERA_WRITER = 'deepseek'
     client=await open()
     assert.equal(requests.length,0,'page load must not call a provider')
     assert.equal((await client.post('/api/random')).status,202)
@@ -96,6 +99,7 @@ async function main() {
     await client.post('/api/run',{auto:true})
     await client.until(()=>gate)
     await client.post('/api/stop')
+    blockAt=Infinity
     release()
     s=await client.until(s=>!s.busy)
     assert.equal(s.auto,false)
@@ -178,14 +182,86 @@ async function main() {
     assert.equal(requests.length,beforeRestart)
     assert.equal(s.history[0].promptGeneration.status,'interrupted')
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,interruptedId,'comparison.json'),'utf8')).promptGeneration.status,'interrupted')
+    await client.close()
+    const cortexDir = path.join(dir,'cortex')
+    process.env.VERA_SELECTOR = 'cortex'
+    client=await open({output:cortexDir})
+    const buildsBeforeCortex = pairs.length, plansBeforeCortex = plans.length
+    hold=false;candidates=[water]
+    assert.equal((await client.post('/api/random')).status,202)
+    s=await client.until(s=>!s.busy)
+    assert.equal(s.cortexOnly,true)
+    assert.equal(s.promptGeneration.status,'complete')
+    assert.equal(s.promptGeneration.prompt,water)
+    assert.match(s.notice,/Select Generate program\./)
+    assert.doesNotMatch(s.notice,/comparison/i)
+    assert.equal(s.history.length,0,'Random prompt must not start a program run')
+
+    const assertCortexCancellation = (state, reason) => {
+      const row = state.history[0]
+      assert.equal(state.busy,false)
+      assert.equal(state.auto,false)
+      assert.equal(state.canStop,false)
+      assert.equal(row.promptGeneration.status,'cancelled')
+      assert.match(row.promptGeneration.error,reason)
+      assert.equal(row.paths.cloud.status,'interrupted')
+      assert.deepEqual(row.paths.local,{status:'skipped'})
+      assert.equal(row.plan,null)
+      const saved = JSON.parse(fs.readFileSync(path.join(cortexDir,row.id,'comparison.json'),'utf8'))
+      assert.deepEqual(saved.paths,row.paths)
+    }
+    for (const stage of ['generating','verifying']) {
+      held=false;hold=stage==='generating';holdNovelty=stage==='verifying';candidates=[plants]
+      assert.equal((await client.post('/api/run',{auto:true})).status,202)
+      s=await client.until(s=>held&&s.promptGeneration?.status===stage)
+      assert.equal(s.history[0].paths.local.status,'skipped')
+      assert.equal((await client.post('/api/stop')).status,200)
+      s=await client.until(s=>!s.busy)
+      assertCortexCancellation(s,/No new program run will start/)
+    }
+    await client.close();client=await open({output:cortexDir,leaseMs:100})
+    held=false;hold=true;holdNovelty=false
+    assert.equal((await client.post('/api/run',{auto:true})).status,202)
+    assert.equal(held,true,'the Cortex heartbeat test must hold a live provider call')
+    // Polling /api/state would renew the heartbeat lease.
+    await new Promise(r=>setTimeout(r,350))
+    assertCortexCancellation(await client.state(),/heartbeat expired/)
+    assert.equal(pairs.length,buildsBeforeCortex,'cancelled Cortex requests must never start a build')
+    assert.equal(plans.length,plansBeforeCortex,'Cortex must never start shared planning')
+
+    const manualPrompt = 'Keep a log of library books and their return dates.'
+    const expectedWriter = {provider:'DeepSeek',model:'deepseek-flash'}
+    assert.equal((await client.post('/api/run',{prompt:manualPrompt})).status,202)
+    s=await client.until(s=>!s.busy&&s.history[0]?.prompt===manualPrompt)
+    const run = s.history[0]
+    assert.equal(run.paths.cloud.status,'complete')
+    assert.deepEqual(run.writer,expectedWriter)
+    const savedRun = JSON.parse(fs.readFileSync(path.join(cortexDir,run.id,'comparison.json'),'utf8'))
+    assert.deepEqual(savedRun.writer,expectedWriter)
+    await client.close()
+    process.env.VERA_WRITER = 'cortex'
+    client=await open({output:cortexDir})
+    s=await client.state()
+    assert.equal(s.writer.provider,'DevAgent')
+    assert.deepEqual(s.history.find(row=>row.id===run.id)?.writer,expectedWriter,'saved runs keep their original writer after restart')
+
     const report={revision:cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),command:'node tools/vera-playground/prompt-check.js',
-      inputs:'isolated DeepSeek candidates and semantic judgments, persisted generated-but-unrun history, duplicates in English/Russian/Chinese, HTTP 503, Auto, Stop, cancellation',
-      expected:'fresh generation on each request/iteration, semantic duplicate rejection, retries without terminal cap, provider recovery, one shared plan per pair, no calls after Stop or on load',
-      observed:{status:'pass',providerCalls:requests.length,plans,pairs,cancelled:true},artifactRoot:dir,
+      inputs:'isolated DeepSeek candidates and semantic judgments, persisted generated-but-unrun history, duplicates in English/Russian/Chinese, HTTP 503, Auto, Stop, heartbeat cancellation, Cortex selector',
+      expected:'fresh generation on each request/iteration, semantic duplicate rejection, retries without terminal cap, provider recovery, one shared plan per pair, no calls after Stop or on load, no local path on Cortex cancellation, Cortex Random prompt names Generate program, saved Cortex runs retain their writer after a restart',
+      observed:{status:'pass',providerCalls:requests.length,plans,pairs,cancelled:true,cortexCancellation:true,persistedWriter:savedRun.writer},artifactRoot:dir,
       scopedStatus:cp.execFileSync('git',['status','--porcelain','--','tools/vera-playground','tools/vera-harness/agent-run.js'],{encoding:'utf8'}),
       sourceHashes:Object.fromEntries(['server.js','public/app.js','public/index.html','public/style.css','README.md','check.js','pipeline-check.js','prompt-check.js','../vera-harness/agent-run.js'].map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname,file))).digest('hex')]))}
     fs.writeFileSync(path.join(dir,'report.json'),JSON.stringify(report,null,2))
     console.log(JSON.stringify({status:'pass',artifact:path.join(dir,'report.json')}))
-  } finally {global.fetch=nativeFetch;if(client)await client.close()}
+  } finally {
+    try { if(client)await client.close() }
+    finally {
+      global.fetch=nativeFetch
+      if (selectorEnv === undefined) delete process.env.VERA_SELECTOR
+      else process.env.VERA_SELECTOR = selectorEnv
+      if (writerEnv === undefined) delete process.env.VERA_WRITER
+      else process.env.VERA_WRITER = writerEnv
+    }
+  }
 }
 main().catch(error=>{console.error(error);process.exitCode=1})

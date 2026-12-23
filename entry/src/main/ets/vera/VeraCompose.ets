@@ -372,9 +372,7 @@ export function parseSketch(text: string): Sketch | null {
         }
       }
       if (input.kind === 'choice' && input.options.length === 0) { continue }
-      // Options labelled "25 minutes" whose values are 1500: the values are seconds, whatever the measure says.
-      if (input.kind === 'choice' && input.measure === 'minutes' && input.options.every((o: SketchOption): boolean => leadingNumber(o.label) > 0 &&
-        o.label.toLowerCase().indexOf('min') >= 0 && o.value === leadingNumber(o.label) * 60)) { input.measure = 'seconds' }
+      if (input.kind === 'choice' && input.measure === 'minutes' && minuteOptionsInSeconds(input.options)) { input.measure = 'seconds' }
       if (input.kind === 'choice') {
         // The starting choice is an option index; a model sometimes gives the option's value instead.
         let at = input.options.findIndex((o: SketchOption): boolean => o.value === input.value)
@@ -1373,6 +1371,20 @@ function leadingNumber(label: string): number {
   return digits.length > 0 ? parseInt(digits) : 0
 }
 
+/** Options labelled in minutes whose values are already seconds. Keep the legacy check during sketch parsing. */
+function minuteOptionsInSeconds(options: SketchOption[], allowDecimalLabels: boolean = false): boolean {
+  return options.every((o: SketchOption): boolean => {
+    if (!allowDecimalLabels) {
+      let minutes = leadingNumber(o.label)
+      return minutes > 0 && o.label.toLowerCase().indexOf('min') >= 0 && o.value === minutes * 60
+    }
+    let label = o.label.match(/^\s*(\d+(?:\.\d+)?|\.\d+)\s*min(?:ute)?s?\b/i)
+    if (label === null) { return false }
+    let seconds = Number(label[1]) * 60
+    return seconds > 0 && isFinite(seconds) && Math.abs(o.value - seconds) <= seconds * Number.EPSILON
+  })
+}
+
 /** Whether a stopwatch's list is its laps: the list or the stopwatch is named for laps, splits or rounds. */
 function isLapList(sketch: Sketch): boolean {
   if (!sketch.hasStopwatch || sketch.list === null) { return false }
@@ -1438,6 +1450,14 @@ function wordsOf(text: string): string[] {
 }
 
 function isTime(measure: string): boolean { return measure === 'seconds' || measure === 'minutes' }
+
+/** A choice's display unit, distinct from its numeric measure. */
+function displayTimeUnit(unit: string): string {
+  let normalized = unit.trim().toLowerCase()
+  if (/^(s|secs?|seconds?)$/.test(normalized)) { return 'seconds' }
+  if (/^min(?:ute)?s?$/.test(normalized)) { return 'minutes' }
+  return ''
+}
 
 /**
  * A number the person sets in hours: the plan writes one as measure number with "hours" in its unit (NeedsPlan.ets), since
@@ -2142,6 +2162,11 @@ const MORE_STEPS_ABOVE: number = 0.5
 /** Jev takes at most 255 criteria per question, the "unavailable" option included. */
 const MAX_CRITERIA: number = 255
 
+/** An explicit selector abstention is different from an omitted answer. */
+export function answerAbstained(answer: Object | null | undefined): boolean {
+  return answer !== null && answer !== undefined && (answer as Record<string, Object>)['abstained'] === true
+}
+
 export function answerOf(answers: Record<string, Object>, key: string, allowed: string[], log: string[],
     above: number = PICK_ABOVE): string {
   let a = answers[key] as Record<string, Object>
@@ -2570,7 +2595,11 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
   let served: string[] = []
   for (let i = 0; i < sketch.ready.length; i++) {
     let kind = answerOf(answers, 'ready.' + i.toString(), READY_KINDS, comp.answers, READY_ABOVE)
-    let own = answerOf(answers, 'whose.' + i.toString(), ['own'], comp.answers, OWN_RECORDS_ABOVE) === 'own'
+    let whoseKey = 'whose.' + i.toString()
+    let abstained = answerAbstained(answers[whoseKey])
+    let own = !abstained && answerOf(answers, whoseKey, ['own'], comp.answers, OWN_RECORDS_ABOVE) === 'own'
+    // All ready kinds supply content. Leave the need open if the selector explicitly could not decide whose data it is.
+    if (abstained) { comp.answers.push(whoseKey + '=abstained'); kind = '' }
     // Which section a ready need went to, and how sure Jev was of each: the pick is otherwise visible only as its result.
     console.info('VERA-COMPOSE ready.' + i.toString() + ' "' + sketch.ready[i] + '" -> ' + (kind.length > 0 ? kind : 'none') + ' ' +
       JSON.stringify(answers['ready.' + i.toString()] ?? null).substring(0, 400))
@@ -2588,7 +2617,11 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
       if (customEnabled) { comp.custom.push(sketch.ready[i]) } else { comp.unbound.push('no section for: ' + sketch.ready[i]) }
     }
   }
-  if (comp.blocks.length > 0) { comp.realData = answerOf(answers, 'real_data', ['true'], comp.answers, REAL_DATA_ABOVE) === 'true' }
+  let realDataAbstained = comp.blocks.length > 0 && answerAbstained(answers['real_data'])
+  if (comp.blocks.length > 0) {
+    if (realDataAbstained) { comp.answers.push('real_data=abstained') }
+    else { comp.realData = answerOf(answers, 'real_data', ['true'], comp.answers, REAL_DATA_ABOVE) === 'true' }
+  }
   readLive(comp, answers)
 
   for (let input of sketch.inputs) {
@@ -2662,13 +2695,27 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
     if (!unclear) {
       // A worked-out value's unit is its format; an input's or a constant's is Jev's reading of its labels.
       comp.countdownUnit = lengthUnitOf(sketch, comp.countdownFrom)
-      // Hours are the plan's own unit, written in words: no question is asked of them (they are not seconds or minutes).
-      if (comp.countdownUnit !== 'hours' && answers['unit.' + comp.countdownFrom] !== undefined) {
-        comp.countdownUnit = answerOf(answers, 'unit.' + comp.countdownFrom, ['seconds', 'minutes'], comp.answers, UNIT_ABOVE)
+      // An abstention keeps a time explicitly named by the plan, including a numeric choice's display unit.
+      // Without a stated time unit, the size-based decision below still applies. Hours are never put to a vote.
+      let unitKey = 'unit.' + comp.countdownFrom
+      let unit = answers[unitKey]
+      let abstained = answerAbstained(unit)
+      if (abstained && comp.countdownUnit !== 'seconds' && comp.countdownUnit !== 'hours') {
+        let input = sketch.inputs.find((i: SketchInput): boolean => i.id === comp.countdownFrom)
+        if (input !== undefined && input.kind === 'choice') {
+          let statedUnit = isLengthChoice(input) ? displayTimeUnit(input.unit) : comp.countdownUnit
+          if (isTime(statedUnit)) {
+            comp.countdownUnit = statedUnit === 'minutes' && minuteOptionsInSeconds(input.options, true) ? 'seconds' : statedUnit
+          }
+        }
+      }
+      let keepUnit = abstained && isTime(comp.countdownUnit)
+      if (comp.countdownUnit !== 'hours' && unit !== undefined && !keepUnit) {
+        comp.countdownUnit = answerOf(answers, unitKey, ['seconds', 'minutes'], comp.answers, UNIT_ABOVE)
         if (comp.countdownUnit.length === 0) {
           // Not a length of time at all -- a tea timer once ran from its choice's position, 0 to 2 -- is not used for one.
           // A time Jev is only unsure of the unit of is read by its size: past two hours' worth of minutes is seconds.
-          unclear = answerOf(answers, 'unit.' + comp.countdownFrom, ['neither'], [], UNIT_ABOVE) === 'neither'
+          unclear = answerOf(answers, unitKey, ['neither'], [], UNIT_ABOVE) === 'neither'
           if (!unclear) {
             let start = startingNumber(comp.sketch, comp.countdownFrom)
             comp.countdownUnit = isFinite(start) && start > 120 ? 'seconds' : 'minutes'
@@ -2759,6 +2806,10 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
 
   chooseSections(comp, answers)
   readLogInCharts(comp)
+  // An abstention requires grounding only for ready sections that still need generated content. Readers use the log instead.
+  if (realDataAbstained) {
+    comp.realData = comp.blocks.some((k: string): boolean => READY_KINDS.indexOf(k) >= 0)
+  }
 
   // An item of "other" may still be something a part does; only Jev's confident "this part" covers it.
   let partIds: string[] = []

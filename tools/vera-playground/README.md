@@ -1,7 +1,7 @@
 # Cloud Jev and Local Rust playground
 
-Run the same mini-app request with Cloud Jev and the local mmBERT shared-state Q8 selector. DeepSeek
-makes one plan and both paths verify and use that plan. DeepSeek still writes
+Run the same mini-app request with Cloud Jev and the local mmBERT shared-state Q8 selector. The configured
+writer (DeepSeek by default) makes one plan that both paths verify and use. The same writer produces
 section content and code in both paths. The host runs the app's compiler and VM
 to draw each preview.
 
@@ -33,6 +33,50 @@ node tools/vera-playground/server.js
 
 Open the playground. Set `VERA_PLAYGROUND_PORT` if port 4173 is in use.
 [Playground](http://127.0.0.1:4173/)
+
+### Play a VERA app in the browser
+
+Open [the interactive player](http://127.0.0.1:4173/runner). Pick an example, open a local `.vera` file
+(up to 256 KiB), or use **Play interactively** on any result that produced a runnable program.
+**Back to the lab** returns to the saved run you opened, even if a newer one has finished.
+A Cloud Jev / Local Rust comparison can open both results in separate player sessions. The player
+works with or without Cortex. Running an existing program needs Node.js and TypeScript, but no
+model keys, Rust build, phone, or OpenHarmony SDK.
+
+Buttons, form inputs, timers, and 2D surfaces work with the running program. The player and the
+lab's preview use the same light VERA palette and a phone frame with a 360 × 640 screen at full size.
+Long screens scroll inside the frame. Browser layout is approximate; phone SDK calls, camera access,
+and 3D worlds are not available in the player.
+The open player keeps its in-memory state even while you are reading or editing a form.
+Stopping, restarting or closing the program discards it. If the browser disconnects or suspends
+the tab for more than five minutes, the server can reclaim the session.
+Text fields update the program after a 400 ms pause or when you leave the field.
+After a server restart, **Reset** starts a fresh session without reloading the page.
+
+Run `node tools/vera-playground/player-check.js` for the VM and HTTP checks.
+For the browser checks, install `playwright-core` and run
+`CHROMIUM_PATH=/path/to/chromium node tools/vera-playground/browser-check.js`.
+Omit `CHROMIUM_PATH` to use Playwright's installed Chromium.
+
+### Use Cortex Light for generation and selection
+
+Export `DEVAGENT_BASE_URL` (the HTTPS API base ending in `/v1`) and `DEVAGENT_API_KEY` in your shell,
+then run either entry point:
+
+```sh
+VERA_WRITER=cortex VERA_SELECTOR=cortex node tools/vera-playground/server.js
+VERA_WRITER=cortex node tools/vera-harness/agent-run.js -r -s cortex -o /tmp/vera-cortex tip
+```
+
+Cortex Light is the default model in Cortex mode. `VERA_WRITER=cortex` opts into planning, code writing and repairs.
+`VERA_SELECTOR=cortex` in Playground (or `-s cortex` in the CLI) opts into selecting blocks and checking requirements.
+With both enabled, no TypeSafe key or Rust build is needed. **Generate program** builds a single
+result instead of comparing two selectors.
+The selector maps discrete decisions to the existing format; the resulting scores are not calibrated probabilities.
+Unset both variables to return to the DeepSeek writer and the Cloud Jev vs. Local Rust comparison.
+An explicit CLI `--local URL` still delegates code writing to `llama-server`.
+Cortex does not support the CLI temperature flag `-t`. Omit it when Cortex writes code;
+it remains available for DeepSeek and `--local URL`.
 
 ## Select a Laya Q4 bundle
 
@@ -93,9 +137,9 @@ export VERA_LAYA_MANIFEST="$PWD/.local-jev/bundle-q4/laya-manifest.json"
 3. Open **Matched selector requests** to compare both selectors on identical
    decision inputs. The generated paths can ask different questions after their
    first decision. The match rate measures agreement with Jev.
-4. Use **Random prompt** for a new DeepSeek-written draft, or **Start auto** to
-   generate and run requests in sequence. The server uses exact matching and a
-   DeepSeek novelty check against saved prompts. **Stop** ends automatic runs.
+4. Use **Random prompt** for a new draft, or **Start auto** to generate and run
+   requests in sequence. The server checks exact matches and asks the configured writer
+   to compare new requests with saved prompts. **Stop** ends automatic runs.
 
 The local model supplies uncalibrated scores for this experiment. The previews
 use approximate host SVG layout. Wide requests with the public Laya model can

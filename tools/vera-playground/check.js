@@ -8,7 +8,7 @@ const cp = require('node:child_process')
 const http = require('node:http')
 const {createPlayground} = require('./server')
 
-async function main() {
+async function check() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vera-playground-check-'))
   const seen = []
   let release
@@ -76,5 +76,18 @@ async function main() {
     fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2))
     console.log(JSON.stringify({status: 'pass', artifact: path.join(dir, 'report.json')}))
   } finally { app.close(); await new Promise(resolve => app.server.close(resolve)) }
+}
+async function main() {
+  const {VERA_SELECTOR, VERA_WRITER} = process.env
+  try {
+    process.env.VERA_SELECTOR = ''
+    process.env.VERA_WRITER = 'deepseek'
+    await check()
+  } finally {
+    if (VERA_SELECTOR === undefined) delete process.env.VERA_SELECTOR
+    else process.env.VERA_SELECTOR = VERA_SELECTOR
+    if (VERA_WRITER === undefined) delete process.env.VERA_WRITER
+    else process.env.VERA_WRITER = VERA_WRITER
+  }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })
