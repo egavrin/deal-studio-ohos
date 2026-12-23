@@ -665,7 +665,7 @@ let seq_min = sequences.iter().map(|q| q.ids.len()).min().unwrap_or(0);
         let mut marker_ns = std::time::Duration::ZERO;
         let mut groups = 0usize;
         while !remaining.is_empty() {
-            let count = if batched { batch_len(remaining, self.group_cap()) } else { 1 };
+            let count = if batched { self.grouped_len(remaining) } else { 1 };
             let (group, rest) = remaining.split_at(count);
             remaining = rest;
             if let Some(report) = &mut batch_lengths {
@@ -787,7 +787,7 @@ groups += 1;
         let mut remaining = sequences.as_slice();
         let mut groups = 0usize;
         while !remaining.is_empty() {
-            let count = if batched { batch_len(remaining, self.group_cap()) } else { 1 };
+            let count = if batched { self.grouped_len(remaining) } else { 1 };
             let (group, rest) = remaining.split_at(count);
             remaining = rest;
             groups += 1;
@@ -907,6 +907,34 @@ groups += 1;
             .max()
             .unwrap_or(MAX_BATCH_QUESTIONS)
             .min(MAX_BATCH_QUESTIONS)
+    }
+
+    /// The batched group size, adapted to the serving buckets: the group's
+    /// longest question (the sequences are length-sorted, so the last of the
+    /// candidate group) must fit a bucket's sequence length, and the group
+    /// must not exceed that bucket's batch. A B=4 long-sequence bucket beside
+    /// B=8 short ones caps the long groups at 4 -- without this the long
+    /// groups exceed the only bucket that can serve them and fall to candle.
+    fn grouped_len(&self, remaining: &[PreparedQuestion<'_>]) -> usize {
+        let mut cap = self.group_cap();
+        if !self.npu_specs.is_empty() {
+            let max_len = remaining
+                .iter()
+                .take(cap)
+                .map(|q| q.ids.len())
+                .max()
+                .unwrap_or(0);
+            let fitting: Vec<usize> = self
+                .npu_specs
+                .iter()
+                .filter(|(_, _, s, _)| max_len <= *s)
+                .map(|(_, b, _, _)| *b)
+                .collect();
+            if let Some(best) = fitting.iter().max() {
+                cap = cap.min(*best);
+            }
+        }
+        batch_len(remaining, cap)
     }
 
     fn infer_group(&self, group: &[PreparedQuestion<'_>]) -> candle_core::Result<Tensor> {

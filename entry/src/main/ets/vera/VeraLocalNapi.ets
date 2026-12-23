@@ -29,7 +29,14 @@ let graphRegistered = false
 /** The serving buckets, smallest first; a group takes the first that fits. */
 const NPU_BUCKETS: [string, number, number, number][] = [
   ['hiai-graph-192.pb', 8, 192, 1],
-]  // the 12L F32 full graph (enc+head) at B=8; the 4th field: 1 = the graph carries the head
+  ['hiai-graph-768.pb', 8, 768, 1],
+  ['hiai-graph-1024.pb', 4, 1024, 1],
+]  // the 12L F32 full graph (enc+head): S=192 serves the light bodies (~180-token
+   // questions), S=768 the mid ones (the multi-question rounds at 200-768 tokens),
+   // and S=1024 B=4 the `does.N` tail (769-1024 tokens, 1-3 questions per group —
+   // the sequences are capped at max_len=1024 by the engine's state truncation, so
+   // every question is served). A group takes the first bucket that fits. The 4th
+   // field: 1 = the graph carries the head
 
 async function registerNpuGraph(context: Context): Promise<void> {
   if (graphRegistered) {

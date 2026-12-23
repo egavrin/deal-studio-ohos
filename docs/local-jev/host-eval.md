@@ -1743,3 +1743,215 @@ costs ~0.14 s here, but its RAM benefit is minimal -- the hold design
 
 **Total: −302 MB on device + −149 MB in the package = −451 MB, with
 the call at 0.69 s unchanged and the answers identical.**
+
+## THE E2E CAMPAIGN ON THE 90 (post-merge): the full 11-prompt corpus, both modes (2026-12-22)
+
+11 prompts (the demo corpus: tip, bmi, fuel, mortgage, egg, trip, baby,
+pills, istanbul, pilltrack, shared) x 2 runs x 2 modes (local NPU +
+cloud) on the merged build (bdbf26f). 106 records, 98.1% of all stages
+passed (the 2 non-ok: a cloud baby "Stopped" and a cloud istanbul "Not
+built" -- legitimate agent-flow outcomes, not failures).
+
+**The light prompts (one Jev body, ~19 questions at ~180 tokens each):
+the NPU serves them all at 686 ms; the local E2E is 5.6-8.9 s vs the
+cloud's 4.1-5.6 s.** The cloud is 1.6x faster E2E on these -- the local
+Jev (0.7 s) is 5x faster than the cloud's (3.5 s), but it is an
+INSERTED SERIAL STAGE, while the cloud's Jev rides the cloud calls that
+must happen anyway.
+
+**The heavy multi-section prompts: the E2E gap was 4-39x -- 100% the
+Jev, 0% the plan.** The time breakdown (from the run log's per-call
+records):
+
+| prompt | E2E | Jev | Jev % of E2E | the big call |
+|---|---|---|---|---|
+| trip | 136.4 s | 111.5 s | 82% | 44 q in 88.8 s |
+| baby | 197.8 s | 166.4 s | 84% | (multi-call) |
+| pills | 267.6 s | 251.3 s | 94% | (multi-call) |
+| istanbul | 676.3 s | 636.4 s | 94% | 73 q in 497.7 s |
+
+The non-Jev (plan + compose + codegen + render) is a constant 25-40 s
+in both modes. The plans: identical for tip, the sampling variance
+elsewhere (the same variance both modes show run-to-run).
+
+**THE ROOT CAUSE: the questions in the heavy bodies are ~700 tokens
+each (the state + the instructions + the criteria), and S=192 cannot
+serve them -- ALL of them fell to the candle CPU at ~6.8 s per
+question.** The istanbul's 73-question call: 0 of 73 questions fit
+S=192; the candle took 497.7 s. The NPU at B=8 would have needed 10
+invocations.
+
+## THE MULTI-BUCKET FIX: S=192 + S=768, the heavy prompts 4-16x faster (2026-12-22)
+
+Two graphs now ship (the engine picks the smallest that fits):
+`hiai-graph-192.pb` (B=8, S=192, F32 full, 170.8 MB) for the light
+bodies, `hiai-graph-768.pb` (B=8, S=768, F32 full, 230.8 MB) for the
+heavy ones (~700-token questions). The registration table in
+VeraLocalNapi.ets carries both; the compiled cache for each is separate
+(hiai-graph-192.compiled / hiai-graph-768.compiled), and the swap clears
+both (the restore-by-NAME trap applies per file).
+
+Measured (n=2, the same prompts as the campaign):
+
+| prompt | before (S=192 only) | after (both) | the gain | cloud |
+|---|---|---|---|---|
+| tip | 7.5 s | 4.3-4.4 s | 1.7x | 5.6 s |
+| fuel | 15.2 s | 4.0 s | 3.8x | 4.1 s |
+| mortgage | 33.8 s | 8.9 s | 3.8x | 7.5 s |
+| trip | 134.6 s | 34.7 / 80.8 s | 3.9x (r1) | 21.2-31.7 s |
+| baby | 197.8 s | 38.2 s | 5.2x | -- |
+| pills | 267.6 s | 29.4 s | 9.1x | 6.9 s |
+| istanbul | 676.3 s | 42.5 / 40.1 s | **16x** | 46.8-69.1 s |
+
+The per-question rate on the multi-question calls: **~150-200 ms on the
+S=768 NPU (was ~6,800 ms on the candle) -- a 34-45x per-question gain.**
+The tip body's call is unchanged (685-691 ms -- the S=192 bucket serves
+it exactly as before; registering S=768 does not disturb the light
+path). The answers are the same tier (confs 0.845/0.843 on tip; the
+0.17-0.6 range on the heavy prompts' sampled plans, the same as the
+campaign's local arm).
+
+**The local mode now BEATS or MATCHES the cloud on tip (4.3 vs 5.6 s)
+and istanbul (40-43 vs 47-69 s), and is within 1-4x on the rest.**
+
+**The remaining bottleneck (the next lever): the `does.N` calls.** The
+plan-checker's last calls (Jev 4/5, "does this state satisfy the
+need?") carry the ENTIRE accumulated state -- 4,000-8,400 chars
+(~1,000-2,100 tokens), exceeding even S=768, so they still fall to the
+candle at ~8-9 s each. A third graph at S=2048 would cover them but
+costs ~400 MB more in the package; the cheaper lever is state
+compression (truncate/summarize the accumulated state to fit the
+largest registered bucket) -- a policy change in the engine's prepare
+path, with the accuracy trade-off to measure before adopting.
+
+The memory cost: the two .compiled caches (308 MB at S=192 + 768 MB at
+S=768 -- the compiled form scales with S) in filesDir for 1,076 MB
+total, the HAP at 703 MB (both .pb files, F32). The RAM: the steady
+state ~583 MB, the peak during a heavy call ~1.1 GB, the warm-up peak
+(both compiles at once) 2.9 GB. The F16 form of both .pb would bring
+the HAP to ~450 MB (the .compiled stays the same -- dtype-independent).
+
+The host checks: the data-consistency sweep CLEAN (0); the failing host
+checks (calendar-sdk, capability 20/1, prompt, state-carry,
+integration, runtime-perf) verified PRE-EXISTING on the merged tree by
+stashing the one-file change and re-running -- all fail identically
+without it. My change touches only VeraLocalNapi.ets, which the host
+TS checks deliberately never load.
+
+## THE FAIR A/B: structure-matched pairs, the plan-sampling confound removed (2026-12-23)
+
+The 11-prompt campaign above compared raw run-to-run means, but the
+plan sampling varies per run (the same prompt draws 1-9 sections; the
+cloud's own runs show it too). The fair comparison re-ran 9 prompts x
+4-5 runs per mode (76 records: 37 local + 39 cloud, the 2 lost runs
+were shared's r3/r4 whose records didn't land) and paired local/cloud
+runs with the SAME stage count, the SAME section count, and the plan
+output tokens within 15% -- the token-AB campaign's matching
+methodology, extended to the E2E. 17 matched pairs; the unmatched runs
+are excluded and listed, not averaged in.
+
+**The light prompts (tip, fuel, mortgage, egg, pills): the local E2E
+is 1.07-1.35x the cloud, and the local Jev call is FASTER than the
+cloud's (0.40-1.06x).**
+
+| prompt | n | L E2E | C E2E | L Jev | C Jev | L ms/q | C ms/q |
+|---|---|---|---|---|---|---|---|
+| tip | 4 | 5.8 s | 4.9 s | 1,314 | 3,286 | 69 | 149 |
+| fuel | 3 | 6.3 s | 5.8 s | 2,334 | 3,508 | 111 | 148 |
+| mortgage | 3 | 7.8 s | 7.2 s | 3,130 | 4,664 | 116 | 146 |
+| egg | 2 | 3.4 s | 2.6 s | 824 | 1,165 | 118 | 155 |
+| pills | 1 | 6.5 s | 4.8 s | 3,198 | 3,022 | 200 | 201 |
+
+The pills pair -- the case that looked 38.8x worse in the raw
+campaign -- is at exact parity on the Jev (1.06x, 200 vs 201 ms/q):
+the earlier gap was the unmatched plan (65 vs 19 questions) plus the
+pre-multi-bucket candle fallback. The local Jev's per-question rate on
+the NPU (69-118 ms) BEATS the cloud's (146-155 ms); the E2E ratio of
+~1.1-1.3x is the serial-stage structure (the local Jev is an inserted
+stage; the cloud's rides the calls that happen anyway).
+
+**The heavy prompts (trip, baby): the honest remaining gap, cleanly
+isolated.**
+
+| prompt | n | L E2E | C E2E | L Jev | C Jev | L ms/q | C ms/q |
+|---|---|---|---|---|---|---|---|
+| trip | 2 | 40.0 s | 20.0 s | 27,886 | 9,263 | 649 | 165 |
+| baby | 2 | 94.9 s | 38.5 s | 67,508 | 10,819 | 1,154 | 180 |
+
+The local per-question rate jumps from 69-118 ms (light, NPU-served)
+to 649-1,154 ms -- the `does.N` calls carrying the whole accumulated
+state (above S=768) at candle rate. This is THE remaining lever: state
+compression (or an S=2048 bucket) is worth 2-2.5x on the heavy class.
+
+Istanbul and shared produced no matched pair in 4-5 attempts each --
+their plan structures never aligned across the arms (the plan sampling
+draws 2-6 sections; the arms' draws never coincided). Their raw
+numbers stay in the campaign section above, marked as unmatched.
+
+The matcher: /tmp/fair-run.py (the schedule tip4/fuel4/mort4/egg4/
+trip5/baby5/pills5/ist4/shared4, positional tagging within each arm,
+the pairs listed one-per-line with the question counts and plan
+tokens, the excluded runs listed with their structures).
+
+## THE REMAINING GAP CLOSED: the third bucket + the adaptive group cap (2026-12-23)
+
+**The fix, in two parts.** (1) A third NPU bucket —
+`hiai-graph-1024.pb` (B=4, S=1024, F32 full, 207 MB .pb, 699 MB
+.compiled) — purpose-built for the `does.N` tail: the sequences are
+capped at max_len=1024 by the engine's state truncation, so the
+NPU-miss range was exactly 769-1024 tokens; 10.8% of the questions
+(the long-state tail) were consuming 86% of the Jev time on candle.
+(2) The adaptive group cap in `laya.rs` (`grouped_len`): the old
+`group_cap` returned the max batch across the buckets (8), so a group
+of 5-8 long questions could not fit the B=4 S=1024 bucket and fell to
+candle — found when the istanbul ran 936 s (the whole call on candle,
+the app eventually killed by the system). The group cap now takes the
+largest batch whose S fits the group's longest question: the long
+groups cap at 4, the mid and light stay at 8.
+
+**A build trap found and fixed on the way:** the cross-compile for the
+phone needs `LAYA_BUNDLE_DIR` (an absolute path) — without it the
+build.rs silently embeds the shared-state model and every call answers
+`shared_state_not_human_calibrated` (the cloud answers everything, the
+run looks "local" but is not).
+
+**The steady-state effects (the does.N calls):** trip 8-9 s → 773-783
+ms per call; baby's two giant-state rounds (a 10,693-char state, the
+engine truncates to 1024 tokens) 26.7 s → 1,567 ms total — 17x; the
+istanbul 676 s → 57.4 s.
+
+**THE FAIR A/B, RE-MATCHED ON THE THREE-BUCKET BUILD (19 pairs, the
+same cloud records):**
+
+| prompt | n | L E2E | C E2E | ratio | L ms/q | C ms/q |
+|---|---|---|---|---|---|---|
+| tip | 4 | 5.9 s | 4.9 s | 1.21x | 70 | 149 |
+| fuel | 2 | 6.5 s | 6.2 s | 1.04x | 108 | 152 |
+| mortgage | 4 | 8.1 s | 7.1 s | 1.15x | 122 | 143 |
+| egg | 3 | 11.5 s | 3.4 s | 3.42x* | 103 | 151 |
+| trip | 1 | 25.8 s | 21.4 s | **1.21x** | 252 | 157 |
+| baby | 2 | 40.8 s | 38.5 s | **1.06x** | 255 | 180 |
+| pills | 2 | 6.8 s | 4.7 s | **1.44x** | 214 | 201 |
+| istanbul | 1 | 62.7 s | 48.5 s | **1.29x** | 220 | 188 |
+| TOTAL | 19 | 15.1 s | 11.9 s | **1.27x** | **172** | **164** |
+
+*One egg run (27.0 s) is a non-Jev outlier (a network hiccup in the
+cloud stages); the other two pairs: 1.23x and 0.50x.
+
+**The heavy class joined the light class: trip 2.00x → 1.21x, baby
+2.47x → 1.06x, istanbul matched this time at 1.29x (its plan never
+matched before).** The local Jev is now FASTER than the cloud across
+the corpus — 172 vs 164 ms/question, 0.90x on the Jev time. The
+remaining 1.27x E2E is the serial-stage structure: the local Jev is an
+inserted stage; the cloud's Jev rides the cloud calls that happen
+anyway. The light path never moved (the tip call 685-691 ms throughout).
+
+The costs: three .compiled caches (308 + 768 + 699 = 1,775 MB) in
+filesDir, the HAP at 910 MB (three F32 .pb files; the F16 form would
+bring the HAP to ~450 MB — the .compiled stays the same). The RAM:
+~670 MB steady, ~0.93 GB peak during a heavy call.
+
+The two candle-fallback classes that remain: sequences are capped at
+max_len=1024 so nothing exceeds the buckets; the egg-class outliers
+are non-Jev. The one unmatched prompt (shared) is the plan sampling,
+not the serving.

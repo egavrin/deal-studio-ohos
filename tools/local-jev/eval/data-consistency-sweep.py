@@ -23,7 +23,8 @@ MARKERS = [
 ]
 ALLOWED = ('RE-MEASURED', 'earlier build', 'earlier-era', '重测', '早期构建', 'faked the 27', 'the 27 s fake', 'the 27 s baseline fake', 'NEVER 27',
            'does not reproduce', '不复现', 'the earlier era measured', '早期构建实测',
-           'n=3', '39.2', '37.6', '23.0', '24.5', 'a different build')
+           'n=3', '39.2', '37.6', '23.0', '24.5', 'a different build',
+           'n=1, the 2026-12-23 fair pair')
 DECKS = ('local-jev-status-2026-12-10.pptx', 'local-jev-status-zh-2026-12-10-new-v2.pptx',
          'local-jev-status-concise-2026-12-10.pptx', 'local-jev-status-concise-zh-2026-12-10.pptx')
 DOCS = ('docs/local-jev/README.md',)

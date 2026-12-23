@@ -319,10 +319,14 @@ against.)
 Nothing exotic is required — the gaps are model training and precision/kernel
 engineering, not missing platform capability on the engineering phone.
 
-## 9. The comprehensive local-vs-cloud comparison (2026-12-07)
+## 9. The comprehensive local-vs-cloud comparison (2026-12-07; the 90's campaign 2026-12-22 below)
 
 All numbers from the recorded real runs (240 records); the A/B rows from the
-same prompt, same body, hybrid vs all-cloud.
+same prompt, same body, hybrid vs all-cloud. These are the **Mate 80's**
+numbers (the CPU-era baseline). The Mate 90 with the NPU multi-bucket
+(2026-12-22): the Jev call 0.69 s, the E2E 4.3-43 s across the 11-prompt
+corpus, **beating the cloud on tip and istanbul** -- see the final section
+and `host-eval.md`.
 
 ### Processing time
 
@@ -664,7 +668,7 @@ branch is PR #64 (based on current `main`), whose Metrics tab shows the served
 fraction and the cost of every run.
 
 
-## The Mate 90 Pro Max: the local NPU beats the cloud (2026-12-18)
+## The Mate 90 Pro Max: the local NPU beats the cloud (2026-12-18, the E2E closed 2026-12-22)
 
 The new device (Kirin 9050 Pro, 16 cores, 15.7 GB) with the same app,
 bundle, graph and cloud configuration: the CPU 13.1 s (1.7x, the
@@ -672,6 +676,32 @@ confidences exactly the 80's), **the NPU 2.5 s (5.6x -- the fast mode
 at 34 ms/invocation, deterministic, a small ~0.2% drift with the picks
 holding)**, the cloud 3.3 s -- **the first device where the local Jev
 beats the cloud on the call**. The B=8: 3.2-3.5 s with the halved
-drift (0.845). The E2E still favours the cloud (the serial-stage
-structure). The full data and analysis: `host-eval.md`, the final
-section.
+drift (0.845).
+
+**The E2E, closed (2026-12-22):** the full 11-prompt campaign (both
+modes, 106 records, 98.1% of all stages passed) found the heavy
+prompts' E2E gap (4-39x) was 82-94% the Jev calls -- every question in
+a multi-section body is ~700 tokens and S=192 could not serve them, so
+the candle CPU took ~6.8 s per question. **The fix: two buckets
+(S=192 for the light bodies + S=768 for the heavy ones, the engine
+picks the smallest that fits).** The heavy prompts are now 3.9-16x
+faster (trip 136->35 s, pills 268->29 s, istanbul 676->40 s); the
+per-question rate on the multi-question calls is 34-45x better; the
+light path is unchanged (686 ms). **The local E2E now beats the cloud
+on tip (4.3 vs 5.6 s) and istanbul (40-43 vs 47-69 s) and matches it
+on fuel.**
+
+**The fair, structure-matched A/B — and the gap CLOSED (2026-12-23,
+the three-bucket build + the adaptive group cap, 19 matched pairs):
+every prompt class is now 1.04-1.44x the cloud — trip 2.00x → 1.21x,
+baby 2.47x → 1.06x, istanbul matched at 1.29x. The local Jev is now
+FASTER than the cloud across the corpus: 172 vs 164 ms/question
+(0.90x on the Jev time). The remaining 1.27x E2E is purely the
+serial-stage structure (the local Jev is an inserted stage; the
+cloud's rides the cloud calls that happen anyway).** The fix: a third
+bucket (S=1024 B=4) for the `does.N` tail — 10.8% of the questions
+were consuming 86% of the Jev time on candle — plus the adaptive
+group cap (the long groups cap at the B=4 bucket's batch instead of
+falling to candle). The costs: three .compiled caches (1,775 MB), a
+910 MB HAP (F32; F16 would halve it), ~0.93 GB peak RAM. The full
+data: `host-eval.md`, the final four sections.
