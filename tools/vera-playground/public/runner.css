@@ -1,4 +1,4 @@
-button, input, select, textarea { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button {
   padding: .5rem .85rem;
   min-height: 2.4rem;
@@ -66,7 +66,7 @@ button:disabled { opacity: .45; cursor: default; }
 .runner-device-heading button { min-block-size: 2rem; padding: .3rem .6rem; }
 @media (max-width: 760px) { .runner-device { padding-inline: 16px; } }
 .runner-placeholder { padding-block: 3rem; text-align: center; color: var(--muted); }
-#viewport { container-type: size; }
+#viewport { container-type: size; scroll-padding-block-end: var(--notification-inset, 0px); }
 
 /* VeraUiNode components. Program styles set local palette and spacing, never the player chrome. */
 #program { padding: var(--v-inset); color: var(--ink); font-size: var(--v-body); }
@@ -82,8 +82,8 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-node h2, .vera-node h3 { font-family: var(--v-heading-font, inherit); }
 .vera-node h2 { font-size: var(--v-display); font-weight: 700; line-height: 1.15; letter-spacing: -.025em; }
 .vera-node h3 { font-size: var(--v-heading); font-weight: 600; }
-.vera-text, .vera-optional, .vera-note, .vera-draft-issue { overflow-wrap: anywhere; white-space: pre-wrap; }
-.vera-note, .vera-support { color: var(--ink-soft); }
+.vera-text, .vera-optional, .vera-draft-issue { overflow-wrap: anywhere; white-space: pre-wrap; }
+.vera-support { color: var(--ink-soft); }
 .vera-caption, .vera-field-label, .vera-draft-issue { font-size: var(--v-caption); }
 .vera-field-label, .vera-caption { font-weight: 600; }
 .vera-eyebrow, .vera-text[data-style="eyebrow"] { color: var(--muted); font-size: var(--v-eyebrow); font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
@@ -102,7 +102,8 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-stack { display: flex; flex-direction: column; gap: var(--v-gap); }
 .vera-row, .vera-actionbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v-gap); }
 .vera-actionbar { gap: .5rem; }
-.vera-row:has(> .vera-cell) { flex-wrap: nowrap; column-gap: min(var(--v-gap), 2%); }
+/* Only board rows need a definite width for their size-contained cell labels. */
+.vera-row:has(> .vera-cell):where(:not(:has(> :not(.vera-cell, [hidden])))) { inline-size: 100%; flex-wrap: nowrap; column-gap: min(var(--v-gap), 2%); }
 .vera-row[data-style="joined"] { gap: 0; }
 .vera-stack[data-style="center"] { align-items: center; }
 .vera-stack[data-style="end"] { align-items: end; }
@@ -134,7 +135,13 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-header[data-style="center"], .vera-emptystate { flex-direction: column; }
 .vera-sectionheader { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .vera-titleblock { min-inline-size: 0; flex: 1; }
-.vera-banner { border-inline-start: 4px solid var(--v-tone); }
+.vera-banner {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0;
+  border-inline-start: 4px solid var(--v-tone);
+}
+.vera-banner > .vera-icon-shape { margin-inline-end: .65rem; }
+.vera-banner > :is(.vera-titleblock, .vera-callout-action) { grid-column: 2; }
+.vera-banner > .vera-callout-action { justify-self: start; max-inline-size: 100%; overflow-wrap: anywhere; }
 /* Keep the stack in flow so the last controls can scroll clear of the overlay. */
 #viewport:has(> #notifications:not(:empty)) { display: flex; flex-direction: column; isolation: isolate; }
 #viewport:has(> #notifications:not(:empty)) > #program { flex: 1 0 auto; isolation: isolate; }
@@ -153,14 +160,14 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-listitem, .vera-numberlistitem, .vera-timelineitem { position: relative; width: 100%; padding: .55rem .4rem; text-align: start; }
 .vera-listitem[data-style]:not([data-style="default"]), .vera-numberlistitem[data-style]:not([data-style="default"]), .vera-timelineitem[data-style]:not([data-style="default"]) { color: var(--v-tone); }
 .vera-row-action, .vera-row-body { display: flex; align-items: center; gap: .65rem; width: 100%; text-align: start; }
-.vera-row-action { padding: .3rem; border-color: transparent; background: transparent; }
+.vera-row-action { padding: .3rem; background: transparent; }
 .vera-trailing { flex: none; max-inline-size: 40%; font-variant-numeric: tabular-nums; }
 .vera-timeline .vera-children { border-inline-start: 2px solid var(--line); margin-inline-start: .55rem; padding-inline-start: .75rem; }
 .vera-timeline-dot { inline-size: .7rem; block-size: .7rem; flex: none; border-radius: 50%; background: var(--v-tone); }
 .vera-icon-shape { display: block; inline-size: 1.25rem; block-size: 1.25rem; flex: none; }
 .vera-icon-shape.vera-no-icon { display: none; }
 .vera-icon, .vera-stat > .vera-icon-shape, .vera-numberstat > .vera-icon-shape, .vera-tile > .vera-icon-shape { color: var(--v-tone); }
-:is(.vera-stat, .vera-numberstat, .vera-kvitem):is([data-style="accent"], [data-style="success"], [data-style="warning"], [data-style="danger"], [data-style="muted"]) > .vera-stat-value { color: var(--v-tone); }
+:is(.vera-stat, .vera-numberstat, .vera-kvitem):is([data-style="accent"], [data-style="success"], [data-style="warning"], [data-style="danger"]) > .vera-stat-value { color: var(--v-tone); }
 .vera-kvitem > .vera-stat-value { font-size: var(--v-body); font-weight: 600; }
 .vera-badge { display: inline-flex; align-items: center; justify-self: start; align-self: start; gap: .3rem; padding: .22rem .55rem; border-radius: 100vmax; color: var(--v-tone); background: var(--v-fill); font-size: .8rem; font-weight: 600; }
 .vera-badge .vera-icon-shape { inline-size: .95rem; block-size: .95rem; }
@@ -181,6 +188,7 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-tile { grid-column: span var(--span); align-self: stretch; }
 .vera-adaptivecolumns { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--column-min), calc((100% - var(--v-gap)) / 2))), 1fr)); }
 .vera-metricgroup, .vera-kvgroup { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7.5rem, calc((100% - (var(--columns) - 1) * var(--v-gap)) / var(--columns)))), 1fr)); }
+.vera-metricgroup { inline-size: 100%; }
 /* Equal tracks give all figures in the group the same width-based font size. */
 .vera-metricgroup > :is(.vera-stat, .vera-numberstat) { container-type: inline-size; }
 .vera-metricgroup > :is(.vera-stat, .vera-numberstat) > .vera-figure { font-size: min(var(--v-metric), 22cqi); }
@@ -201,10 +209,14 @@ button:disabled { opacity: .45; cursor: default; }
 :is(.vera-button, .vera-iconbutton):is([data-style="success"], [data-style="danger"]), .vera-cell[data-style]:not([data-style="default"]) { background: var(--v-fill); color: var(--v-tone); }
 .vera-iconbutton[data-style="quiet"] { background: transparent; border-color: transparent; }
 .vera-iconbutton { display: inline-grid; place-items: center; padding-inline: .55rem; }
-.vera-cell { min-block-size: 3.2rem; background: var(--raised); font-size: 1.15rem; font-weight: 700; }
-#program :is(.vera-grid-tracks, .vera-row) > .vera-cell { aspect-ratio: 1; min-block-size: 0; padding: 0; overflow: hidden; }
+.vera-cell { background: var(--raised); font-size: 1.15rem; font-weight: 700; }
+#program :is(.vera-grid-tracks, .vera-row:not(:has(> :not(.vera-cell, [hidden])))) > .vera-cell {
+  aspect-ratio: 1; min-block-size: 0; padding: 0; overflow: hidden;
+}
 .vera-grid-tracks > .vera-cell { inline-size: 100%; }
-.vera-row > .vera-cell { flex: 1; }
+.vera-row:not(:has(> :not(.vera-cell, [hidden]))) > .vera-cell { flex: 1; container-type: inline-size; display: grid; place-items: center; }
+/* Leave room for two digits within the cell's content box. */
+.vera-row:not(:has(> :not(.vera-cell, [hidden]))) > .vera-cell > .vera-cell-label { font-size: min(1em, 70cqi); }
 .vera-control { display: grid; gap: .35rem; }
 .vera-control :is(input:not([type="range"], [type="checkbox"]), .vera-select-trigger, textarea) {
   min-block-size: var(--v-control-height); inline-size: 100%; min-inline-size: 0;
@@ -254,7 +266,7 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-progressring { display: grid; justify-items: center; gap: .4rem; }
 .vera-ring { display: grid; place-items: center; inline-size: 6rem; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(var(--v-tone) calc(var(--fraction) * 1turn), var(--line) 0); }
 .vera-ring > span { display: grid; place-items: center; text-align: center; inline-size: 80%; aspect-ratio: 1; border-radius: 50%; background: var(--paper); font-weight: 700; }
-.vera-skeleton { max-inline-size: 100%; background: var(--raised); border-radius: .3rem; }
+.vera-skeleton { max-inline-size: 100%; background: var(--v-surface-disabled); border-radius: .3rem; }
 .vera-skeleton[data-rounded] { border-radius: 100vmax; }
 .vera-spinner { display: flex; align-items: center; gap: .6rem; }
 .vera-spinner-mark { inline-size: 1.1rem; block-size: 1.1rem; border: 2px solid var(--line); border-block-start-color: var(--v-tone); border-radius: 50%; animation: vera-spin .8s linear infinite; }
@@ -265,17 +277,14 @@ button:disabled { opacity: .45; cursor: default; }
 .vera-surface { inline-size: 100%; overflow: clip; }
 .vera-surface canvas { inline-size: 100%; block-size: var(--surface-height, auto); user-select: none; }
 .vera-surface[data-interactive] canvas { touch-action: none; cursor: crosshair; }
+.vera-surface[data-interactive] canvas:focus-visible { outline-offset: -3px; }
 .vera-canvas { display: grid; inline-size: min(100%, 22rem); aspect-ratio: 1; align-self: center; }
 .vera-canvas[data-style="small"] { inline-size: min(100%, 10rem); }
 .vera-canvas[data-style="large"] { inline-size: 100%; }
 .vera-vector { display: block; inline-size: min(100%, 10rem); aspect-ratio: 1; margin: auto; overflow: visible; pointer-events: none; }
-.vera-vector path { fill: currentColor; transform-origin: center; }
+.vera-vector path { transform-origin: center; }
 .vera-vector[data-spins] path { animation: vera-spin var(--spin-time) linear infinite; }
 .vera-vector path[role="button"] { pointer-events: visiblePainted; cursor: pointer; }
-.vera-path { color: var(--v-tone); }
-.vera-path[data-style="default"] { color: var(--v-path); }
-.vera-path[data-style="muted"] { color: var(--v-path-muted); }
-.vera-path[data-style="light"] { color: #fff; }
 .vera-canvas > .vera-node, .vera-layers > .vera-node { grid-area: 1 / 1; pointer-events: none; }
 .vera-canvas > .vera-path > .vera-vector { inline-size: 100%; }
 .vera-layers { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; max-inline-size: 100%; overflow: hidden; }

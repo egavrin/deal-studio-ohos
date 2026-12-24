@@ -4,6 +4,7 @@ const fs = require('node:fs/promises')
 const {constants} = require('node:fs')
 const path = require('node:path')
 const {randomUUID} = require('node:crypto')
+const {performance} = require('node:perf_hooks')
 const {Worker} = require('node:worker_threads')
 
 const examplesDir = path.resolve(__dirname, '../vera-harness/examples')
@@ -82,49 +83,48 @@ async function jsonBody(req, maxBytes) {
   return body
 }
 
-// Both painters are pure ArkTS modules with type-only imports. Compile just these
-// two for the browser, on demand, using the harness's TypeScript installation.
-const paintModules = new Map()
-async function paintModule(name) {
-  if (!paintModules.has(name)) {
+// The allowed renderer modules have no runtime imports. Compile them on demand
+// using the harness's TypeScript installation.
+const browserModules = new Map()
+async function browserModule(name) {
+  if (!browserModules.has(name)) {
     const ts = require(process.env.VERA_TYPESCRIPT_PATH || 'typescript')
     const {sourceRoot} = require('../vera-harness/source-loader')
     const source = await fs.readFile(path.join(sourceRoot, 'vera', name + '.ets'), 'utf8')
     const {outputText} = ts.transpileModule(source, {fileName: name + '.ts',
       compilerOptions: {module: ts.ModuleKind.ES2020, target: ts.ScriptTarget.ES2020}})
-    paintModules.set(name, outputText)
+    browserModules.set(name, outputText)
   }
-  return paintModules.get(name)
+  return browserModules.get(name)
 }
 
 function createPlayer(output) {
   const sessions = new Map()
   let closed = false
-  const release = (id, error) => {
+  const release = (id, reason) => {
     const session = sessions.get(id)
     if (!session) return
     sessions.delete(id)
     if (session.pending) {
       clearTimeout(session.pending.timeout)
-      session.pending.reject(error)
+      session.pending.reject(new PlayerError(410, reason))
       session.pending = null
     }
     void session.worker.terminate()
   }
   const expire = setInterval(() => {
+    const now = performance.now()
     for (const [id, session] of sessions) {
-      if (!session.pending && Date.now() - session.lastUsed > idleMs) release(id)
+      if (!session.pending && now - session.lastUsed > idleMs) release(id)
     }
   }, 30_000).unref()
 
   function request(id, session, data, timeoutMs) {
-    if (session.pending) throw new PlayerError(409, 'Wait for the current player request')
-    const seq = ++session.seq
-    session.lastUsed = Date.now()
+    session.lastUsed = performance.now()
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => release(id, new PlayerError(422, 'Program took too long; reopen it')), timeoutMs)
+      session.worker.postMessage(data)
+      const timeout = setTimeout(() => release(id, 'Program took too long.'), timeoutMs)
       session.pending = {resolve, reject, timeout}
-      session.worker.postMessage({id: seq, ...data})
     })
   }
 
@@ -132,7 +132,7 @@ function createPlayer(output) {
     let id
     // Request-body EOF is normal. The response owns the session until it finishes.
     res.once('close', () => {
-      if (id && !res.writableFinished) release(id, new PlayerError(410, 'Player start disconnected'))
+      if (id && !res.writableFinished) release(id, 'Player start disconnected.')
     })
     if (res.destroyed) return
     const body = await jsonBody(req, 6 * sourceLimit + 32)
@@ -148,13 +148,13 @@ function createPlayer(output) {
     const worker = new Worker(path.join(__dirname, 'player-worker.js'), {
       env, execArgv: [], resourceLimits: {maxOldGenerationSizeMb: 128, stackSizeMb: 4},
     })
-    const session = {worker, pending: null, seq: 0, turn: 0, lastUsed: Date.now()}
+    const session = {worker, pending: null, turn: 0}
     sessions.set(id, session)
-    const stopped = () => release(id, new PlayerError(422, 'Program worker stopped; check Node.js and TypeScript'))
+    const stopped = () => release(id, 'Program worker stopped; check Node.js and TypeScript.')
     worker.on('error', stopped)
     worker.on('exit', stopped)
     worker.on('message', reply => {
-      if (!session.pending || reply.id !== session.seq) return
+      if (!session.pending) return
       const {resolve, reject, timeout} = session.pending
       session.pending = null
       clearTimeout(timeout)
@@ -164,13 +164,13 @@ function createPlayer(output) {
     try {
       const result = await request(id, session, {source}, 10_000)
       if (!res.destroyed) return send(200, {session: id, ...result})
-    } catch (error) { release(id, error); throw error }
+    } catch (error) { release(id); throw error }
   }
 
   async function route(req, send, pathname, token, res) {
     if (req.method === 'GET' && pathname === '/api/player') return send(200, {token})
-    const module = /^\/api\/player\/(GfxPaint|VeraMotion)\.js$/.exec(pathname)
-    if (req.method === 'GET' && module) return send(200, await paintModule(module[1]), 'text/javascript')
+    const module = /^\/api\/player\/(GfxPaint|VeraMotion|VeraIcons|VeraTheme)\.js$/.exec(pathname)
+    if (req.method === 'GET' && module) return send(200, await browserModule(module[1]), 'text/javascript')
     if (req.method !== 'POST' || !['/api/player/start', '/api/player/input', '/api/player/frame', '/api/player/keepalive', '/api/player/close'].includes(pathname)) {
       return send(404, {error: 'Player route not found'})
     }
@@ -184,13 +184,13 @@ function createPlayer(output) {
       const body = await jsonBody(req, 48 * 1024)
       if (typeof body.session !== 'string') throw new PlayerError(400, 'Choose a player session')
       if (pathname.endsWith('/close')) {
-        release(body.session, new PlayerError(410, 'Program stopped'))
+        release(body.session, 'Program stopped.')
         return send(200, {ok: true})
       }
       const session = sessions.get(body.session)
-      if (!session) throw new PlayerError(410, 'Program session ended; reopen it')
+      if (!session) throw new PlayerError(410, 'Program session ended.')
       if (pathname.endsWith('/keepalive')) {
-        session.lastUsed = Date.now()
+        session.lastUsed = performance.now()
         return send(200, {ok: true})
       }
       const {turn} = body
@@ -220,7 +220,7 @@ function createPlayer(output) {
   function close() {
     closed = true
     clearInterval(expire)
-    for (const id of sessions.keys()) release(id, new PlayerError(410, 'Player stopped'))
+    for (const id of sessions.keys()) release(id, 'Player stopped.')
   }
   return {route, close}
 }

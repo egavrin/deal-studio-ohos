@@ -6,6 +6,7 @@ const fs = require('node:fs/promises')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const {performance} = require('node:perf_hooks')
 const {mock} = require('node:test')
 const {setTimeout: delay} = require('node:timers/promises')
 const {Worker} = require('node:worker_threads')
@@ -22,11 +23,43 @@ function find(node, predicate) {
   return null
 }
 
+async function withClockedWorker(check, wallTime) {
+  const worker = new Worker(`
+    const {parentPort, workerData} = require('node:worker_threads')
+    if (workerData != null) {
+      global.Date = class extends Date {
+        constructor(...args) { super(...(args.length ? args : [workerData])) }
+        static now() { return workerData }
+      }
+    }
+    let now
+    Object.defineProperty(require('node:perf_hooks').performance, 'now', {value: () => now})
+    parentPort.on('message', ({at}) => { now = at })
+    require(${JSON.stringify(require.resolve('./player-worker'))})
+  `, {eval: true, execArgv: [], workerData: wallTime})
+  try {
+    await check(async (at, data) => {
+      const reply = once(worker, 'message', {signal: AbortSignal.timeout(10_000)})
+      worker.postMessage({id: 1, at, ...data})
+      const [{error, result}] = await reply
+      assert.equal(error, undefined)
+      return result
+    })
+  } finally { await worker.terminate() }
+}
+
 async function main() {
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'vera-player-'))
-  // Advance only the server's idle sweep. VM workers keep their real monotonic clocks.
-  mock.timers.enable({apis: ['Date', 'setInterval'], now: Date.now()})
-  const app = createPlayground({output, runPath: () => assert.fail('Playing does not generate anything')})
+  // Drive the sweep and both clocks independently of the VM workers.
+  let monotonicNow = performance.now(), wallNow = Date.now()
+  const monotonic = mock.method(performance, 'now', () => monotonicNow)
+  const wall = mock.method(Date, 'now', () => wallNow)
+  mock.timers.enable({apis: ['setInterval']})
+  const idleFor = ms => {
+    monotonicNow += ms
+    mock.timers.tick(ms)
+  }
+  const app = createPlayground({output, credentials: () => ({}), runPath: () => assert.fail('Playing does not generate anything')})
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${app.server.address().port}/api/player`
   const {token} = await fetch(base).then(res => res.json())
@@ -102,6 +135,13 @@ async function main() {
     await abortStart(true)
     await abortStart(false)
     await input(counter.session, counter.tree, button('Add'), 100, 409)
+    const send = Worker.prototype.postMessage
+    const badClone = mock.method(Worker.prototype, 'postMessage', function (data) {
+      send.call(this, {...data, unclonable() {}})
+    })
+    try {
+      await input(counter.session, counter.tree, button('Add'), 1, 500)
+    } finally { badClone.mock.restore() }
     const added = await input(counter.session, counter.tree, button('Add'), 1)
     assert.equal(count(added.tree), 8)
     assert.equal(added.theme.background, counter.theme.background)
@@ -109,14 +149,37 @@ async function main() {
     const subtracted = await input(counter.session, added.tree, button('Subtract'), -1)
     assert.equal(count(subtracted.tree), 7)
     assert.equal(count((await post('input', {session: another.session})).tree), 7)
-    mock.timers.tick(4 * 60_000)
+    idleFor(4 * 60_000)
+    wallNow += 4 * 60_000
     await post('keepalive', {session: counter.session})
-    mock.timers.tick(2 * 60_000)
-    assert.equal(count((await input(counter.session, subtracted.tree, button('Add'), 1)).tree), 8)
-    await post('input', {session: another.session}, 410)
-    await post('close', {session: counter.session})
+    wallNow += 10 * 60_000
+    idleFor(30_000)
+    wallNow -= 20 * 60_000
+    idleFor(90_000)
+    assert.equal(count((await input(counter.session, subtracted.tree, button('Add'), 1)).tree), 8,
+      'A forward wall-clock jump must not expire a live session')
+    await post('input', {session: another.session}, 410) // A backward jump must not keep an idle session alive.
+
+    const expiring = await post('start', {example: 'counter'})
+    let submitted
+    const dispatch = new Promise(resolve => { submitted = resolve })
+    const unresponsive = mock.method(Worker.prototype, 'postMessage', () => submitted())
+    try {
+      const stopping = post('input', {session: counter.session}, 410)
+      await Promise.race([dispatch, stopping])
+      await post('close', {session: counter.session})
+      assert.deepEqual(await stopping, {error: 'Program stopped.'})
+
+      const schedule = globalThis.setTimeout
+      const deadline = mock.method(globalThis, 'setTimeout', (callback, ms, ...args) =>
+        schedule(callback, ms === 3000 ? 1 : ms, ...args))
+      try {
+        assert.deepEqual(await post('input', {session: expiring.session}, 410), {error: 'Program took too long.'})
+      } finally { deadline.mock.restore() }
+    } finally { unresponsive.mock.restore() }
     await post('keepalive', {session: counter.session}, 410)
     await post('input', {session: counter.session}, 410)
+    await post('frame', {session: expiring.session}, 410)
 
     const drawing = await post('start', {example: 'drawing'})
     const surface = kind('surface')
@@ -275,21 +338,7 @@ function view(state: AppState): ui.View {
     await post('close', {session: timers.session})
 
     // Drive the real worker at exact fractional timestamps without depending on OS scheduling.
-    const fractional = new Worker(`
-      const {parentPort} = require('node:worker_threads')
-      let now
-      Object.defineProperty(require('node:perf_hooks').performance, 'now', {value: () => now})
-      parentPort.on('message', ({at}) => { now = at })
-      require(${JSON.stringify(require.resolve('./player-worker'))})
-    `, {eval: true, execArgv: []})
-    try {
-      const send = async (at, data) => {
-        const reply = once(fractional, 'message', {signal: AbortSignal.timeout(10_000)})
-        fractional.postMessage({id: 1, at, ...data})
-        const [{error, result}] = await reply
-        assert.equal(error, undefined)
-        return result
-      }
+    await withClockedWorker(async send => {
       const pulseAt = (at, event = {}) => send(at, {event})
       const totals = ({tree}) => tree.children.filter(kind('numbertext')).map(node => node.numberValue)
       await send(100, {source: `import * as ui from "std/ui"
@@ -321,13 +370,135 @@ function view(state: AppState): ui.View {
       const caughtUp = [16 + 328 + 100, 429, 21]
       assert.deepEqual(totals(await pulseAt(528.6)), caughtUp, 'Deliver the overdue tick once with its full elapsed time')
       assert.deepEqual(totals(await pulseAt(528.6)), caughtUp, 'Do not deliver the same frame or tick twice')
-    } finally { await fractional.terminate() }
+    })
+
+    const goodInterval = 600
+    for (const [badInterval, badFirst, surfaceFails, replaceHandler = false] of [
+      [40, true, false], [goodInterval, true, false], [goodInterval, false, false], [goodInterval, true, true],
+      [47, true, false, true],
+    ]) {
+      await withClockedWorker(async send => {
+        const startedAt = 100
+        const badSource = surfaceFails ? 'ui.Surface("default", 20, 20, "draw", "fail", "")'
+          : `ui.Ticker("default", "bad", ${badInterval}, true, ${replaceHandler ? 'badAction' : '"fail"'})`
+        const goodTicks = replaceHandler ? 1 : 2
+        const goodTicker = `ui.Ticker("default", "good", ${goodInterval}, state.elapsed < ${goodTicks * goodInterval}, "tick")`
+        const sources = badFirst ? [badSource, goodTicker] : [goodTicker, badSource]
+        const started = await send(startedAt, {source: `import * as ui from "std/ui"
+import * as gfx from "std/gfx"
+import * as time from "std/time"
+@jsonable class AppState { elapsed: number; }
+function init(): AppState { return {elapsed: 0}; }
+function fail(state: AppState, ms: number): AppState {
+  state.elapsed = 9999;
+  state.elapsed = time.atLocalTime(0, 1440);
+  return state;
+}
+function tick(state: AppState, ms: number): AppState { state.elapsed = state.elapsed + ms; return state; }
+function draw(state: AppState): gfx.Shape[] { return [gfx.rect(0, 0, 20, 20, "#121c30")]; }
+function view(state: AppState): ui.View {
+  ${replaceHandler ? 'let badAction: string = "fail"; if (state.elapsed > 0) { badAction = "tick"; }' : ''}
+  return ui.Screen("timer-failure", [ui.NumberText("metric", state.elapsed, "", "", 1), ${sources.join(', ')}]);
+}`})
+        const failedAt = startedAt + badInterval, goodAt = startedAt + goodInterval
+        const failed = await send(failedAt, {event: {}, turn: 1})
+        assert.equal(failed.rolledBack, true)
+        assert.match(failed.notice, /atLocalTime expects/)
+        assert.deepEqual(failed.tree, started.tree, 'A failed batch must not publish the earlier tick')
+        const snapshot = await send(failedAt, {snapshot: true})
+        assert.equal(snapshot.receipt.rolledBack, true)
+        assert.deepEqual([snapshot.animated, snapshot.tickerInMs, snapshot.slowTickerInMs],
+          [true, goodAt - failedAt, goodAt - failedAt], 'The healthy timer must still be scheduled after rollback')
+
+        let result = await send(goodAt, {event: {}})
+        if (badInterval === goodInterval) result = await send(goodAt, {event: {}})
+        assert.equal(count(result.tree), goodInterval, 'The healthy timer fires once with its full elapsed time')
+        if (replaceHandler) {
+          assert.deepEqual([result.tickerInMs, result.slowTickerInMs], [0, null],
+            'The healthy timer stops and leaves the replacement handler with an overdue tick')
+          const recovered = await send(goodAt, {event: {}})
+          assert.equal(count(recovered.tree), 2 * goodInterval, 'The replacement handler gets the original elapsed time')
+          assert.equal(recovered.tickerInMs, badInterval - goodInterval % badInterval,
+            'The replacement handler keeps the original timer phase')
+          return
+        }
+        assert.deepEqual([result.hasSurfaceFrame, result.tickerInMs, result.slowTickerInMs], [false, goodInterval, goodInterval])
+        const secondTick = await send(goodAt + goodInterval, {event: {}})
+        assert.equal(secondTick.rolledBack, undefined)
+        assert.equal(count(secondTick.tree), 2 * goodInterval, 'Only the healthy timer keeps firing')
+        assert.deepEqual([secondTick.animated, secondTick.tickerInMs, secondTick.slowTickerInMs], [false, null, null],
+          'The failed source must not schedule another wake')
+        const quiet = await send(goodAt + 2 * goodInterval, {event: {}})
+        assert.equal(quiet.rolledBack, undefined)
+        assert.equal(count(quiet.tree), 2 * goodInterval)
+      })
+    }
+
+    const frameRecovery = `import * as ui from "std/ui"
+import * as gfx from "std/gfx"
+import * as time from "std/time"
+@jsonable class AppState { mode: number; count: number; ticking: boolean; }
+function init(): AppState { return {mode: 0, count: 0, ticking: true}; }
+function advance(state: AppState, ms: number): AppState { state.count = state.count + ms; return state; }
+function onFrame(state: AppState, ms: number): AppState {
+  if (state.mode === 0) { state.count = time.atLocalTime(0, 1440); }
+  return advance(state, ms);
+}
+function rebind(state: AppState, v: number): AppState { state.mode = 2; return state; }
+function tick(state: AppState, ms: number): AppState {
+  if (state.mode === 0) { state.mode = 1; }
+  state.ticking = false;
+  state.count = state.count + 1000;
+  return state;
+}
+function draw(state: AppState): gfx.Shape[] { return [gfx.rect(0, 0, 20, 20, "#121c30")]; }
+function view(state: AppState): ui.View {
+  let screen: string = "before";
+  let handler: string = "onFrame";
+  if (state.mode === 1) { screen = "after"; }
+  if (state.mode === 2) { handler = "advance"; }
+  return ui.Screen(screen, [ui.NumberText("metric", state.count, "", "", 1),
+    ui.Surface("default", 20, 20, "draw", handler, ""), ui.Button("primary", "Rebind", "rebind", 0, true),
+    ui.Ticker("default", "good", ${goodInterval}, state.ticking, "tick")]);
+}`
+    for (const navigateOnTick of [true, false]) {
+      await withClockedWorker(async send => {
+        const dueAt = 100 + goodInterval
+        const started = await send(100, {source: frameRecovery})
+        const failed = await send(navigateOnTick ? 116 : dueAt, {event: {}})
+        assert.equal(failed.rolledBack, true)
+        assert.match(failed.notice, /atLocalTime expects/)
+        assert.equal(count(failed.tree), 0)
+        if (navigateOnTick) {
+          assert.equal(failed.hasSurfaceFrame, false)
+          const quiet = await send(132, {event: {}})
+          assert.equal(quiet.rolledBack, undefined, 'Do not keep calling the failed Surface while it remains bound')
+          const navigated = await send(dueAt, {event: {}})
+          assert.deepEqual([navigated.tree.screenId, count(navigated.tree), navigated.animated,
+            navigated.hasSurfaceFrame, navigated.tickerInMs], ['after', 1000, true, true, null],
+            'The timer stops on navigation without carrying the frame pause to the new Surface')
+        } else {
+          const rebound = await send(dueAt, {event: {key: find(started.tree, button('Rebind')).webKey, value: 0}})
+          assert.equal(find(rebound.tree, kind('surface')).webKey, find(started.tree, kind('surface')).webKey,
+            'Only the frame handler changed, not the pointer binding')
+          const retriedTick = await send(dueAt, {event: {}})
+          assert.deepEqual([count(retriedTick.tree), retriedTick.tickerInMs], [1000, null],
+            'Retry the due ticker without prioritizing a stale frame retry over it')
+        }
+        const firstFrame = await send(dueAt, {event: {}})
+        assert.deepEqual([count(firstFrame.tree), firstFrame.hasSurfaceFrame, firstFrame.tickerInMs], [1016, true, null],
+          'The replacement animation starts immediately')
+        const nextFrame = await send(dueAt + 16, {event: {}})
+        assert.equal(count(nextFrame.tree), 1032, 'Only the new animation keeps running')
+      })
+    }
 
     const reading = `import * as ui from "std/ui"
 @jsonable class AppState { note: string; screen: boolean; dialog: boolean; }
 function init(): AppState { return {note: "", screen: false, dialog: false}; }
 function edit(state: AppState, note: string): AppState { state.note = note; return state; }
 function save(state: AppState, v: number): AppState { state.screen = true; return state; }
+function clear(state: AppState, v: number): AppState { state.note = ""; return state; }
 function back(state: AppState, v: number): AppState { state.screen = false; return state; }
 function openDialog(state: AppState, v: number): AppState { state.dialog = true; return state; }
 function dismiss(state: AppState, v: number): AppState { state.dialog = false; return state; }
@@ -339,6 +510,7 @@ function view(state: AppState): ui.View {
     return ui.Screen("saved", children);
   }
   return ui.Screen("draft", [ui.TextField("default", "Note: " + state.note, state.note, "edit"), ui.Button("primary", "Save", "save", 0, true),
+    ui.When(state.note !== "", ui.Button("secondary", "Clear", "clear", 0, true)),
     ui.Timeline("default", "History", [ui.TimelineItem("default", "Read", "", "", "openItem", 42, true)])]);
 }`
     const run = '1234567890123-abcdef01'
@@ -352,12 +524,19 @@ function view(state: AppState): ui.View {
     const local = await post('start', {run, path: 'local'})
     assert.equal(find(draft.tree, kind('field')).value, '')
     assert.equal(find(local.tree, kind('field')).value, localNote)
+    assert.equal(find(draft.tree, button('Clear')), null)
     const note = 'Тест браузера'
     const typing = await input(draft.session, draft.tree, kind('field'), 'Тест')
     assert.equal(find(typing.tree, kind('field')).label, 'Note: Тест')
+    assert.equal(find(typing.tree, button('Save')).webKey, find(draft.tree, button('Save')).webKey)
+    const clearedNote = await input(draft.session, typing.tree, button('Clear'), 0)
+    assert.equal(find(clearedNote.tree, kind('field')).value, '')
+    assert.equal(find(clearedNote.tree, button('Clear')), null)
+    assert.equal(find(clearedNote.tree, button('Save')).webKey, find(draft.tree, button('Save')).webKey)
     const edited = await input(draft.session, draft.tree, kind('field'), note)
     assert.equal(find(edited.tree, kind('field')).value, note)
-    const saved = await input(draft.session, edited.tree, button('Save'), 0)
+    // Save was captured before the text edit revealed a different action.
+    const saved = await input(draft.session, draft.tree, button('Save'), 0)
     assert.equal(saved.tree.screenId, 'saved')
     assert.equal(find(saved.tree, kind('text')).text, note)
     await input(draft.session, edited.tree, kind('field'), 'stale edit', 409)
@@ -379,6 +558,33 @@ function view(state: AppState): ui.View {
     assert.equal(find(unchanged.tree, kind('field')).value, localNote)
     await post('close', {session: draft.session})
     await post('close', {session: local.session})
+
+    {
+      const {session, tree} = await post('start', {source: `import * as ui from "std/ui"
+@jsonable class AppState { first: number; }
+function init(): AppState { return {first: 0}; }
+function dismiss(s: AppState, index: number): AppState { return {first: s.first + index + 1}; }
+function reset(s: AppState, v: number): AppState { return init(); }
+function view(s: AppState): ui.View {
+  let children: ui.View[] = [ui.NumberText("metric", s.first, "", "", 1)];
+  let i: number = s.first;
+  while (i < 2) {
+    let index: number = i - s.first;
+    children.push(ui.Button("secondary", "Dismiss " + ui.numberToString(index + 1), "dismiss", index, true));
+    i = i + 1;
+  }
+  children.push(ui.Button("secondary", "Reset", "reset", 0, true));
+  return ui.Column("default", children);
+}`})
+      const dismiss = button('Dismiss 1'), first = kind('numbertext')
+      const remaining = await input(session, tree, dismiss, 0)
+      assert.equal(find(remaining.tree, first).numberValue, 1)
+      // Only Reset vacated a slot, but the next Dismiss took the old caption and payload.
+      await input(session, tree, dismiss, 0, 409)
+      const dismissed = await input(session, remaining.tree, dismiss, 0)
+      assert.equal(find(dismissed.tree, first).numberValue, 2)
+      await post('close', {session})
+    }
 
     const longTitle = 'x'.repeat(50 * 1024)
     const controls = await post('start', {source: `import * as ui from "std/ui"
@@ -451,7 +657,7 @@ function view(state: AppState): ui.View {
     const choice = find(selected.tree, select)
     assert.deepEqual([choice.eventValue, choice.options[choice.eventValue]], [1, 'D'])
     // The selection changes only the editors' captions, not their values or handlers.
-    let editorTree = selected.tree
+    let editorTree
     for (const [editor, caption, value] of [[numberField, 'Number', 7], [kind('timefield'), 'Time', 8], [kind('datefield'), 'Date', 7]]) {
       const before = find(resized.tree, editor), after = find(selected.tree, editor)
       assert.deepEqual([before.label, after.label], [`${caption} 0`, `${caption} 1`])
@@ -568,8 +774,50 @@ function view(state: AppState): ui.View {
     assert.equal(allDeleted.tree.text, 'All deleted')
     await post('close', {session: tabRemoval.session})
 
-    const paneInterval = 50
-    // The unscoped reference shares an id with the first pane's screen-scoped ticker, not its run.
+    {
+      const {session, tree} = await post('start', {source: `import * as ui from "std/ui"
+@jsonable class AppState { selected: number; note: string; }
+function init(): AppState { return {selected: 0, note: ""}; }
+function pick(s: AppState, index: number): AppState { s.selected = index; return s; }
+function edit(s: AppState, note: string): AppState { s.note = note; return s; }
+function view(s: AppState): ui.View {
+  let options: string[] = ["Editor"];
+  let panels: ui.View[] = [ui.Column("default", [ui.TextField("default", "Note", s.note, "edit")])];
+  if (s.note !== "") {
+    let caption: string = "Preview " + ui.numberToString(s.note.length());
+    if (s.note === "Ambiguous") { caption = "Editor"; }
+    options.push(caption);
+    panels.push(ui.Column("default", [ui.TextField("default", "Note", s.note, "edit")]));
+  }
+  return ui.Tabs("default", options, s.selected, "pick", panels);
+}`})
+      const field = kind('field')
+      assert.deepEqual(tree.options, ['Editor'])
+      const typed = await input(session, tree, field, 'A')
+      assert.deepEqual(typed.tree.options, ['Editor', 'Preview 1'])
+      assert.equal(find(typed.tree, field).webKey, find(tree, field).webKey)
+      await input(session, tree, tabs, 0, 409)
+      const typedAgain = await input(session, tree, field, 'AB')
+      assert.equal(find(typedAgain.tree, field).value, 'AB')
+      assert.deepEqual(typedAgain.tree.options, ['Editor', 'Preview 2'])
+      await input(session, typed.tree, tabs, 1, 409)
+      const switched = await input(session, typedAgain.tree, tabs, 1)
+      assert.equal(switched.tree.children[0], null)
+      assert.notEqual(find(switched.tree, field).webKey, find(tree, field).webKey)
+      await input(session, tree, field, 'stale edit', 409)
+      const switchedEdit = await input(session, switched.tree, field, 'ABC')
+      assert.equal(find(switchedEdit.tree, field).value, 'ABC')
+      const returned = await input(session, switchedEdit.tree, tabs, 0)
+      assert.notEqual(find(returned.tree, field).webKey, find(tree, field).webKey)
+      await input(session, tree, field, 'stale edit after return', 409)
+      const ambiguous = await input(session, returned.tree, field, 'Ambiguous')
+      assert.deepEqual(ambiguous.tree.options, ['Editor', 'Editor'])
+      await input(session, returned.tree, field, 'stale edit with duplicate caption', 409)
+      await post('close', {session})
+    }
+
+    const paneInterval = 50, paneScreen = 'panes', paneTickerId = 'shared'
+    // Neither the raw id nor its serialized screen/id pair aliases the scoped ticker.
     const panes = await post('start', {source: `import * as ui from "std/ui"
 @jsonable class AppState { tab: number; first: number; second: number; reference: number; hiddenTicks: number; }
 function init(): AppState { return {tab: 0, first: 0, second: 0, reference: 0, hiddenTicks: 0}; }
@@ -587,9 +835,10 @@ function view(state: AppState): ui.View {
   return ui.Column("default", [ui.NumberText("metric", state.first, "", "", 1),
     ui.NumberText("metric", state.second, "", "", 1), ui.NumberText("metric", state.reference, "", "", 1),
     ui.NumberText("metric", state.hiddenTicks, "", "", 1),
-    ui.Ticker("default", "shared", ${paneInterval}, true, "tickReference"),
-    ui.Screen("panes", [ui.Tabs("default", ["First", "Second"], state.tab, "pick", [
-      ui.Column("default", [ui.Ticker("default", "shared", ${paneInterval}, true, firstAction)]),
+    ui.Ticker("default", ${JSON.stringify(paneTickerId)}, ${paneInterval}, true, "tickReference"),
+    ui.Ticker("default", ${JSON.stringify(JSON.stringify([paneScreen, paneTickerId]))}, ${paneInterval}, true, "tickReference"),
+    ui.Screen(${JSON.stringify(paneScreen)}, [ui.Tabs("default", ["First", "Second"], state.tab, "pick", [
+      ui.Column("default", [ui.Ticker("default", ${JSON.stringify(paneTickerId)}, ${paneInterval}, true, firstAction)]),
       ui.Column("default", [ui.Ticker("default", "second", ${paneInterval}, true, "tickSecond")])])])]);
 }`})
     const {session: paneSession, tree: firstPane} = panes
@@ -598,25 +847,28 @@ function view(state: AppState): ui.View {
     assert.equal(find(firstPane, tabs).children[1], null)
     await delay(panes.tickerInMs + 1)
     const whileFirst = await pulsePanes()
-    const [paneElapsed] = readings(whileFirst)
+    const firstReadings = readings(whileFirst), [paneElapsed] = firstReadings
     assert.ok(paneElapsed >= paneInterval)
-    assert.deepEqual(readings(whileFirst), [paneElapsed, paneElapsed, paneElapsed, 0], 'The initially hidden ticker runs, and the shared id stays scoped')
+    assert.deepEqual(firstReadings, [paneElapsed, paneElapsed, 2 * paneElapsed, 0],
+      'The initially hidden ticker runs, and both top-level ids stay distinct from the scoped ticker')
     await delay(paneInterval + 1)
     const secondPane = await input(paneSession, whileFirst.tree, tabs, 1)
     assert.equal(secondPane.tickerInMs, 0, 'Switching panes must keep the overdue tick')
     assert.equal(find(secondPane.tree, tabs).children[0], null)
     const afterSwitch = await pulsePanes()
-    const [, , later] = readings(afterSwitch)
+    const switchedReadings = readings(afterSwitch), [later] = switchedReadings
     assert.ok(later >= paneElapsed + paneInterval)
-    assert.deepEqual(readings(afterSwitch), [later, later, later, 1], 'The hidden ticker uses its new handler without losing elapsed time')
+    assert.deepEqual(switchedReadings, [later, later, 2 * later, 1],
+      'The hidden ticker uses its new handler without losing elapsed time')
     assert.equal(find(afterSwitch.tree, tabs).webKey, find(whileFirst.tree, tabs).webKey)
     await delay(paneInterval + 1)
     const firstAgain = await input(paneSession, afterSwitch.tree, tabs, 0)
     const afterReturn = await pulsePanes()
-    const [, , resumed] = readings(afterReturn)
+    const returnedReadings = readings(afterReturn), [resumed] = returnedReadings
     assert.ok(resumed >= later + paneInterval)
     assert.equal(find(firstAgain.tree, tabs).children[1], null)
-    assert.deepEqual(readings(afterReturn), [resumed, resumed, resumed, 1], 'Returning preserves elapsed time and restores the original handler')
+    assert.deepEqual(returnedReadings, [resumed, resumed, 2 * resumed, 1],
+      'Returning preserves elapsed time and restores the original handler')
     await post('close', {session: paneSession})
 
     const paneControls = await post('start', {source: `import * as ui from "std/ui"
@@ -711,6 +963,134 @@ function view(state: AppState): ui.View {
     assert.equal(count(matrixRecovered.tree), 1)
     await post('close', {session: matrix.session})
 
+    {
+      // Six copies cross the decode limit safely. The hidden copies don't count on the wire.
+      const {session, tree} = await post('start', {source: `import * as ui from "std/ui"
+import * as strings from "std/strings"
+@jsonable class AppState { count: number; }
+function init(): AppState { return {count: 0}; }
+function add(s: AppState, amount: number): AppState { s.count = s.count + amount; return s; }
+function view(s: AppState): ui.View {
+  let children: ui.View[] = [ui.NumberText("metric", s.count, "", "", 1),
+    ui.Button("primary", "Expand options", "add", 10, true), ui.Button("secondary", "Add one", "add", 1, true)];
+  if (s.count === 0 || s.count === 10) {
+    let text: string = "x";
+    let i: number = 0;
+    while (i < 17) { text = text + text; i = i + 1; }
+    let choice: ui.View = ui.Select("default", "Options", strings.split(text, ""), 0, "add");
+    children.push(choice);
+    children.push(choice);
+    if (s.count === 10) {
+      children.push(ui.Tabs("default", ["Shown", "Hidden"], 0, "add", [ui.Text("body", "Shown"),
+        ui.Column("default", [choice, choice, choice, choice])]));
+    }
+  }
+  return ui.Column("default", children);
+}`})
+      assert.deepEqual(tree.children.filter(select).map(n => n.options.length), [131072, 131072])
+      const rejected = await input(session, tree, button('Expand options'), 10)
+      assert.equal(rejected.rolledBack, true)
+      assert.equal(rejected.notice, 'Program error: Browser view exceeds 750000 array entries')
+      assert.deepEqual(rejected.tree, tree)
+      const recovered = await input(session, tree, button('Add one'), 1)
+      assert.equal(count(recovered.tree), 1)
+      assert.equal(find(recovered.tree, select), null)
+      await post('close', {session})
+    }
+
+    {
+      // Keep the source small and exercise JSON escapes and UTF-8 without a destructive allocation.
+      const label = JSON.stringify('é🙂"\\\n'.repeat(48))
+      const budgeted = await post('start', {source: `import * as ui from "std/ui"
+import * as gfx from "std/gfx"
+import * as math from "std/math"
+@jsonable class AppState { count: number; }
+function init(): AppState { return {count: 0}; }
+function add(state: AppState, amount: number): AppState {
+  state.count = state.count + amount;
+  return state;
+}
+function draw(state: AppState): gfx.Shape[] {
+  if (state.count === 20) {
+    let text: gfx.Shape = gfx.text(1, 2, 12, "left", "ink", ${label}, false);
+    let ops: gfx.Shape[] = [];
+    while (ops.length() < 900) { ops.push(text); }
+    return [gfx.group(0, 0, 0, 1, 1, ops)];
+  }
+  if (state.count === 30) {
+    let points: number[] = [];
+    let coordinate: number = math.sqrt(-1);
+    while (points.length() < 100) { points.push(coordinate); }
+    let polygon: gfx.Shape = gfx.polygon(points, "ink");
+    let ops: gfx.Shape[] = [];
+    while (ops.length() < 550) { ops.push(polygon); }
+    return ops;
+  }
+  if (state.count >= 40) {
+    let colors: string[] = [];
+    let stops: number = 32;
+    if (state.count === 70) { stops = 64; }
+    while (colors.length() < stops) { colors.push("white"); }
+    if (state.count === 70) {
+      let tile: gfx.Shape = gfx.rect(0, 0, 1, 1, gfx.radial(10, 10, 10, colors));
+      return [gfx.repeat(20, 1, 1, 0, [gfx.repeat(1, 20, 0, 1, [tile])])];
+    }
+    let tile: gfx.Shape = gfx.rect(0, 0, 1, 1, gfx.linear(0, 0, 20, 20, colors));
+    let sheet: gfx.Shape = gfx.repeat(20, 20, 1, 1, [gfx.drift("left", "slow", [tile])]);
+    if (state.count === 50) { return [gfx.drift("left", "slow", [sheet])]; }
+    return [sheet];
+  }
+  return [gfx.group(0, 0, 0, 1, 1, [gfx.polygon([math.sqrt(-1), 0, 1, 0, 0, 1], "ink")])];
+}
+function view(state: AppState): ui.View {
+  let children: ui.View[] = [ui.NumberText("metric", state.count, "", "", 1),
+    ui.Button("primary", "Expand options", "add", 10, true),
+    ui.Button("primary", "Expand drawings", "add", 20, true),
+    ui.Button("primary", "Expand coordinates", "add", 30, true),
+    ui.Button("primary", "Repeat gradient", "add", 40, true),
+    ui.Button("primary", "Drift repeated drawing", "add", 50, true),
+    ui.Button("primary", "Repeat across surfaces", "add", 60, true),
+    ui.Button("primary", "Nest gradient repeats", "add", 70, true),
+    ui.Button("secondary", "Add one", "add", 1, true), ui.Surface("default", 20, 20, "draw", "", "")];
+  if (state.count === 10) {
+    let options: string[] = [];
+    let option: string = ${label};
+    while (options.length() < 3072) { options.push(option); }
+    children.push(ui.Select("default", "Options", options, 0, "add"));
+  }
+  if (state.count === 20 || state.count === 60) { children.push(ui.Surface("default", 20, 20, "draw", "", "")); }
+  return ui.Column("default", children);
+}`})
+      const paintLimit = 'Browser drawing exceeds the paint work limit'
+      for (const [label, amount, error] of [
+        ['Expand options', 10, 'Browser view exceeds 1.5 MB'],
+        // Each surface fits alone; the referenced text in their nested ops exceeds 1 MB together.
+        ['Expand drawings', 20, 'Browser drawing exceeds 1 MB'],
+        // Packed null coordinates fit, but the exception list also counts against the drawing budget.
+        ['Expand coordinates', 30, 'Browser drawing exceeds 1 MB'],
+        // These drawings fit on the wire and in the VM's shape limit, but do too much canvas work.
+        ['Drift repeated drawing', 50, paintLimit],
+        ['Repeat across surfaces', 60, paintLimit],
+        ['Nest gradient repeats', 70, paintLimit],
+      ]) {
+        const rejected = await input(budgeted.session, budgeted.tree, button(label), amount)
+        assert.equal(rejected.rolledBack, true)
+        assert.equal(rejected.notice, `Program error: ${error}`)
+        assert.deepEqual(rejected.tree, budgeted.tree)
+      }
+      const recovered = await input(budgeted.session, budgeted.tree, button('Add one'), 1)
+      assert.equal(count(recovered.tree), 1)
+      const drawn = find(recovered.tree, surface)
+      assert.equal(drawn.drawing, '[{"k":"group","r":1,"z":1,"o":[{"k":"polygon","c":"ink","p":[null,0,1,0,0,1]}]}]')
+      assert.equal(drawn.drawingNonFinite, '[[1,0,"NaN"]]')
+      // Inside a repeat, the drift does not tile; the same gradient sheet fits on one surface.
+      const repeated = await input(budgeted.session, recovered.tree, button('Repeat gradient'), 40)
+      assert.equal(count(repeated.tree), 41)
+      const [sheet] = decodeGfxOps(find(repeated.tree, surface).drawing)
+      assert.deepEqual([sheet.kind, sheet.w, sheet.h], ['repeat', 20, 20])
+      await post('close', {session: budgeted.session})
+    }
+
     const pairedSource = (entries = '1, 2', decimals = 0, amountAction = '') => `import * as ui from "std/ui"
 @jsonable class AppState { entries: number[]; ticks: number; }
 function init(): AppState { return {entries: [${entries}], ticks: 0}; }
@@ -789,11 +1169,11 @@ function view(state: AppState): ui.View {
     await post('close', {session: precise.session})
 
     const orderAction = 'ui.ActionBar("end", [ui.Button("secondary", "Remove amount", "remove", i, true)])'
-    const orderView = (wrapper, titleOnSection = false, siblingAction = false) => `function order(title: string, total: number, i: number): ui.View {
+    const orderView = (wrapper, titleOnSection = false, siblingAction = false, heading) => `function order(title: string, total: number, i: number): ui.View {
   let group: ui.View = ui.ListGroup("default", ${titleOnSection ? '""' : 'title'}, [
     ui.NumberListItem("default", "Amount", "", total, "$", "", 1, "remove", i, true, "", 0)${siblingAction ? '' : `,
     ${orderAction}`}]);
-  return ${wrapper === 'Section' ? `ui.Section("content", ${titleOnSection ? 'title' : '""'}, "", [group${siblingAction ? `, ${orderAction}` : ''}])` :
+  return ${wrapper === 'Section' ? `ui.Section("content", ${heading ?? (titleOnSection ? 'title, ""' : '"", ""')}, [group${siblingAction ? `, ${orderAction}` : ''}])` :
     wrapper === 'Card' ? 'ui.Card("surface", [ui.Column("default", [group])])' : 'group'};
 }`
     const ordersSource = (changesTotal, titleA, titleB, nested, wrapper) => `import * as ui from "std/ui"
@@ -853,32 +1233,166 @@ function view(s: AppState): ui.View {
       await post('close', {session: groups.session})
     }
 
-    {
+    for (const [layout, headingKind, titleStyle] of [
+      ['groups', 'sectionheader'], ['blocks', 'sectionheader'], ['section', 'sectionheader'], ['rows', 'listitem'],
+      ['cards', 'text', 'title'], ['cards', 'text', 'heading'], ['heroes', 'hero'], ['headers', 'header'],
+    ]) {
+      const sectionHeader = 'ui.SectionHeader("default", s.orders[i], "", "")'
+      const row = `ui.ListItem("default", ${layout === 'rows' ? 's.orders[i]' : '"Pending"'}, "", "", "", 0, false, "")`
+      const action = 'ui.ActionBar("end", [ui.Button("secondary", "Remove order", "remove", i, true)])'
+      const flatHeaders = layout === 'blocks' || layout === 'section'
+      const flat = flatHeaders || layout === 'rows'
+      const editors = `ui.Column("default", [ui.TextField("default", "Note", s.note, "edit"),
+        ui.Checkbox("default", "Marked", s.marked, "mark"), ui.Surface("default", 20, 20, "draw", "", "touch")])`
+      let nodes
+      if (flatHeaders) nodes = [sectionHeader, ...(layout === 'blocks' ? [row] : []), editors, action]
+      else if (layout === 'rows') nodes = [row, action]
+      else if (layout === 'cards') nodes = [`ui.Card("surface", [ui.Text("${titleStyle}", s.orders[i]), ${action}])`]
+      else if (layout === 'heroes') nodes = [`ui.Hero("plain", "", s.orders[i], "", [${action}])`]
+      else if (layout === 'headers') {
+        nodes = [`ui.Card("surface", [ui.Column("default", [ui.Header("default", s.orders[i], "", "", ""), ${action}])])`]
+      } else nodes = [`ui.ListGroup("default", "", [${sectionHeader}, ${row}, ${action}])`]
+      const content = layout === 'section' ? '[ui.Section("content", "", "", orders)]'
+        : flat ? '[ui.ListGroup("default", "", orders)]' : 'orders'
       const {session, tree} = await post('start', {source: `import * as ui from "std/ui"
-@jsonable class AppState { note: string; }
-function init(): AppState { return {note: ""}; }
-function edit(s: AppState, note: string): AppState { s.note = note; return s; }
+${flatHeaders ? 'import * as gfx from "std/gfx"\n' : ''}@jsonable class AppState { orders: string[]; note: string; marked: boolean; }
+function init(): AppState { return {orders: ["Order A", "Order B", "Order C"], note: "", marked: false}; }
+${flatHeaders ? `function edit(s: AppState, note: string): AppState { s.note = note; return s; }
+function mark(s: AppState, checked: boolean): AppState { s.marked = checked; return s; }
+function touch(s: AppState, point: gfx.Pointer): AppState { s.marked = true; return s; }
+function draw(s: AppState): gfx.Shape[] { return [gfx.rect(0, 0, 20, 20, "#121c30")]; }
+` : ''}function swap(s: AppState, v: number): AppState { s.orders = [s.orders[1], s.orders[0], s.orders[2]]; return s; }
+function remove(s: AppState, index: number): AppState {
+  let kept: string[] = [];
+  let i: number = 0;
+  while (i < s.orders.length()) {
+    if (i !== index) { kept.push(s.orders[i]); }
+    i = i + 1;
+  }
+  s.orders = kept;
+  return s;
+}
 function view(s: AppState): ui.View {
-  return ui.Column("default", [ui.Section("content", "Draft", "", [
-    ui.TextField("default", "Note", s.note, "edit"), ui.ListGroup("default", "Items", [
-      ui.ListItem("default", "First item", "", "", "", 0, false, "")])]),
-    ui.When(s.note !== "", ui.Section("content", "Preview", "", [ui.Text("body", s.note)]))]);
+  let orders: ui.View[] = [];
+  let i: number = 0;
+  while (i < s.orders.length()) {
+    ${nodes.map(node => `orders.push(${node});`).join('\n    ')}
+    i = i + 1;
+  }
+  return ui.Column("default", [ui.Button("primary", "Swap orders", "swap", 0, s.orders.length() === 3),
+    ui.Column("default", ${content})]);
 }`})
-      const field = kind('field'), preview = n => n.kind === 'section' && n.text === 'Preview'
-      assert.equal(find(tree, preview), null)
-      const typed = await input(session, tree, field, 'First edit')
-      assert.equal(find(find(typed.tree, preview), kind('text')).text, 'First edit')
-      assert.equal(find(typed.tree, field).webKey, find(tree, field).webKey)
-      const typedAgain = await input(session, tree, field, 'Still editing')
-      assert.equal(find(find(typedAgain.tree, preview), kind('text')).text, 'Still editing')
+      const heading = kind(headingKind), remove = button('Remove order')
+      const editorsToCheck = flatHeaders ? [[kind('field'), 'stale edit'], [kind('checkbox'), true],
+        [surface, {phase: 'down', id: 1, x: 1, y: 1}]] : []
+      const controls = [[remove], ...editorsToCheck]
+      function blocks(tree) {
+        const orders = tree.children[1].children
+        if (!flat) return orders.map(order => [order])
+        const children = orders[0].children
+        return children.filter(heading).map((_, i) => children.slice(i * nodes.length, (i + 1) * nodes.length))
+      }
+      const inBlock = (block, control) => block.map(node => find(node, control)).find(Boolean)
+      const describe = blocks => blocks.map(block => inBlock(block, heading).text)
+      async function rejectHeld(block) {
+        for (const [control, value] of controls) {
+          const held = inBlock(block, control)
+          const stale = await input(session, held, control, value ?? held.eventValue, 409)
+          assert.match(stale.error, /no longer active/)
+        }
+      }
+      const originals = blocks(tree)
+      assert.deepEqual(describe(originals), ['Order A', 'Order B', 'Order C'])
+      const moved = blocks((await input(session, tree, button('Swap orders'), 0)).tree)
+      assert.deepEqual(describe(moved), ['Order B', 'Order A', 'Order C'])
+      for (const block of originals.slice(0, 2)) await rejectHeld(block)
+      for (const [control] of controls) assert.equal(inBlock(moved[2], control).webKey, inBlock(originals[2], control).webKey)
+      const removed = blocks((await input(session, inBlock(moved[1], remove), remove, 1)).tree)
+      assert.deepEqual(describe(removed), ['Order B', 'Order C'])
+      await rejectHeld(moved[1])
+      for (const [control] of editorsToCheck) {
+        assert.equal(inBlock(removed[0], control).webKey, inBlock(moved[0], control).webKey)
+      }
       await post('close', {session})
     }
 
-    for (const [titleOnSection, siblingAction] of [[false, false], [true, false], [true, true]]) {
+    for (const previewKind of ['section', 'listgroup', 'timeline']) {
+      const grouped = previewKind !== 'section', timeline = previewKind === 'timeline'
+      const save = 'ui.Button("primary", "Save", "save", 0, true)'
+      const draft = `ui.TextField("default", "Note", s.note, "edit"), ui.ListGroup("default", "Items", [
+      ui.ListItem("default", "First item", "", "", "", 0, false, "")${grouped ? `, ui.ActionBar("end", [${save}])` : ''}]),
+    ${grouped ? '' : `${save}, `}ui.Text("body", "Saved: " + s.saved)`
+      const previewView = grouped
+        ? `ui.${timeline ? 'Timeline' : 'ListGroup'}("default", "Preview", [
+      ui.${timeline ? 'TimelineItem' : 'ListItem'}("default", s.note, "", "", "", 0, false, "")])`
+        : 'ui.Section("content", "Preview", "", [ui.Text("body", s.note)])'
+      const {session, tree} = await post('start', {source: `import * as ui from "std/ui"
+@jsonable class AppState { note: string; saved: string; }
+function init(): AppState { return {note: "", saved: ""}; }
+function edit(s: AppState, note: string): AppState { s.note = note; return s; }
+function save(s: AppState, v: number): AppState { s.saved = s.note; return s; }
+function view(s: AppState): ui.View {
+  return ui.Column("default", [${grouped ? draft : `ui.Section("content", "Draft", "", [${draft}])`},
+    ui.When(s.note !== "", ${previewView})]);
+}`})
+      const field = kind('field'), preview = n => n.kind === previewKind && n.text === 'Preview'
+      const previewText = kind(grouped ? timeline ? 'timelineitem' : 'listitem' : 'text')
+      assert.equal(find(tree, preview), null)
+      const typed = await input(session, tree, field, 'First edit')
+      assert.equal(find(find(typed.tree, preview), previewText).text, 'First edit')
+      assert.equal(find(typed.tree, field).webKey, find(tree, field).webKey)
+      // The Save press was captured before blurring the editor revealed Preview.
+      const saved = await input(session, tree, button('Save'), 0)
+      assert.equal(find(saved.tree, kind('text')).text, 'Saved: First edit')
+      const typedAgain = await input(session, tree, field, 'Still editing')
+      assert.equal(find(find(typedAgain.tree, preview), previewText).text, 'Still editing')
+      const cleared = await input(session, typedAgain.tree, field, '')
+      assert.equal(find(cleared.tree, preview), null)
+      assert.equal(find(cleared.tree, kind('text')).text, 'Saved: First edit')
+      // The Save press was captured before blurring the editor hid Preview.
+      const savedEmpty = await input(session, typedAgain.tree, button('Save'), 0)
+      assert.equal(find(savedEmpty.tree, kind('text')).text, 'Saved: ')
+      await post('close', {session})
+    }
+
+    {
+      const {composeProgram, globals, values} = require('../vera-harness/template-fixture')
+      const source = composeProgram(['quick_log'], globals, [values('quick_log', {__BUTTON_IDX__: 'Log coffee'})])
+      await withClockedWorker(async send => {
+        const {tree} = await send(0, {source})
+        const add = button('Log coffee'), key = find(tree, add).webKey
+        assert.equal(find(tree, kind('listgroup')), null)
+        for (const count of [1, 2]) {
+          // Both taps use the binding captured before the history section appeared.
+          const logged = await send(count, {event: {key, value: 0}})
+          const history = find(logged.tree, kind('listgroup'))
+          assert.equal(history.children.filter(listItem).length, count)
+        }
+      }, Date.UTC(2026, 0, 1, 12))
+    }
+
+    for (const [titleOnSection, siblingAction, nextTitles, removeIndex, wrapped, sharedHeading] of [
+      [false, false, ['Order B', 'Order A'], 1],
+      [true, false, ['Order B', 'Order A'], 1],
+      [true, true, ['Order B', 'Order A'], 1],
+      [true, true, ['Order B'], 0],
+      [false, true, ['Order C', 'Order A', 'Order B'], 0, true],
+      [true, true, ['Order B', 'Order A'], 1, false, 'subtitle'],
+      [true, true, ['Order B'], 0, false, 'subtitle'],
+      [true, true, ['Order B'], 0, false, 'title only'],
+    ]) {
+      const order = 'order(s.titles[i], total, i)'
+      const advanceAt = sharedHeading ? 2 : 1
+      const heading = sharedHeading && `"Order", ${sharedHeading === 'subtitle' ? 'title' : '""'}`
       const {session, tree, tickerInMs} = await post('start', {source: `import * as ui from "std/ui"
-@jsonable class AppState { titles: string[]; swapped: boolean; }
-function init(): AppState { return {titles: ["Order A", "Order B"], swapped: false}; }
-function swap(s: AppState, ms: number): AppState { s.titles = ["Order B", "Order A"]; s.swapped = true; return s; }
+@jsonable class AppState { titles: string[]; ticks: number; draft: string; }
+function init(): AppState { return {titles: ["Order A", "Order B"], ticks: 0, draft: ""}; }
+function advance(s: AppState, ms: number): AppState {
+  s.ticks = s.ticks + 1;
+  if (s.ticks === ${advanceAt}) { s.titles = ${JSON.stringify(nextTitles)}; }
+  return s;
+}
+function edit(s: AppState, value: string): AppState { s.draft = value; return s; }
 function remove(s: AppState, i: number): AppState {
   let kept: string[] = [];
   let j: number = 0;
@@ -889,31 +1403,50 @@ function remove(s: AppState, i: number): AppState {
   s.titles = kept;
   return s;
 }
-${orderView('Section', titleOnSection, siblingAction)}
+${orderView('Section', titleOnSection, siblingAction, heading)}
 function view(s: AppState): ui.View {
-  let orders: ui.View[] = [ui.Ticker("default", "swap", 16, !s.swapped, "swap")];
+  let orders: ui.View[] = [ui.Ticker("default", "advance", 16, s.ticks < ${advanceAt}, "advance"),
+    ui.Section("content", "Draft", "", [ui.TextField("default", "Note", s.draft, "edit")])];
   let i: number = 0;
   while (i < s.titles.length()) {
     let total: number = 10;
     if (s.titles[i] === "Order B") { total = 20; }
-    orders.push(order(s.titles[i], total, i));
+    if (s.ticks < ${advanceAt}) { total = total + s.ticks; }
+    orders.push(${wrapped ? `ui.Card("surface", [ui.Column("default", [${order}])])` : order});
     i = i + 1;
   }
   return ui.Column("default", orders);
 }`})
-      const orders = titleOnSection ? tree => tree.children.filter(kind('section')) : orderGroups
-      const originals = orders(tree)
-      assert.deepEqual(originals.map(order => order.text), ['Order A', 'Order B'])
-      await delay(tickerInMs + 1)
-      const swapped = orders((await post('input', {session})).tree)
-      assert.deepEqual(swapped.map(order => [order.text, find(order, amountRow).display]), [['Order B', '$20'], ['Order A', '$10']])
+      const orders = tree => tree.children.map(child => find(child, n => n.kind === 'section' && n.text !== 'Draft')).filter(Boolean)
+      const describe = order => [(titleOnSection ? order : find(order, kind('listgroup'))).text,
+        order.label, find(order, amountRow).display]
+      const expected = (names, increment = 0) => names.map(name => [sharedHeading ? 'Order' : name,
+        sharedHeading === 'subtitle' ? name : '', `$${(name === 'Order B' ? 20 : 10) + increment}`])
+      const originals = orders(tree), initialTitles = ['Order A', 'Order B']
+      assert.deepEqual(originals.map(describe), expected(initialTitles))
+      let beforeAdvance = {tickerInMs}
+      if (sharedHeading) {
+        await delay(tickerInMs + 1)
+        beforeAdvance = await post('input', {session})
+        const updated = orders(beforeAdvance.tree)
+        assert.deepEqual(updated.map(describe), expected(initialTitles, 1))
+        for (const [i, order] of updated.entries()) for (const control of [amountRow, amountAction]) {
+          assert.equal(find(order, control).webKey, find(originals[i], control).webKey)
+        }
+      }
+      await delay(beforeAdvance.tickerInMs + 1)
+      const advanced = orders((await post('input', {session})).tree)
+      assert.deepEqual(advanced.map(describe), expected(nextTitles))
       for (const [i, order] of originals.entries()) for (const control of [amountRow, amountAction]) {
-        // The indices still fit after the tick, but point at different orders.
+        // Reusing an old index can target the wrong order after the tick.
         const stale = await input(session, order, control, i, 409)
         assert.match(stale.error, /no longer active/)
       }
-      const removed = await input(session, swapped[1], amountAction, 1)
-      assert.deepEqual(orders(removed.tree).map(order => order.text), ['Order B'])
+      const edited = await input(session, tree, kind('field'), 'Still editing')
+      assert.equal(find(edited.tree, kind('field')).value, 'Still editing')
+      assert.deepEqual(orders(edited.tree).map(describe), expected(nextTitles))
+      const removed = await input(session, advanced[removeIndex], amountAction, removeIndex)
+      assert.deepEqual(orders(removed.tree).map(describe), expected(nextTitles.filter((_, i) => i !== removeIndex)))
       await post('close', {session})
     }
 
@@ -963,6 +1496,8 @@ function view(s: AppState): ui.View {
     app.close()
     await new Promise(resolve => app.server.close(resolve))
     mock.timers.reset()
+    monotonic.mock.restore()
+    wall.mock.restore()
     await fs.rm(output, {recursive: true, force: true})
   }
 }

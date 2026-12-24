@@ -19,7 +19,7 @@ async function askCortexSelector(env, body, signal) {
     if (type !== 'choice' && type !== 'noul') throw Error('Unsupported Cortex selector question type')
     return {id, type, instructions, criteria}
   })
-  const {content, model} = await askCortex({...env, VERA_WRITER: 'cortex'}, {
+  const {content, model} = await askCortex(env, {
     system, user: JSON.stringify({state, questions: request}), maxTokens: Math.max(400, entries.length * 40), json: true, signal,
   })
   let picks

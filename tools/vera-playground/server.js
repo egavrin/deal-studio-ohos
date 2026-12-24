@@ -2,7 +2,6 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const os = require('node:os')
 const http = require('node:http')
 const crypto = require('node:crypto')
 const cp = require('node:child_process')
@@ -11,7 +10,9 @@ const publicDir = path.join(__dirname, 'public')
 const {specification} = require('./local-selector')
 const {LayaStream, localFailureMessage, localOperationalReason} = require('./laya-stream')
 const {compareSelectors} = require('./selector-comparison')
-const {askCortex, writerConfigurationError, writerIdentity} = require('../vera-harness/host-writer')
+const {askCortex, writerConfigurationError, writerIdentity, cortexModelError} = require('../vera-harness/host-writer')
+const {readHostEnv, modeNames, cortexNames, deepSeekNames, resolvedHostEnv,
+  isSelectorMode, isCoderProvider, isProductionCoderMode, parseLocalWriterBase, hasLocalWriterModel} = require('../vera-harness/host-env')
 const {createPlayer} = require('./player')
 const artifactNames = new Set(['program.vera', 'result.json', 'selector-events.jsonl', 'selector-comparison.json', 'sketch.json', 'holes.jsonl', 'tree.json', 'preview.svg', 'shared-plan.json', 'plan-use.json', 'prompt-generation.json'])
 const topics = ['home and daily life', 'learning and language', 'creative hobbies', 'travel preparation', 'sports and outdoor activities', 'community projects', 'personal organization', 'food and cooking', 'collections and maintenance', 'work and small business']
@@ -23,7 +24,7 @@ const normalized = value => value.normalize('NFKC').toLowerCase().replace(/[\p{P
 
 async function promptModel(system, input, env, signal, purpose) {
   signal.throwIfAborted()
-  if (writerIdentity(env).provider === 'DevAgent') {
+  if (env.VERA_WRITER === 'cortex') {
     const started = performance.now()
     const reply = await askCortex(env, {system, user: JSON.stringify(input), maxTokens: 700, json: true, signal})
     let value
@@ -31,21 +32,24 @@ async function promptModel(system, input, env, signal, purpose) {
     return {value, ms: performance.now() - started, requestSha256: digest(reply.body), responseSha256: digest(reply.content),
       provider: reply.provider, model: reply.model}
   }
-  if (!env.ARKESTR_API_KEY) throw Error('Missing DEEPSEEK_API_KEY or ARKESTR_API_KEY')
+  const {provider, model} = writerIdentity(env)
   const started = performance.now()
-  const body = JSON.stringify({model:'deepseek-flash',stream:false,temperature:purpose==='prompt'?0.95:0,max_tokens:700,
+  const body = JSON.stringify({model,stream:false,temperature:purpose==='prompt'?0.95:0,max_tokens:700,
     thinking:{type:'disabled'},response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(input)}]})
+  let response
   try {
-    const response = await fetch('https://api.deepseek.com/chat/completions',{method:'POST',signal:AbortSignal.any([signal,AbortSignal.timeout(120000)]),
+    response = await fetch('https://api.deepseek.com/chat/completions',{method:'POST',signal:AbortSignal.any([signal,AbortSignal.timeout(120000)]),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.ARKESTR_API_KEY},body})
-    if (!response.ok) throw Error(`DeepSeek ${purpose} HTTP ${response.status}`)
-    const content = (await response.json()).choices?.[0]?.message?.content
-    if (typeof content !== 'string') throw Error('invalid response')
-    return {value:JSON.parse(content),ms:performance.now()-started,requestSha256:digest(body),responseSha256:digest(content),provider:'DeepSeek',model:'deepseek-flash'}
+    if (response.ok) {
+      const content = (await response.json()).choices?.[0]?.message?.content
+      if (typeof content !== 'string') throw Error('invalid response')
+      return {value:JSON.parse(content),ms:performance.now()-started,requestSha256:digest(body),responseSha256:digest(content),provider,model}
+    }
   } catch (error) {
     if (signal.aborted) throw error
-    throw Error(/^DeepSeek (prompt|novelty) HTTP \d+$/.test(error.message) ? error.message : `DeepSeek ${purpose} transport or response failure`)
+    throw Error(`DeepSeek ${purpose} transport or response failure`)
   }
+  throw Object.assign(Error(`DeepSeek ${purpose} HTTP ${response.status}`), {status:response.status})
 }
 async function generateCandidate(env, spec, signal) {
   return promptModel('You are a mini-app request generator. Return JSON with one string field "prompt". Write a fresh, plausible request as a real person would ask it. Use the requested language, topic, context, and feature direction. Describe a focused useful mini-app with 2–4 concrete behaviors. Avoid generic filler, implementation instructions, and every previous request or rejected idea. Change the underlying task, not only its wording. The seed is diversity context, never visible request text.',spec,env,signal,'prompt')
@@ -57,33 +61,8 @@ async function verifyNovelty(env, candidate, previous, signal) {
   return reply
 }
 
-// Read only service variables. Do not execute dotenv text or replace nonempty environment values.
-function credentials(selectorRequired = true) {
-  const names = ['DEEPSEEK_API_KEY', 'ARKESTR_API_KEY', 'TYPESAFE_API_KEY', 'EXA_API_KEY']
-  const env = Object.fromEntries(names.map(name => [name, process.env[name] || '']))
-  env.ARKESTR_API_KEY ||= env.DEEPSEEK_API_KEY
-  for (const name of ['VERA_WRITER', 'VERA_DEVAGENT_MODEL', 'DEVAGENT_BASE_URL', 'DEVAGENT_API_KEY']) env[name] = process.env[name] || ''
-  const cortex = writerIdentity(env).provider === 'DevAgent'
-  selectorRequired &&= process.env.VERA_SELECTOR !== 'cortex'
-  let data = ''
-  if ((!cortex && !env.ARKESTR_API_KEY) || (selectorRequired && !env.TYPESAFE_API_KEY)) {
-    try { data = fs.readFileSync(path.join(os.homedir(), '.env'), 'utf8') } catch (error) { if (error.code !== 'ENOENT') throw Error('Cannot read service credentials') }
-  }
-  const needed = names.filter(name => !env[name] && (name === 'TYPESAFE_API_KEY' ? selectorRequired : !cortex && name !== 'EXA_API_KEY'))
-  for (const line of data.split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Z_]+)\s*=\s*(.*?)\s*$/)
-    if (!match || !needed.includes(match[1])) continue
-    let value = match[2]
-    if (value.startsWith('"') || value.startsWith("'")) {
-      const quote = value[0], end = value.indexOf(quote, 1)
-      if (end < 0 || !/^\s*(?:#.*)?$/.test(value.slice(end + 1))) continue
-      value = value.slice(1, end)
-    } else value = value.replace(/\s+#.*$/, '').trim()
-    if (value) env[match[1]] = value
-  }
-  env.ARKESTR_API_KEY ||= env.DEEPSEEK_API_KEY
-  return env
-}
+const emptyCredentials = Object.fromEntries([...cortexNames, ...deepSeekNames, 'TYPESAFE_API_KEY', 'EXA_API_KEY'].map(name => [name, '']))
+const childEnvironment = env => ({...process.env, ...env, [resolvedHostEnv]: '1'})
 
 function execute(file, args, {input, ...options} = {}) {
   return new Promise((resolve, reject) => {
@@ -120,6 +99,11 @@ function harvest(dir) {
   for (const name of fs.readdirSync(generated)) fs.renameSync(path.join(generated, name), path.join(dir, name))
   fs.rmdirSync(generated)
 }
+function selectorConfigurationError(env, cortexOnly) {
+  if (!cortexOnly) return env.TYPESAFE_API_KEY ? '' : 'Missing TYPESAFE_API_KEY'
+  // The writer preflight already checked the same credentials when both roles use Cortex.
+  return env.VERA_WRITER === 'cortex' ? '' : writerConfigurationError(env, 'cortex')
+}
 async function captureSharedPlan(prompt, dir, env, signal) {
   const sharedDir = path.join(dir, 'shared')
   fs.mkdirSync(sharedDir, {recursive: true})
@@ -127,9 +111,9 @@ async function captureSharedPlan(prompt, dir, env, signal) {
   fs.writeFileSync(input, JSON.stringify({prompt}))
   let error = ''
   try {
-    const problem = writerConfigurationError(env) || (!env.TYPESAFE_API_KEY ? 'Missing TYPESAFE_API_KEY' : '')
+    const problem = writerConfigurationError(env) || selectorConfigurationError(env, false)
     if (problem) return {status: 'failed', error: problem, planningCalls: 0}
-    await execute(process.execPath, ['tools/vera-harness/agent-run.js', '-s', 'cloud', '-i', input, '-o', sharedDir, '--capture-plan', file], {env: {...process.env, ...env, TYPESAFE_API_KEY: ''}, signal})
+    await execute(process.execPath, ['tools/vera-harness/agent-run.js', '-s', 'cloud', '-i', input, '-o', sharedDir, '--capture-plan', file], {env: childEnvironment({...env, TYPESAFE_API_KEY: ''}), signal})
   } catch (_) { error = 'Shared planning process failed or exceeded its limit' }
   finally { harvest(sharedDir) }
   if (!fs.existsSync(file)) {
@@ -149,15 +133,14 @@ async function runPath(kind, prompt, dir, env, shared, signal, stream, cortexOnl
   fs.writeFileSync(input, JSON.stringify({prompt}))
   let pipelineError = '', dispatched = false, hasHostResult = false
   const selector = cortexOnly ? 'cortex' : kind
-  const problem = writerConfigurationError(env) || (selector === 'cortex' ?
-    writerConfigurationError({...env, VERA_WRITER: 'cortex'}) : kind === 'cloud' && !env.TYPESAFE_API_KEY ? 'Missing TYPESAFE_API_KEY' : '')
+  const problem = writerConfigurationError(env) || (cortexOnly || kind === 'cloud' ? selectorConfigurationError(env, cortexOnly) : '')
   try {
     if (!cortexOnly && shared.status !== 'complete') throw Error('Shared plan unavailable')
     if (problem) throw Error(problem)
     const file = path.join(root, 'tools/vera-harness/agent-run.js')
     const args = ['-r', '-j', '1', '-s', selector, '-i', input, '-o', dir]
     if (!cortexOnly) args.push('--shared-plan', shared.file)
-    const childEnv = {...process.env, ...env}
+    const childEnv = childEnvironment(env)
     dispatched = true
     if (kind === 'local') await executeLocal(file, args, {...childEnv, TYPESAFE_API_KEY: ''}, signal, stream)
     else await execute(process.execPath, [file, ...args], {env: childEnv, signal})
@@ -219,9 +202,71 @@ async function runPath(kind, prompt, dir, env, shared, signal, stream, cortexOnl
     planningCalls, events}
 }
 
+const hostEnvReadError = 'Cannot read service credentials from ~/.env. Check that it is a readable file.'
+const coderNames = ['VERA_CODER_PROVIDER', 'VERA_CODER_MODE', 'VERA_CODER_BASE', 'VERA_CODER_MODEL']
+
+function codeWriterConfiguration(env) {
+  const {VERA_CODER_PROVIDER: provider, VERA_CODER_MODE: mode, VERA_CODER_BASE: base, VERA_CODER_MODEL: model} = env
+  if (provider && !isCoderProvider(provider)) return {error: 'VERA_CODER_PROVIDER must be cloud or local'}
+  if (!isProductionCoderMode(mode)) return {error: 'VERA_CODER_MODE must be production'}
+  if (provider !== 'local') return {}
+  let url
+  try { url = parseLocalWriterBase(base) } catch (_) {}
+  if (!url) return {error: 'VERA_CODER_BASE must be a loopback HTTP endpoint'}
+  if (!hasLocalWriterModel(model)) return {error: 'VERA_CODER_MODEL is required for the local code writer'}
+  return {writer: {provider: 'local', model}}
+}
+
 function createPlayground(options = {}) {
-  const writer = writerIdentity(process.env)
-  const cortexOnly = process.env.VERA_SELECTOR === 'cortex'
+  const mode = readHostEnv(modeNames, false)
+  let modeReadError
+  if (!options.credentials) {
+    const {VERA_WRITER, VERA_SELECTOR} = mode
+    // Only consult the file for a model if either role might use Cortex.
+    const needsModel = !VERA_WRITER || !VERA_SELECTOR || VERA_WRITER === 'cortex' || VERA_SELECTOR === 'cortex'
+    const names = modeNames.filter(name => !mode[name] && (name !== 'VERA_DEVAGENT_MODEL' || needsModel))
+    if (names.length) {
+      try { Object.assign(mode, readHostEnv(names)) }
+      catch (error) {
+        if (error.code !== 'VERA_HOST_ENV_READ') throw error
+        modeReadError = error
+      }
+    }
+  }
+  const cortexOnly = mode.VERA_SELECTOR === 'cortex'
+  const modelError = cortexModelError(mode.VERA_DEVAGENT_MODEL)
+  let writer = null, writerError = mode.VERA_WRITER === 'cortex' ? modelError : ''
+  if (!writerError) {
+    try { writer = writerIdentity(mode) }
+    catch (error) { writerError = error.message }
+  }
+  const selectorError = mode.VERA_SELECTOR && !isSelectorMode(mode.VERA_SELECTOR)
+    ? 'VERA_SELECTOR must be cloud, local or cortex' : cortexOnly ? modelError : ''
+  // Use the same inherited settings for the header, provenance, and child processes.
+  const coderEnvironment = readHostEnv(coderNames, false)
+  const currentCoder = codeWriterConfiguration(coderEnvironment)
+  const buildSelectionError = writerError || selectorError || (!options.credentials ? currentCoder.error : '')
+  function credentials(selectorRequired = true) {
+    let env
+    if (options.credentials) env = selectorRequired ? options.credentials() : options.credentials(false)
+    else {
+      const needsCortex = writer.provider === 'DevAgent' || (selectorRequired && cortexOnly)
+      // Startup can display defaults, but generation must not mistake them for resolved modes.
+      if (modeReadError && (!mode.VERA_WRITER || (selectorRequired && !mode.VERA_SELECTOR) ||
+          (needsCortex && !mode.VERA_DEVAGENT_MODEL))) throw modeReadError
+      const names = ['EXA_API_KEY']
+      if (needsCortex) names.push(...cortexNames)
+      if (writer.provider === 'DeepSeek') {
+        // Either exported alias takes precedence over both aliases in the file.
+        const exported = deepSeekNames.find(name => process.env[name])
+        if (exported) names.push(exported)
+        else names.push(...deepSeekNames)
+      }
+      if (selectorRequired && !cortexOnly) names.push('TYPESAFE_API_KEY')
+      env = readHostEnv(names)
+    }
+    return {...emptyCredentials, ...coderEnvironment, ...env, ...mode, ARKESTR_API_KEY: env.ARKESTR_API_KEY || env.DEEPSEEK_API_KEY || ''}
+  }
   const runLabel = cortexOnly ? 'Generate program' : 'Run comparison'
   const {id: localModel, label: localModelLabel, available: localModelAvailable} = specification()
   const output = path.resolve(options.output || path.join(root, '.local-jev/playground'))
@@ -284,19 +329,39 @@ function createPlayground(options = {}) {
     return [...unique.values()]
   }
   async function freshPrompt(mode) {
+    const automatic = mode==='auto'
     const record={id:`${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,mode,status:'generating',createdAt:new Date().toISOString(),...writer,attemptCount:0,attempts:[]}
     const started=performance.now(), controller=new AbortController()
     promptGeneration=record;promptController=controller
     const leaseMs=options.leaseMs??15000
     const active=()=>{
       if(!controller.signal.aborted&&Date.now()-lastSeen>leaseMs)controller.abort('heartbeat')
-      return !controller.signal.aborted&&!closed&&(mode!=='auto'||auto)
+      return !controller.signal.aborted&&!closed&&(!automatic||auto)
     }
     const leaseTimer=setInterval(active,Math.min(1000,Math.max(5,leaseMs/4)))
     let priorSpec=null
     const choose=(items,last)=>{const choices=items.filter(item=>item!==last);return choices[crypto.randomInt(choices.length)]}
+    const fail = (error, attempt) => {
+      if (attempt) Object.assign(attempt,{status:'error',error})
+      Object.assign(record,{status:'failed',error,ms:performance.now()-started,nextRetryAt:null})
+      if(automatic)auto=false
+      else record.afterRunId=history[0]?.id ?? null
+      saveGeneration(record);return {record}
+    }
     try {
-      if(mode==='auto'&&history[0]){history[0].promptGeneration=generationSummary(record);save(history[0])}
+      if(automatic&&history[0]){history[0].promptGeneration=generationSummary(record);save(history[0])}
+      const configurationError = automatic ? buildSelectionError : writerError
+      if (configurationError) return fail(configurationError)
+      let env
+      try { env = credentials(automatic) }
+      catch (error) {
+        return fail(!options.credentials && error?.code === 'VERA_HOST_ENV_READ' ? hostEnvReadError : 'Cannot read service credentials')
+      }
+      // Fixtures can omit selector keys only when they supply credentials and replace every stage that needs the key.
+      const needsSelector = automatic && (!options.credentials || !options.runPath || (!cortexOnly && !options.capturePlan))
+      const problem = writerConfigurationError(env) || (needsSelector && selectorConfigurationError(env, cortexOnly)) ||
+        (automatic && options.credentials && codeWriterConfiguration(env).error)
+      if (problem) return fail(problem)
       while(active()) {
         const previous=previousPrompts()
         const spec={seed:crypto.randomUUID(),topic:choose(topics,priorSpec?.topic),context:choose(contexts,priorSpec?.context),features:choose(features,priorSpec?.features),language:choose(languages,priorSpec?.language),previous:previous.slice(-12)}
@@ -305,7 +370,6 @@ function createPlayground(options = {}) {
         record.attempts.push(attempt);record.status='generating';record.error='';record.nextRetryAt=null
         notice=`${writer.provider} generates a fresh request. Attempt ${record.attemptCount}. Select Stop to cancel.`;saveGeneration(record)
         try {
-          const env=(options.credentials||credentials)(false)
           const generated=await generateCandidate(env,spec,controller.signal)
           const candidate=generated.value?.prompt
           attempt.candidate=generated.value;attempt.generation={...generated,value:undefined}
@@ -331,10 +395,12 @@ function createPlayground(options = {}) {
           if(duplicate){attempt.rejected=duplicate;throw Error('A semantically similar request already exists')}
           Object.assign(record,{status:'complete',prompt:attempt.prompt,sha256:digest(attempt.prompt),ms:performance.now()-started,
             novelty:{heuristic:true,method:`normalized equality and ${generated.provider} semantic comparison`,comparedRequests:previous.length},error:'',nextRetryAt:null})
-          attempt.status='accepted';saveGeneration(record);return record
+          attempt.status='accepted';saveGeneration(record);return {record,env}
         } catch(error) {
           if(!active())break
-          const message=/^(DeepSeek (prompt|novelty) (HTTP \d+|transport or response failure)|DevAgent ((prompt |novelty )?transport or response failure|HTTP \d+|reply exceeded the completion token limit|returned no complete text)|(DeepSeek|DevAgent) returned an invalid mini-app request|Missing (DEEPSEEK_API_KEY or ARKESTR_API_KEY|DEVAGENT_API_KEY)|DEVAGENT_BASE_URL must be an HTTPS API base ending in \/v1|VERA_DEVAGENT_MODEL must be cortex or cortex-light|A semantically similar request already exists)$/.test(error.message)?error.message:'Prompt generation or novelty verification failed'
+          const {status} = error
+          if (status === 401 || status === 403 || status === 404) return fail(error.message, attempt)
+          const message=Number.isInteger(status)||/^(DeepSeek (prompt|novelty) transport or response failure|DevAgent ((prompt |novelty )?transport or response failure|reply exceeded the completion token limit|returned no complete text)|(DeepSeek|DevAgent) returned an invalid mini-app request|A semantically similar request already exists)$/.test(error.message)?error.message:'Prompt generation or novelty verification failed'
           attempt.status=attempt.rejected?'duplicate':'error';attempt.error=message
           const delay=Math.min(options.retryMaxMs??30000,(options.retryBaseMs??1000)*2**Math.min(record.attemptCount-1,20))
           Object.assign(record,{status:'retrying',error:message,nextRetryAt:new Date(Date.now()+delay).toISOString()})
@@ -342,18 +408,18 @@ function createPlayground(options = {}) {
           await require('node:timers/promises').setTimeout(delay,null,{signal:controller.signal}).catch(()=>{})
         }
       }
-      if(mode==='auto')auto=false
+      if(automatic)auto=false
       const lastAttempt=record.attempts.at(-1)
       if(lastAttempt&&!lastAttempt.status)lastAttempt.status='cancelled'
       const error = controller.signal.reason === 'heartbeat' ? 'Prompt generation stopped because the browser heartbeat expired. Start a new request to resume.' :
         cortexOnly ? 'Prompt generation stopped. No new program run will start.' : 'Prompt generation stopped. No new comparison will start.'
       Object.assign(record,{status:'cancelled',error,ms:performance.now()-started,nextRetryAt:null})
-      saveGeneration(record);return record
+      saveGeneration(record);return {record}
     } finally {clearInterval(leaseTimer);if(promptController===controller)promptController=null}
   }
   async function randomize() {
     busy=true
-    try { const generated=await freshPrompt('manual');notice=generated.status==='complete'?`A fresh ${generated.provider} request is ready. Select ${runLabel}.`:generated.error }
+    try { const {record:generated}=await freshPrompt('manual');notice=generated.status==='complete'?`A fresh ${generated.provider} request is ready. Select ${runLabel}.`:generated.error }
     finally {busy=false}
   }
   const newRunId = () => `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
@@ -369,11 +435,12 @@ function createPlayground(options = {}) {
     fs.mkdirSync(path.join(output, id), {mode: 0o700})
     history.unshift(row)
     save(row)
+    let env
     if(prompt===undefined) {
-      generated=await freshPrompt('auto')
+      ({record:generated,env}=await freshPrompt('auto'))
       row.promptGeneration=generationSummary(generated)
       if(generated.status!=='complete'||!auto||closed) {
-        if (!cortexOnly) row.plan={status:'not-started',planningCalls:0,error:'Request generation stopped before planning.'}
+        if (!cortexOnly) row.plan={status:'not-started',planningCalls:0,error:generated.status==='failed'?generated.error:'Request generation stopped before planning.'}
         for (const value of Object.values(row.paths)) if (value.status === 'pending') Object.assign(value, {status:'interrupted',error:generated.error||'Prompt generation stopped.'})
         row.finishedAt=new Date().toISOString();save(row);busy=false;notice=generated.error;return
       }
@@ -384,13 +451,24 @@ function createPlayground(options = {}) {
       fs.mkdirSync(path.join(output,id,'shared'),{recursive:true})
       fs.writeFileSync(path.join(output,id,'shared/prompt-generation.json'),JSON.stringify(generated,null,2))
     }
-    let env = {}, credentialError = false
-    try { env = (options.credentials || credentials)() } catch (_) { credentialError = true }
+    let credentialError = '', configurationError = buildSelectionError
+    if (!configurationError) {
+      try { env ??= credentials() }
+      catch (error) {
+        credentialError = !options.credentials && error?.code === 'VERA_HOST_ENV_READ' ? hostEnvReadError : 'Cannot read service credentials'
+      }
+      if (!credentialError) {
+        const coder = options.credentials ? codeWriterConfiguration(env) : currentCoder
+        configurationError = coder.error || ''
+        if (coder.writer) Object.assign(row, {writer, codeWriter: coder.writer})
+      }
+    }
+    const preflightError = configurationError || credentialError
     if (!cortexOnly) {
       row.plan = {status: 'running'}
-      notice = `${writer.provider} creates one shared plan for both paths.`
+      if (!preflightError) notice = `${writer.provider} creates one shared plan for both paths.`
       save(row)
-      try { row.plan = credentialError ? {status: 'failed', error: 'Cannot read service credentials', planningCalls: 0} :
+      try { row.plan = preflightError ? {status: 'failed', error: preflightError, planningCalls: 0} :
         await (options.capturePlan || captureSharedPlan)(prompt, path.join(output, id), env, lifecycle.signal) }
       catch (_) { row.plan = {status: 'failed', error: 'Shared planning failed', planningCalls: 0} }
       save(row)
@@ -401,7 +479,8 @@ function createPlayground(options = {}) {
       notice = `${cortexOnly ? 'Cortex selector' : kind === 'cloud' ? 'Cloud Jev' : 'Local Rust'} runs the request.`
       save(row)
       try {
-        const {events = [], ...result} = credentialError ? {status: 'failed', error: 'Cannot read service credentials', critical: true} :
+        const {events = [], ...result} = preflightError ? {status: 'failed', error: preflightError, critical: true,
+          ...(cortexOnly ? {planningCalls: 0, selectorCalls: 0} : {})} :
           await (options.runPath || runPath)(kind, prompt, path.join(output, id, kind), env,
             {...row.plan, file: path.join(output, id, 'shared/shared-plan.json')}, lifecycle.signal, stream, cortexOnly)
         row.paths[kind] = result
@@ -427,8 +506,9 @@ function createPlayground(options = {}) {
     save(row)
     busy = false
     if (Object.values(row.paths).some(p => p.critical)) {
-      notice = cortexOnly ? (auto ? 'Auto mode stopped after program generation failed. Inspect Errors.' : 'Program generation failed. Inspect Errors.') :
-        (auto ? 'Auto mode stopped after a comparison failure. Inspect Errors.' : 'Comparison failed. Inspect Errors.')
+      notice = configurationError || (credentialError === hostEnvReadError ? hostEnvReadError :
+        (cortexOnly ? (auto ? 'Auto mode stopped after program generation failed. Inspect Errors.' : 'Program generation failed. Inspect Errors.') :
+          (auto ? 'Auto mode stopped after a comparison failure. Inspect Errors.' : 'Comparison failed. Inspect Errors.')))
       auto = false
     } else if (row.selectorComparison?.error) { notice = auto ? 'Auto mode stopped after a selector replay failed. Inspect Errors.' : 'Selector replay failed. Inspect Errors.'; auto = false }
     else if (auto && Date.now() - lastSeen > 15000) { auto = false; notice = 'Auto mode stopped because the browser stopped its heartbeat. Hidden tabs can pause it.' }
@@ -463,7 +543,7 @@ function createPlayground(options = {}) {
           const {decisions, note, ...summary} = value
           return [kind, summary]
         }))})
-        return send(200, {token, busy, auto, notice, writer, cortexOnly, localSelector: {id: localModel, label: localModelLabel, available: localModelAvailable},history: summaries,promptGeneration:generationSummary(promptGeneration),canStop:auto||Boolean(promptController)})
+        return send(200, {token, busy, auto, notice, writer, codeWriter: currentCoder.writer, cortexOnly, localSelector: {id: localModel, label: localModelLabel, available: localModelAvailable},history: summaries,promptGeneration:generationSummary(promptGeneration),canStop:auto||Boolean(promptController)})
       }
       if (req.method === 'POST' && ['/api/run', '/api/stop','/api/random'].includes(url.pathname)) {
         if (req.headers['x-playground-token'] !== token) return send(403, {error: 'Invalid local session'})
@@ -480,7 +560,12 @@ function createPlayground(options = {}) {
           return send(200, {ok: true})
         }
         if (busy || auto) return send(409, {error: cortexOnly ? 'An operation is already active' : 'A comparison is already active'})
-        if(url.pathname==='/api/random'){lastSeen=Date.now();randomize().catch(fatal);return send(202,{ok:true})}
+        if (url.pathname === '/api/random') {
+          lastSeen = Date.now()
+          // freshPrompt publishes the new generation before its first await.
+          randomize().catch(fatal)
+          return send(202, {ok: true, promptGenerationId: promptGeneration.id})
+        }
         const prompt = input.prompt
         if(input.auto===true&&prompt!==undefined)return send(400,{error:'Auto mode generates a fresh request. Omit the entered prompt.'})
         if ((prompt===undefined ? input.auto!==true : typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) || (input.auto !== undefined && typeof input.auto !== 'boolean')) return send(400, {error: 'Enter a request of 1–12000 characters.'})
@@ -508,7 +593,8 @@ function createPlayground(options = {}) {
       }
       const files = {'/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
         '/shell.css': ['shell.css', 'text/css'],
-        '/runner': ['runner.html', 'text/html; charset=utf-8'], '/runner.js': ['runner.js', 'text/javascript'], '/runner.css': ['runner.css', 'text/css']}
+        '/runner': ['runner.html', 'text/html; charset=utf-8'], '/runner.js': ['runner.js', 'text/javascript'], '/runner.css': ['runner.css', 'text/css'],
+        '/pattern-worker.js': ['pattern-worker.js', 'text/javascript']}
       if (req.method === 'GET' && files[url.pathname]) return send(200, fs.readFileSync(path.join(publicDir, files[url.pathname][0])), files[url.pathname][1])
       send(404, {error: 'Not found'})
     } catch (_) { send(500, {error: 'Local server could not complete the request'}) }
@@ -524,7 +610,7 @@ function createPlayground(options = {}) {
   server.once('listening', () => {
     recoverHistory()
     if (history.length) notice = cortexOnly ? 'Ready. Saved runs are available.' : 'Ready. Saved comparisons are available.'
-    if (!cortexOnly && !options.runPath) stream.warm().catch(() => {})
+    if (!cortexOnly && !buildSelectionError && !options.runPath) stream.warm().catch(() => {})
   })
   server.once('close', close)
   return {server, close}

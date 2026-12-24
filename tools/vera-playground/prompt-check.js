@@ -10,7 +10,9 @@ const {createPlayground} = require('./server')
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vera-fresh-prompts-'))
   const nativeFetch = global.fetch
-  const selectorEnv = process.env.VERA_SELECTOR, writerEnv = process.env.VERA_WRITER
+  const modes = {VERA_SELECTOR: '', VERA_WRITER: 'deepseek', VERA_DEVAGENT_MODEL: 'cortex-light',
+    VERA_CODER_PROVIDER: 'cloud', VERA_CODER_MODE: 'production'}
+  const previous = Object.keys(modes).map(name => [name, process.env[name]])
   const requests = [], pairs = [], plans = []
   const water = 'Help me track how much water I drink each day, with a daily goal and a log.'
   const plants = 'I need a small plant-care diary with watering dates and a note for each plant.'
@@ -43,14 +45,14 @@ async function main() {
     return Response.json({choices:[{message:{content:JSON.stringify({prompt:next})}}]})
   }
   const open = async (extra={}) => {
-    const app = createPlayground({output:dir,retryBaseMs:5,retryMaxMs:20,...extra,credentials:()=>({ARKESTR_API_KEY:'fixture-offline'}),
+    const app = createPlayground({output:dir,retryBaseMs:5,retryMaxMs:20,credentials:()=>({ARKESTR_API_KEY:'fixture-offline'}),
       capturePlan:async prompt => {plans.push(prompt);return {status:'complete',sha256:'fixture-shared',planningCalls:1,ms:1}},
       runPath:async(kind,prompt,target)=>{
         pairs.push({kind,prompt})
         fs.mkdirSync(target,{recursive:true})
         if(kind==='cloud' && plans.length===blockAt) await new Promise(resolve=>{release=resolve;gate=true})
         return {status:kind==='local'?'uncertain':'complete',uncertainty:kind==='local'?['uncalibrated_model']:[],critical:false,planSha256:'fixture-shared',planningCalls:0}
-      }})
+      }, ...extra})
     await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve))
     const base='http://127.0.0.1:'+app.server.address().port
     const state=async()=>nativeFetch(base+'/api/state').then(res=>res.json())
@@ -61,8 +63,7 @@ async function main() {
   }
   let client
   try {
-    delete process.env.VERA_SELECTOR
-    process.env.VERA_WRITER = 'deepseek'
+    Object.assign(process.env, modes)
     client=await open()
     assert.equal(requests.length,0,'page load must not call a provider')
     assert.equal((await client.post('/api/random')).status,202)
@@ -94,7 +95,7 @@ async function main() {
     assert.ok(persisted.attempts[0].rejected,'a persisted unrun request must reject its paraphrase')
     assert.equal(persisted.attempts[1].error,'DeepSeek novelty HTTP 503')
     assert.ok(requests.slice(startupCalls).some(r=>r.user.previous?.some(p=>p.id.startsWith(plantId))))
-    candidates=[words,groceries]
+    candidates=['HTTP503',words,groceries]
     blockAt=plans.length+2
     await client.post('/api/run',{auto:true})
     await client.until(()=>gate)
@@ -106,6 +107,7 @@ async function main() {
     assert.deepEqual(plans,[words,groceries])
     assert.deepEqual(pairs.map(p=>p.prompt),[words,words,groceries,groceries])
     assert.ok(s.history.every(row=>row.promptGeneration?.status==='complete'))
+    assert.equal(s.history.find(row=>row.prompt===words).promptGeneration.attemptCount,2,'Auto must retry prompt HTTP 503')
     assert.ok(s.history.every(row=>fs.existsSync(path.join(dir,row.id,'shared/prompt-generation.json'))))
     const used=s.history[0]
     assert.equal((await client.post('/api/run',{prompt:used.prompt,promptGenerationId:used.promptGeneration.id})).status,400,'a consumed provenance ID must retain its original comparison')
@@ -244,11 +246,75 @@ async function main() {
     s=await client.state()
     assert.equal(s.writer.provider,'DevAgent')
     assert.deepEqual(s.history.find(row=>row.id===run.id)?.writer,expectedWriter,'saved runs keep their original writer after restart')
+    await client.close()
+
+    const failureBase = 'https://fixture.invalid/v1'
+    const buildsBeforeFailures = pairs.length
+    const failureCalls = {DevAgent:0,DeepSeek:0}
+    const permanentFailures = [[401,plants], [403,bicycle], [404,tools]]
+    for (const [provider, writer] of [['DevAgent','cortex'], ['DeepSeek','deepseek']]) {
+      process.env.VERA_WRITER = writer
+      const devAgent = provider === 'DevAgent'
+      for (const [mode, endpoint, body] of [['manual','/api/random',{}], ['auto','/api/run',{auto:true}]]) {
+        const calls = []
+        let rejection, transientFailures = []
+        global.fetch = async (url, options) => {
+          assert.equal(url, (devAgent ? failureBase : 'https://api.deepseek.com')+'/chat/completions')
+          const {messages} = JSON.parse(options.body)
+          const stage = messages[0].content.includes('semantic novelty') ? 'novelty' : 'prompt'
+          calls.push(stage)
+          failureCalls[provider]++
+          if (stage === rejection?.stage) return new Response('request rejected', {status:rejection.status})
+          const failure = transientFailures.shift()
+          if (failure === 'transport') throw Error('socket closed')
+          if (failure) return new Response('unavailable', {status:failure})
+          assert.equal(stage,'prompt','the novelty call must receive the fixture failure')
+          return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({prompt:rejection?.candidate ?? water})}}]})
+        }
+        const output = path.join(dir,`${writer}-failure-${mode}`)
+        client=await open({output,credentials:()=>devAgent ? {DEVAGENT_BASE_URL:failureBase,DEVAGENT_API_KEY:'fixture-offline'} : {ARKESTR_API_KEY:'fixture-offline'}})
+        const assertPermanentFailure = async (stage, status, candidate) => {
+          rejection = {stage,status,candidate}
+          const beforeAttempt = calls.length
+          assert.equal((await client.post(endpoint,body)).status,202)
+          const result = await client.until(s=>!s.busy||s.promptGeneration?.status==='retrying')
+          const generation = result.promptGeneration
+          const error = devAgent ? `DevAgent HTTP ${status}` : `DeepSeek ${stage} HTTP ${status}`
+          assert.equal(generation.status,'failed',`${provider} ${mode} must stop on ${stage} HTTP ${status}`)
+          assert.equal(result.busy,false)
+          assert.equal(result.auto,false)
+          assert.equal(result.canStop,false)
+          assert.equal(generation.error,error)
+          assert.equal(generation.attemptCount,1)
+          assert.equal(generation.nextRetryAt,null)
+          assert.equal(generation.usedBy,undefined)
+          assert.deepEqual(calls.slice(beforeAttempt),stage==='prompt'?['prompt']:['prompt','novelty'])
+          const saved = JSON.parse(fs.readFileSync(path.join(output,'prompt-generations',generation.id+'.json'),'utf8'))
+          assert.deepEqual(saved.attempts.map(({status,error})=>({status,error})),[{status:'error',error}])
+          if (mode === 'auto') {
+            assert.equal(result.history[0].promptGeneration.error,error)
+            assert.equal(result.history[0].paths.cloud.status,'interrupted')
+          }
+        }
+        for (const [status] of permanentFailures) await assertPermanentFailure('prompt', status)
+        rejection = null; transientFailures = [429,503,'transport']
+        assert.equal((await client.post('/api/random')).status,202,'another request can start after a permanent HTTP failure')
+        s=await client.until(s=>!s.busy)
+        assert.equal(s.promptGeneration.prompt,water)
+        const recovered = JSON.parse(fs.readFileSync(path.join(output,'prompt-generations',s.promptGeneration.id+'.json'),'utf8'))
+        const prefix = devAgent ? 'DevAgent' : 'DeepSeek prompt'
+        assert.deepEqual(recovered.attempts.map(attempt=>attempt.error),
+          [`${prefix} HTTP 429`,`${prefix} HTTP 503`,`${prefix} transport or response failure`,undefined])
+        for (const [status,candidate] of permanentFailures) await assertPermanentFailure('novelty', status, candidate)
+        await client.close();client=null
+      }
+    }
+    assert.equal(pairs.length,buildsBeforeFailures,'permanent HTTP failures must stop Auto before handing off to the build')
 
     const report={revision:cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),command:'node tools/vera-playground/prompt-check.js',
-      inputs:'isolated DeepSeek candidates and semantic judgments, persisted generated-but-unrun history, duplicates in English/Russian/Chinese, HTTP 503, Auto, Stop, heartbeat cancellation, Cortex selector',
-      expected:'fresh generation on each request/iteration, semantic duplicate rejection, retries without terminal cap, provider recovery, one shared plan per pair, no calls after Stop or on load, no local path on Cortex cancellation, Cortex Random prompt names Generate program, saved Cortex runs retain their writer after a restart',
-      observed:{status:'pass',providerCalls:requests.length,plans,pairs,cancelled:true,cortexCancellation:true,persistedWriter:savedRun.writer},artifactRoot:dir,
+      inputs:'isolated DeepSeek and DevAgent candidates, novelty checks, HTTP 401/403/404/429/503 and transport failures, persisted generated-but-unrun history, duplicates in English/Russian/Chinese, Auto, Stop, heartbeat cancellation, Cortex selector',
+      expected:'fresh generation on each request/iteration, semantic duplicate rejection, retries without terminal cap for temporary failures, no retry after prompt or novelty HTTP 401/403/404 in Random or Auto, one shared plan per pair, no calls after Stop or on load, no local path on Cortex cancellation, Cortex Random prompt names Generate program, saved Cortex runs retain their writer after a restart',
+      observed:{status:'pass',providerCalls:requests.length+failureCalls.DeepSeek+failureCalls.DevAgent,devAgentCalls:failureCalls.DevAgent,plans,pairs,cancelled:true,cortexCancellation:true,persistedWriter:savedRun.writer},artifactRoot:dir,
       scopedStatus:cp.execFileSync('git',['status','--porcelain','--','tools/vera-playground','tools/vera-harness/agent-run.js'],{encoding:'utf8'}),
       sourceHashes:Object.fromEntries(['server.js','public/app.js','public/index.html','public/style.css','README.md','check.js','pipeline-check.js','prompt-check.js','../vera-harness/agent-run.js'].map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname,file))).digest('hex')]))}
     fs.writeFileSync(path.join(dir,'report.json'),JSON.stringify(report,null,2))
@@ -257,10 +323,10 @@ async function main() {
     try { if(client)await client.close() }
     finally {
       global.fetch=nativeFetch
-      if (selectorEnv === undefined) delete process.env.VERA_SELECTOR
-      else process.env.VERA_SELECTOR = selectorEnv
-      if (writerEnv === undefined) delete process.env.VERA_WRITER
-      else process.env.VERA_WRITER = writerEnv
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
     }
   }
 }

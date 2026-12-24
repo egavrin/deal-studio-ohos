@@ -1,5 +1,7 @@
 import { decodeGfxOps, gfxFit, gfxToSurface, paintGfx } from '/api/player/GfxPaint.js';
-import { motionDuration, motionPose, TRANSFORM_DISTANCE } from '/api/player/VeraMotion.js';
+import { iconPath } from '/api/player/VeraIcons.js';
+import { motionDuration, motionPose, pivotPercent, TRANSFORM_DISTANCE } from '/api/player/VeraMotion.js';
+import { pathFill } from '/api/player/VeraTheme.js';
 
 const byId = id => document.getElementById(id);
 const program = byId('program');
@@ -16,6 +18,7 @@ const FRAME_MS = 1000 / 30;
 const MIN_PULSE_MS = 16;
 const KEEPALIVE_MS = 60_000;
 const REQUEST_MS = 10_000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const DAY_MS = 86400000;
 const SLIDER = Symbol('slider');
 const RANGE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
@@ -107,6 +110,8 @@ function playbackControls() {
 function retire() {
   const previous = active;
   active = null;
+  patternQueue.clear();
+  stopPatternWorker();
   POINTER_PRESSES.clear();
   if (previous) {
     clearTimeout(previous.wake);
@@ -133,7 +138,8 @@ function endSession(context, error) {
   if (context !== active || (error.status !== 403 && error.status !== 410)) return false;
   retire();
   playbackControls();
-  say('Program session ended. Select Reset to start again.', true);
+  const reason = error.status === 403 ? 'Program session ended.' : error.message;
+  say(`${reason} Select Reset to start again.`, true);
   return true;
 }
 
@@ -265,12 +271,19 @@ function clearPending(record) {
 }
 
 function queueInput(queue, input, stream, optimistic = false) {
-  const tail = queue[queue.length - 1];
-  // Another stream or a discrete event is an ordering boundary.
-  const coalesce = stream !== undefined && tail?.record === input.record && tail.stream === stream;
+  const last = queue.length - 1;
+  let index = last;
+  // Only surface moves share a run. Discrete inputs (including gesture ends)
+  // and slider samples still separate runs; sliders only coalesce at the tail.
+  if (input.value?.phase === 'move') {
+    while (queue[index]?.value?.phase === 'move' &&
+        (queue[index].record !== input.record || queue[index].stream !== stream)) index--;
+  }
+  const sample = queue[index];
+  const coalesce = stream !== undefined && sample?.record === input.record && sample.stream === stream;
   if (optimistic) {
     const previous = input.record.pending;
-    const pending = coalesce && previous && tail.pending === previous ? previous : { previous, next: null };
+    const pending = coalesce && previous && sample.pending === previous ? previous : { previous, next: null };
     if (pending !== previous) {
       if (previous) previous.next = pending;
       input.record.pending = pending;
@@ -278,15 +291,20 @@ function queueInput(queue, input, stream, optimistic = false) {
     pending.value = input.value;
     pending.revision = input.draftRevision;
     input.pending = pending;
+    // Keep the latest absolute edit visible to a held form action after settlement.
+    if (!input.record.draft) input.record.latestAbsoluteEdit = pending;
   }
   input.stream = stream;
   if (coalesce) {
-    if (tail.pending !== input.pending) {
-      finishInput(tail);
+    if (sample.pending !== input.pending) {
+      finishInput(sample);
       // A sample moved from the IME queue may already have its own dependency token.
-      if (tail.pending && !tail.pending.stale) tail.pending.supersededBy = input.pending;
+      if (sample.pending && !sample.pending.stale) sample.pending.supersededBy = input.pending;
     }
-    queue[queue.length - 1] = input;
+    // Keep latest-sample arrival order without losing a contact's wait for a send slot.
+    if (sample.moveWaitTurn !== undefined) input.moveWaitTurn = sample.moveWaitTurn;
+    if (index !== last) queue.copyWithin(index, index + 1);
+    queue[last] = input;
   } else queue.push(input);
 }
 
@@ -326,11 +344,12 @@ function pulseDeadline(context, deferTickers) {
   return Math.min(Math.max(earliest, nextTicker), nextFrame);
 }
 
-function boundInput(input) {
+function boundInput(input, activating = false) {
   if (input.pending?.stale || !currentBinding(input)) return false;
-  if (input.dependencies) for (const dependency of input.dependencies.values()) {
+  if (input.dependencies) for (const [field, dependency] of input.dependencies) {
     const { revision } = dependency;
-    let { pending } = dependency;
+    // A replacement may already be settled. Do not fall back past a dropped edit.
+    let pending = activating && !field.draft ? field.latestAbsoluteEdit : dependency.pending;
     while (pending?.supersededBy) pending = pending.supersededBy;
     if (pending?.stale || (revision?.fallback ?? revision)?.failed) return false;
     if (dependency.record && (dependency.generation !== dependency.record.draft.generation ||
@@ -348,6 +367,29 @@ function validInput(context, input) {
   if (!boundInput(input)) return false;
   const phase = input.value?.phase;
   return !phase || phase === 'down' || input.cleanup || context.contacts.get(input.record)?.has(input.value.id);
+}
+
+function takeMove(context, queue) {
+  const turn = context.turn + 1;
+  let index = 0;
+  let oldest = queue[0].moveWaitTurn ?? turn;
+  for (let i = 1; i < queue.length; i++) {
+    const sample = queue[i];
+    // A closed run drains in latest-sample order, before its boundary.
+    if (sample.value?.phase !== 'move') return queue.shift();
+    const waiting = sample.moveWaitTurn ??= turn;
+    if (waiting < oldest && validInput(context, sample)) {
+      oldest = waiting;
+      index = i;
+    }
+  }
+  if (!index) return queue.shift();
+  // In an open run, prefer a contact passed over at an earlier send slot.
+  queue[0].moveWaitTurn ??= turn;
+  const sample = queue[index];
+  queue.copyWithin(index, index + 1);
+  queue.pop();
+  return sample;
 }
 
 function pump(context) {
@@ -376,7 +418,7 @@ function pump(context) {
         if (!committed) for (const draft of context.edits) draft.commit();
         committed = true;
         if (input.activate) input.activate(input.record, input.value);
-        else if (touchFormOf(input)) queueInput(queue, input, input.stream);
+        else if (touchFormOf(input, true, false)) queueInput(queue, input, input.stream);
         else dropInput(input);
       }
     } finally {
@@ -417,10 +459,11 @@ function pump(context) {
     } else if (inputAt <= now) {
       context.lastWasStream = stream;
       if (stream) context.nextStream = now + FRAME_MS;
-      sendInput(context, queue.shift());
+      sendInput(context, !discrete && candidate.value?.phase === 'move' ? takeMove(context, queue) : queue.shift());
     } else {
       const next = Math.min(inputAt, discrete ? Infinity : pulseAt);
-      if (Number.isFinite(next)) context.wake = setTimeout(() => pump(context), Math.max(1, next - now));
+      // A long wait can take several wakes; pump still checks the original deadline.
+      if (Number.isFinite(next)) context.wake = setTimeout(() => pump(context), clamp(next - now, 1, MAX_TIMEOUT_MS));
     }
     return;
   }
@@ -470,12 +513,12 @@ function discardInputs(context, rejected, message) {
   context.queue.length = 0;
   rejected?.record.syncControl?.();
   for (const cancel of context.gestures) cancel();
-  context.gestures.clear();
   // Capturing in the DOM is not an ACK. Only contacts already accepted by the
   // VM need a terminal, including those whose physical up was waiting in line.
   for (const contacts of context.contacts.values()) {
     for (const input of contacts.values()) {
-      context.queue.push({ ...input, value: { ...input.value, phase: 'cancel' }, stream: undefined, cleanup: true });
+      context.queue.push({ ...input, value: { ...input.value, phase: 'cancel' }, dependencies: undefined,
+        stream: undefined, cleanup: true });
     }
   }
   context.contacts.clear();
@@ -499,11 +542,14 @@ function capturePress(control, record, value) {
   press.control = control;
   press.generation = record.context.inputGeneration;
   touchFormOf(press, false);
+  const { kind } = record.node;
+  // Absolute controls need only their own binding and the composition they confirmed.
+  if (kind === 'checkbox' || kind === 'toggle' || kind === 'slider' || kind === 'select') press.scoped = true;
   return press;
 }
 
-function currentPress(press) {
-  return press && survivesFailure(press) && boundInput(press);
+function currentPress(press, activating = false) {
+  return press && !press.record.context.recovery && survivesFailure(press) && boundInput(press, activating);
 }
 
 function bindPress(control, current, payload, activate, target = control) {
@@ -518,7 +564,7 @@ function bindPress(control, current, payload, activate, target = control) {
     if (!record || !actionable(record)) return false;
     const value = payload?.(record);
     if (press !== undefined &&
-        (!currentPress(press) || press.control !== control || press.record !== record || press.value !== value)) return false;
+        (!currentPress(press, true) || press.control !== control || press.record !== record || press.value !== value)) return false;
     if (forwardLabel) {
       // The label's native default action forwards a second click, not necessarily with the same pointer ID.
       const forwarded = labelClick = press ?? capturePress(control, record, value);
@@ -545,7 +591,7 @@ function bindPress(control, current, payload, activate, target = control) {
       if (!event.repeat) enterPress = capture();
       else {
         const record = current();
-        if (!currentPress(enterPress) || enterPress.record !== record || enterPress.value !== payload?.(record)) {
+        if (!currentPress(enterPress, true) || enterPress.record !== record || enterPress.value !== payload?.(record)) {
           enterPress = null;
           event.preventDefault();
           return;
@@ -636,9 +682,10 @@ function sendInput(context, input, frameOnly) {
     // A transport failure does not tell us whether the VM ran this turn.
     context.recovery = { input, turn, retryAt: 0, delay: 250 };
     program.inert = notifications.inert = back.disabled = true;
-    POINTER_PRESSES.clear();
+    // Fence every held press, even if recovery finds a scoped rejection. Keep
+    // pointer snapshots until release so a native range drag cannot resume unbound.
+    context.unscopedFailure = ++context.inputGeneration;
     for (const cancel of context.gestures) cancel();
-    context.gestures.clear();
     say('Connection to the program was interrupted. Reconnecting…', true);
   });
 }
@@ -660,39 +707,49 @@ function recoverFrame(context) {
   const { input, turn } = recovery;
   playerRequest(context, 'frame', { session: context.id, turn }, result => {
     const receipt = result.receipt?.turn === turn ? result.receipt : null;
-    const rejected = receipt ? receipt.rolledBack && !input?.cleanup : Boolean(input?.draftRevision);
+    const ack = receipt && !receipt.rolledBack ? input : null;
+    const lostEdit = !receipt && Boolean(input?.draftRevision);
+    const rejected = receipt ? receipt.rolledBack && !input?.cleanup : lostEdit;
+    const editMessage = 'The edit was not confirmed. Change it or press Escape to restore the accepted value.';
     const correctionMessage = 'The correction was not confirmed. Change it or press Escape to restore the accepted value.';
-    const finishContinuation = receipt && !receipt.rolledBack && input?.draftRevision
-      ? input.record.draft.holdContinuation(input, correctionMessage) : null;
-    // Drop stale writes without syncing controls before a draft can be retained.
-    // Preserve pending pointer cancellations for the restored view.
-    let cleanups, rejectedInput = input;
+    let heldDrafts;
+    function holdDraft(draft) {
+      const correction = receipt && input?.draftRevision && input.record.draft === draft;
+      const finish = draft.holdUnconfirmed(ack, correction ? correctionMessage : editMessage);
+      if (finish) (heldDrafts ??= []).push(finish);
+    }
+    // Quarantine debounced edits and queued drafts before removing optimistic values.
+    // Preserve pending pointer cancellations, but never replay the edits or actions.
+    for (const draft of context.edits) holdDraft(draft);
+    let cleanups;
     for (const queued of context.queue) {
       if (queued.cleanup) (cleanups ??= []).push(queued);
       else {
-        // A later submission of this editor is still a draft, not a write to replay.
-        if (rejected && input?.draftRevision && queued.record === input.record && queued.draftRevision) rejectedInput = queued;
-        finishInput(queued);
+        if (queued.draftRevision) holdDraft(queued.record.draft);
+        invalidateInput(queued);
       }
     }
     context.queue.length = 0;
-    for (const queued of context.deferred) finishInput(queued);
+    for (const queued of context.deferred) invalidateInput(queued);
     context.deferred.length = 0;
-    // A rollback confirms only the sent revision, not the queued correction.
-    let unconfirmed = rejected && (!receipt || rejectedInput !== input);
-    let message = unconfirmed
-      ? (receipt ? correctionMessage : 'The edit was not confirmed. Change it or press Escape to restore the accepted value.')
-      : receipt?.notice;
+    let unconfirmed = lostEdit;
+    let message = lostEdit ? editMessage : receipt?.notice;
     if (receipt) {
       result.rolledBack = receipt.rolledBack;
-      result.notice = message;
+      result.notice = receipt.notice;
       if (!receipt.rolledBack) confirmGesture(context, input);
     }
-    if (rejected) discardInputs(context, rejectedInput, message);
+    if (rejected) discardInputs(context, input, message);
+    else if (!ack) invalidateInput(input);
     applyFrame(context, result, receipt ? input : null);
-    if (finishContinuation?.()) {
+    if (heldDrafts) for (const finish of heldDrafts) {
+      const draftMessage = finish();
+      if (!draftMessage) continue;
+      if (!unconfirmed || draftMessage === correctionMessage) message = draftMessage;
       unconfirmed = true;
-      message = correctionMessage;
+    }
+    // Keep an unrelated rollback notice; the draft has its own inline issue.
+    if (unconfirmed && (!receipt?.rolledBack || message === correctionMessage || !receipt.notice)) {
       optional(notice, message);
     }
     // Retire confirmed contacts instead of replaying the interrupted gesture.
@@ -714,6 +771,7 @@ function recoverFrame(context) {
 // The worker resolves the same light VeraTheme used by the lab's SVG renderer.
 const colors = Object.entries({
   '--app-background': 'background', '--paper': 'surface', '--raised': 'surfaceRaised',
+  '--v-surface-disabled': 'surfaceDisabled',
   '--ink': 'ink', '--ink-soft': 'inkSoft', '--muted': 'inkMuted', '--line': 'line',
   '--v-accent': 'primary', '--v-on-accent': 'onPrimary', '--v-accent-ink': 'primaryInk', '--v-accent-fill': 'primaryFill',
   '--v-secondary': 'secondaryFill', '--v-on-secondary': 'secondaryInk',
@@ -748,28 +806,54 @@ function applyTheme(context, theme) {
   context.theme = theme;
 }
 
-function applyFrame(context, { tree, theme, animated, notice: message, tickerInMs, slowTickerInMs, rolledBack }, input) {
+function uncoverProgramFocus() {
+  const focused = document.activeElement;
+  if (!notifications.firstElementChild || !program.contains(focused)) return;
+  const stack = notifications.getBoundingClientRect();
+  const bounds = focused.getBoundingClientRect();
+  const overlap = bounds.bottom + 6 - stack.top; // Include the focus outline.
+  if (bounds.top < stack.bottom && overlap > 0) viewport.scrollTop += overlap;
+}
+
+new ResizeObserver(([entry]) => {
+  viewport.style.setProperty('--notification-inset', `${entry.borderBoxSize[0].blockSize}px`);
+  uncoverProgramFocus();
+}).observe(notifications, { box: 'border-box' });
+program.addEventListener('focusin', uncoverProgramFocus);
+
+function applyFrame(context, { tree, theme, animated, hasSurfaceFrame, notice: message, tickerInMs, slowTickerInMs, rolledBack }, input) {
   const receivedAt = performance.now();
   applyTheme(context, theme);
   const previousScreen = context.screen;
   context.back = null;
   context.screen = null;
-  context.hasSurfaceFrame = false;
   context.timers.length = 0;
   context.acceptedInput = rolledBack ? null : input;
   root[0] = tree;
   painting = true;
-  try { patchChildren(program, liveRoots, root, context); }
-  finally {
+  try {
+    if (!rolledBack) clearFormRejections(input);
+    patchChildren(program, liveRoots, root, context);
+    if (context.snackbars?.length) {
+      // Paint visits the current tree in order. After disposal, insert new callouts
+      // where they belong without moving the surviving ones.
+      let next = notifications.firstElementChild;
+      for (const host of context.snackbars) {
+        if (host === next) next = next.nextElementSibling;
+        else notifications.insertBefore(host, next);
+      }
+    }
+  } finally {
+    if (context.snackbars) context.snackbars.length = 0;
     painting = false;
     context.acceptedInput = null;
   }
   if (context.screen !== previousScreen) viewport.scrollTop = 0;
   back.hidden = !context.back;
-  placeholder.hidden = Boolean(tree);
-  if (!tree) text(placeholder, 'This program has no visible view.');
+  placeholder.hidden = true;
   if (!input?.cleanup && (message || input)) optional(notice, message || '');
   context.animated = animated;
+  context.hasSurfaceFrame = hasSurfaceFrame;
   context.tickerAt = tickerInMs === null ? Infinity : receivedAt + tickerInMs;
   context.slowTickerAt = slowTickerInMs === null ? Infinity : receivedAt + slowTickerInMs;
   if (context.timers.length && !context.clock) {
@@ -783,39 +867,67 @@ function applyFrame(context, { tree, theme, animated, notice: message, tickerInM
   }
 }
 
-// Keep controls in their slots across redraws. A new Screen ID replaces the
-// whole subtree; a different editor binding replaces just that control.
+// Keep controls in their slots across redraws, except for Screens matched by the worker.
 function identity(node, index) {
+  if (node.kind === 'screen') return `screen:${node.screenKey}`;
   const type = node.kind === 'field' && node.style === 'multiline' ? 'textarea' : node.kind;
   if (node.kind === 'field' || node.kind === 'numberfield' || node.kind === 'timefield' || node.kind === 'datefield') {
     // The worker key identifies the editor binding, independently of its displayed label.
     return `${type}:${index}:${node.webKey}`;
   }
-  return type === 'screen' ? `screen:${index}:${node.screenId}` : `${type}:${index}`;
+  return `${type}:${index}`;
 }
 
 function patchChildren(host, records, nodes, context, parent = null, from = 0, to = nodes.length) {
-  let slot = 0;
+  let slot = 0, remaining, reorderFrom, preceding;
   for (let i = from; i < to; i++) {
     const node = nodes[i];
     if (!node) continue; // The server can leave null placeholders for inactive tab panes.
     const key = identity(node, i);
-    const record = records[slot];
-    if (record?.key === key) paint(record, node, context);
-    else {
+    let record = records[slot];
+    if (!remaining && record && record.key !== key && (node.kind === 'screen' || record.node.kind === 'screen')) {
+      remaining = new Map();
+      reorderFrom = slot;
+      preceding = record.el.previousElementSibling;
+      for (let j = slot; j < records.length; j++) remaining.set(records[j].key, records[j]);
+    }
+    if (remaining) {
+      record = remaining.get(key);
+      remaining.delete(key);
+    }
+    if (record?.key === key) {
+      paint(record, node, context);
+    } else {
       const replacement = createRecord(node, key, context, parent);
       paint(replacement, node, context);
-      if (record) {
-        dispose(record);
-        record.el.replaceWith(replacement.el);
-      } else host.append(replacement.el);
-      records[slot] = replacement;
+      if (!remaining) {
+        if (record) {
+          dispose(record);
+          record.el.replaceWith(replacement.el);
+        } else host.append(replacement.el);
+      }
+      record = replacement;
     }
-    slot++;
+    records[slot++] = record;
   }
-  for (let i = slot; i < records.length; i++) {
-    dispose(records[i]);
-    records[i].el.remove();
+  if (remaining) {
+    for (const record of remaining.values()) {
+      dispose(record);
+      record.el.remove();
+    }
+    // Remove obsolete siblings before ordering what remains, so inserting or
+    // removing a sibling does not detach a focused Screen.
+    let next = preceding ? preceding.nextElementSibling : host.firstElementChild;
+    for (let i = reorderFrom; i < slot; i++) {
+      const { el } = records[i];
+      if (el === next) next = next.nextElementSibling;
+      else host.insertBefore(el, next);
+    }
+  } else {
+    for (let i = slot; i < records.length; i++) {
+      dispose(records[i]);
+      records[i].el.remove();
+    }
   }
   records.length = slot;
 }
@@ -826,8 +938,18 @@ function dispose(record) {
   if (record.node.kind === 'screen') record.context.screenChanges++;
   record.context.contacts.delete(record);
   record.release?.();
-  record.animation?.cancel();
   if (record.children) for (const child of record.children) dispose(child);
+}
+
+function blurRetargetedButton(record, before, node) {
+  const button = document.activeElement;
+  if (!(button instanceof HTMLButtonElement) || (button !== record.el &&
+      (button.parentElement !== (record.snackbarHost ?? record.el) ||
+       !button.matches('.vera-callout-action, .vera-row-action')))) return;
+  // A wire key can change even when the displayed action still serves the same target.
+  if (node.webTargetChanged || !node.webKey || before.action !== node.action ||
+      !Object.is(before.eventValue, node.eventValue) || before.text !== node.text ||
+      before.label !== node.label || before.value !== node.value) button.blur();
 }
 
 function paint(record, node, context) {
@@ -835,18 +957,19 @@ function paint(record, node, context) {
   record.node = node;
   if (previous && (previous.webKey !== node.webKey || handler(previous) !== handler(node) ||
       (previous.enabled !== false && node.enabled === false))) {
+    if (previous.webKey !== node.webKey) blurRetargetedButton(record, previous, node);
     clearPending(record);
     context.contacts.delete(record);
   }
   record.draft?.reconcile(context.acceptedInput);
   if (!previous || previous.style !== node.style) record.el.dataset.style = node.style;
   record.update?.(node, previous);
+  if (record.snackbarHost) (context.snackbars ??= []).push(record.snackbarHost);
   if (node.kind === 'screen') {
     if (!previous) context.screenChanges++;
     context.screen = record;
   }
   if (node.kind === 'backhandler' && actionable(record)) context.back = record;
-  if (node.kind === 'surface' && node.action) context.hasSurfaceFrame = true;
   if (node.kind === 'timer') {
     context.timers.push(record);
     paintTimer(record, Date.now());
@@ -855,8 +978,10 @@ function paint(record, node, context) {
     const screenChanges = context.screenChanges;
     if (node.kind === 'tabs') {
       const index = tabIndex(node);
+      const paneChanged = previous?.paneKey !== node.paneKey;
+      if (paneChanged && record.children.length) patchChildren(record.host, record.children, [], context, record);
       patchChildren(record.host, record.children, node.children, context, record, index, Math.min(index + 1, node.children.length));
-      if (!previous || tabIndex(previous) !== index || context.screenChanges !== screenChanges) record.host.scrollTop = 0;
+      if (paneChanged || context.screenChanges !== screenChanges) record.host.scrollTop = 0;
     } else {
       patchChildren(record.host, record.children, node.children, context, record);
       if (node.kind === 'scroll' && context.screenChanges !== screenChanges) record.host.scrollTop = 0;
@@ -868,88 +993,121 @@ function valueOf(record, value) {
   return record.pending ? record.pending.value : value;
 }
 
-const FORM_BOUNDS = new Set(['section', 'card', 'sheet', 'dialog']);
+const FORM_BOUNDS = new Set(['section', 'card']);
+const INDEPENDENT_FORM = 1, SHARED_FORM = 2;
 
 function isFormAction({ node: { kind } }) {
   return kind === 'button' || kind === 'cell' || kind === 'iconbutton';
 }
 
-function collectFields(record, fields, haveDraft, skip) {
-  if (record.syncControl && (!haveDraft || !record.draft || record.node.kind === 'field')) fields.push(record);
-  if (record.children) for (const child of record.children) {
-    if (child !== skip) collectFields(child, fields, haveDraft);
+function collectFields(record, fields, command, draftsOnly) {
+  const count = fields.length;
+  const { node } = record;
+  let ownership = 0;
+  if (command && isFormAction(record) && node.action && !node.formMode) {
+    ownership = node.action === command.action && node.eventValue === command.eventValue ? SHARED_FORM : INDEPENDENT_FORM;
   }
+  if (record.syncControl && (!draftsOnly || record.draft)) fields.push(record);
+  if (record.children) for (const child of record.children) {
+    ownership = Math.max(ownership, collectFields(child, fields, command, draftsOnly));
+  }
+  // Another copy of this command shares the form; a different command owns its branch.
+  if (ownership === INDEPENDENT_FORM) fields.length = count;
+  return ownership;
 }
 
-function formFieldsOf(button) {
+function formFieldsOf(control, command = control.node) {
   const fields = [];
-  let haveDraft = false;
-  for (let child = button, parent = child.parent; parent; child = parent, parent = parent.parent) {
-    // Immediate controls are dependencies, not boundaries for the enclosing editors.
-    const count = fields.length;
-    collectFields(parent, fields, haveDraft, child);
-    if (FORM_BOUNDS.has(parent.node.kind)) break;
-    for (let i = count; i < fields.length; i++) {
-      if (fields[i].node.kind === 'field') return fields;
-      if (fields[i].draft) haveDraft = true;
+  const surface = control.node.kind === 'surface';
+  for (let child = control, parent = child.parent; parent; child = parent, parent = parent.parent) {
+    for (const sibling of parent.children) {
+      if (sibling !== child) collectFields(sibling, fields, command, surface);
     }
+    // A pointer handler uses the closest group with an editor, not every nearby form.
+    if (FORM_BOUNDS.has(parent.node.kind) || (surface && fields.length)) break;
   }
   return fields;
+}
+
+function captureDraft(field) {
+  const { draft } = field;
+  const dependency = captureInput(field);
+  // A redraw can clear the edit while Chromium still displays its composition.
+  dependency.generation = draft.composing ? draft.compositionGeneration : draft.generation;
+  return dependency;
 }
 
 function captureCompositionOf(input) {
   const { record } = input;
   const { kind } = record.node;
+  if (kind === 'numberfield') {
+    // A step can correct a rejected number, but not step from a replaced draft.
+    input.scoped = true;
+    input.dependencies ??= new Map([[record, captureDraft(record)]]);
+    return;
+  }
   if (kind !== 'checkbox' && kind !== 'toggle' && kind !== 'slider') return;
   if (!hasComposition(record.context)) return;
-  // Absolute controls depend only on an ongoing composition in their form.
+  // An absolute control can confirm a neighbor's composition even when another branch owns its Save.
   const previous = input.dependencies;
-  for (const field of formFieldsOf(record)) {
+  for (const field of formFieldsOf(record, null)) {
     const draft = field.draft;
     if (!draft?.composing || previous?.has(field)) continue;
-    const dependency = captureInput(field);
-    dependency.generation = draft.compositionGeneration;
+    const dependency = captureDraft(field);
     dependency.revision = draft.dependencyRevision;
     if (input.dependencies === previous) input.dependencies = new Map(previous);
     input.dependencies.set(field, dependency);
   }
 }
 
-function touchFormOf(input, touch = true) {
-  const button = input.record;
-  if (!isFormAction(button)) {
+function clearFormRejections(input) {
+  if (input?.record.node.formMode !== 'reset') return;
+  // The rejected value never reached the VM; even an unchanged model can be a reset.
+  for (const field of formFieldsOf(input.record)) field.draft?.resetRejection();
+}
+
+function touchFormOf(input, touch = true, captureAbsolute = true) {
+  const { record, value } = input;
+  const surface = record.node.kind === 'surface';
+  if (!surface && !isFormAction(record)) {
     if (!touch) captureCompositionOf(input);
     return true;
   }
-  const { context } = button;
-  const fields = formFieldsOf(button);
-  input.scoped = fields.length > 0;
-  input.generation ??= context.inputGeneration;
+  input.generation ??= record.context.inputGeneration;
+  if ((surface && value !== undefined && value.phase !== 'down') || record.node.formMode) {
+    // A surviving down still needs its terminal; reset and independent commands need no draft.
+    input.scoped = true;
+    return true;
+  }
+  // A surface's pointer handler can confirm a nearby draft through a different command.
+  const fields = formFieldsOf(record, surface ? null : record.node);
+  input.scoped = surface || fields.length > 0;
   const previous = input.dependencies;
   let ready = true;
   for (const field of fields) {
+    const { draft } = field;
+    const captured = previous?.get(field);
+    const pending = !draft && captured ? field.latestAbsoluteEdit : field.pending;
     if (touch) {
-      // Local validation is advisory; only a rejected revision prevents form actions.
-      field.touch?.();
-      if (field.draft?.rejection) ready = false;
+      // Local validation is advisory and only applies to form commands, not gestures.
+      if (!surface) field.touch?.();
+      if (draft?.rejection) ready = false;
     }
-    const draft = field.draft;
     const revision = draft?.dependencyRevision;
-    const captured = input.dependencies?.get(field);
-    if ((field.pending || revision || draft?.composing) && (!captured || (revision && revision !== captured.revision))) {
-      // An immediate control can legitimately relabel itself on ACK. A draft also
-      // carries its binding and the particular edit the action will use.
-      const dependency = draft ? captureInput(field) : { pending: field.pending };
-      if (draft) {
-        // A redraw can clear the edit while Chromium still displays its composition.
-        dependency.generation = draft.composing ? draft.compositionGeneration : draft.generation;
-        dependency.revision = revision;
-        if (field.pending && field.pending.revision === revision) dependency.pending = field.pending;
-      }
-      // An activation can update dependencies without changing the held key's snapshot.
-      if (input.dependencies === previous) input.dependencies = new Map(previous);
-      input.dependencies.set(field, dependency);
+    const changed = draft
+      ? (pending || revision || draft.composing) && (!captured || (revision && revision !== captured.revision))
+      : captureAbsolute && pending && pending !== captured?.pending;
+    if (!changed) continue;
+    // Absolute edits can rebind their own control on ACK. Freeze the newest
+    // edit at activation, not while replaying a composition.
+    const dependency = draft ? captureDraft(field) : { pending };
+    if (draft) {
+      dependency.revision = revision;
+      if (pending && pending.revision === revision) dependency.pending = pending;
     }
+    // An activation can update dependencies without changing the held key's snapshot.
+    if (input.dependencies === previous) input.dependencies = new Map(previous);
+    input.dependencies.set(field, dependency);
   }
   return ready;
 }
@@ -990,6 +1148,14 @@ function draftEditor(record, input, read, model, debounced = false) {
     attribute(input, 'aria-keyshortcuts', next ? (shortcuts ? `${shortcuts} Escape` : 'Escape') : shortcuts);
     attribute(input, 'title', next ? 'Press Escape to restore the accepted value.' : null);
   }
+  function resetDraft() {
+    clearTimeout(timer);
+    editRevision = undefined;
+    dirty = commitAfterComposition = false;
+    if (rejection) setRejection(undefined);
+    staleComposition = draft.composing;
+    if (!draft.composing) context.edits.delete(draft);
+  }
   const draft = {
     debounced,
     composing: false,
@@ -998,6 +1164,12 @@ function draftEditor(record, input, read, model, debounced = false) {
     get keepValue() { return dirty || !!rejection || draft.composing; },
     get dependencyRevision() {
       return dirty && actionable(record) ? editRevision : record.pending?.revision ?? rejection?.revision;
+    },
+    resetRejection() {
+      if (!rejection) return;
+      clearPending(record);
+      resetDraft();
+      record.resetValidation?.();
     },
     setValidationIssue(message) {
       validationIssue = message;
@@ -1030,23 +1202,28 @@ function draftEditor(record, input, read, model, debounced = false) {
       // Leave this revision visible without retrying it or cancelling a later edit.
       if (revision !== editRevision) return;
       clearTimeout(timer);
-      dirty = false;
+      dirty = commitAfterComposition = false;
       setRejection({ message, value, revision });
-      context.edits.delete(draft);
+      if (!draft.composing) context.edits.delete(draft);
     },
-    holdContinuation(ack, message) {
-      if (draft.composing || !editRevision || editRevision === ack.draftRevision ||
-          (!dirty && record.pending?.revision !== editRevision)) return;
-      // Hold the DOM value through the redraw, but keep it only if the frame
-      // echoes the sent edit on the same screen and binding.
-      const screen = context.screen;
-      draft.retain(editRevision, read(input, record.node), message);
+    holdUnconfirmed(ack, message) {
+      const revision = editRevision;
+      if (!revision || revision === ack?.draftRevision || revision === rejection?.revision || !actionable(record) ||
+          (!dirty && record.pending?.revision !== revision)) return;
+      // The DOM draft belongs to this binding and its accepted value (or the
+      // echo of its own ACK), not to a programmatic replacement in the snapshot.
+      const binding = captureInput(record);
+      const generation = draft.generation;
+      const accepted = ack?.record === record ? ack.value : base;
+      revision.failed = true;
+      draft.retain(revision, read(input, record.node), message);
       return () => {
-        if (!record.live || !rejection) return false;
-        if (context.screen === screen && currentBinding(ack) && base === ack.value && rejection.value !== base) return true;
-        setRejection(undefined);
+        // Replacing a Screen disposes its own subtree, not editors in the surrounding shell.
+        if (!record.live || rejection?.revision !== revision) return;
+        if (currentBinding(binding) && draft.generation === generation &&
+            base === accepted && (draft.composing || rejection.value !== base)) return message;
+        resetDraft();
         record.syncControl();
-        return false;
       };
     },
     reconcile(ack) {
@@ -1055,12 +1232,7 @@ function draftEditor(record, input, read, model, debounced = false) {
       if (base !== undefined && value !== base && !ownEdit) {
         // A programmatic replacement invalidates debounced and already queued edits alike.
         clearPending(record);
-        clearTimeout(timer);
-        editRevision = undefined;
-        dirty = commitAfterComposition = false;
-        if (rejection) setRejection(undefined);
-        staleComposition = draft.composing;
-        if (!draft.composing) context.edits.delete(draft);
+        resetDraft();
         if (value === '') record.resetValidation?.();
       }
       base = value;
@@ -1085,6 +1257,7 @@ function draftEditor(record, input, read, model, debounced = false) {
       return;
     }
     staleComposition = false;
+    if (draft.composing && rejection && rejection.revision === editRevision) return;
     clearTimeout(timer);
     const correcting = rejection && !draft.composing && !event.isComposing;
     if (correcting) {
@@ -1132,6 +1305,13 @@ function draftEditor(record, input, read, model, debounced = false) {
         context.edits.delete(draft);
         record.syncControl();
         pump(context);
+      } else if (rejection && rejection.revision === editRevision) {
+        // Finishing an interrupted composition updates the visible draft, not the queue.
+        rejection.value = read(input, record.node);
+        if (rejection.value === base) setRejection(undefined);
+        context.edits.delete(draft);
+        record.syncControl();
+        pump(context);
       } else changed(event);
     }, 0);
   });
@@ -1157,6 +1337,63 @@ function draftEditor(record, input, read, model, debounced = false) {
   return draft;
 }
 
+const PATTERN_TIMEOUT_MS = 250;
+const patternQueue = new Set();
+let patternWorker, patternJob, patternTimer;
+
+function stopPatternWorker() {
+  clearTimeout(patternTimer);
+  patternWorker?.terminate();
+  patternWorker = patternJob = undefined;
+}
+
+function finishPatternCheck(result, failed = false) {
+  const job = patternJob;
+  if (failed) stopPatternWorker();
+  else {
+    clearTimeout(patternTimer);
+    patternJob = undefined;
+  }
+  job?.show?.(result);
+  runPatternCheck();
+}
+
+function runPatternCheck() {
+  if (patternJob || !patternQueue.size) return;
+  patternJob = patternQueue.values().next().value;
+  patternQueue.delete(patternJob);
+  if (!patternWorker) {
+    patternWorker = new Worker('/pattern-worker.js');
+    patternWorker.onmessage = ({ currentTarget, data }) => {
+      if (currentTarget === patternWorker) finishPatternCheck(data);
+    };
+    patternWorker.onerror = event => {
+      event.preventDefault();
+      if (event.currentTarget === patternWorker) finishPatternCheck('Could not check validation pattern', true);
+    };
+  }
+  patternTimer = setTimeout(finishPatternCheck, PATTERN_TIMEOUT_MS, 'Pattern check timed out', true);
+  patternWorker.postMessage(patternJob.input);
+}
+
+function checkPattern(pattern, value, show) {
+  const job = { input: [pattern, value], show };
+  patternQueue.add(job);
+  runPatternCheck();
+  return () => {
+    // Drop queued work, but let an in-flight check use its remaining budget.
+    // Replacing a worker on every keystroke would defeat reuse.
+    patternQueue.delete(job);
+    job.show = null;
+  };
+}
+
+function validEmail(value) {
+  // Find an interior domain dot separately so two domain runs don't backtrack over it.
+  const dot = value.indexOf('.', value.indexOf('@') + 2);
+  return dot >= 0 && dot < value.length - 1 && /^[^\s@]+@[^\s@]+$/.test(value);
+}
+
 function textField(record, initial) {
   const inline = initial.style !== 'multiline';
   const input = element(inline ? 'input' : 'textarea');
@@ -1170,27 +1407,43 @@ function textField(record, initial) {
   record.el.classList.add('vera-control');
   const draft = draftEditor(record, input, el => el.value, node => node.value, true);
   let touched = false;
-  let pattern;
-  let badPattern = false;
-  let validatedValue;
+  let validatedValue, cancelCheck;
+  function invalidateCheck() {
+    cancelCheck?.();
+    cancelCheck = validatedValue = undefined;
+  }
   function showIssue(value) {
-    if (!touched || value === validatedValue) return;
+    if (value === validatedValue) return;
+    invalidateCheck();
     validatedValue = value;
     const node = record.node;
     const message = !value ? (node.required ? node.requiredMessage || 'Required' : '')
       : value.length < node.minLength ? node.minLengthMessage || `Enter at least ${node.minLength} characters`
       : node.maxLength >= 0 && value.length > node.maxLength ? node.maxLengthMessage || `Enter at most ${node.maxLength} characters`
-      : node.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? node.emailMessage || 'Enter a valid email address'
-      : badPattern ? 'Invalid validation pattern'
-      : pattern && !pattern.test(value) ? node.patternMessage || 'Invalid format' : '';
+      : node.email && !validEmail(value) ? node.emailMessage || 'Enter a valid email address' : '';
     draft.setValidationIssue(message);
+    if (!message && value && node.pattern) {
+      cancelCheck = checkPattern(node.pattern, value, result => {
+        cancelCheck = undefined;
+        if (input.value !== value) {
+          validatedValue = undefined;
+          return;
+        }
+        draft.setValidationIssue(result === false ? node.patternMessage || 'Invalid format' : result === true ? '' : result);
+      });
+    }
   }
   record.validate = value => { touched = true; showIssue(value); };
   record.touch = () => record.validate(input.value);
   record.resetValidation = () => {
     touched = false;
-    validatedValue = undefined;
+    invalidateCheck();
     draft.setValidationIssue('');
+  };
+  const release = record.release;
+  record.release = () => {
+    invalidateCheck();
+    release();
   };
   record.syncControl = () => {
     if (!draft.keepValue) setInput(input, valueOf(record, record.node.value));
@@ -1202,18 +1455,16 @@ function textField(record, initial) {
     attribute(input, 'inputmode', mode || null);
     attribute(input, 'aria-required', node.required ? 'true' : null);
     input.disabled = !actionable(record);
-    if (!previous || previous.pattern !== node.pattern) {
-      badPattern = false;
-      try { pattern = node.pattern ? new RegExp(node.pattern) : null; }
-      catch (error) { if (!(error instanceof SyntaxError)) throw error; pattern = null; badPattern = true; }
-    }
     if (previous && (
       previous.required !== node.required || previous.requiredMessage !== node.requiredMessage ||
       previous.minLength !== node.minLength || previous.minLengthMessage !== node.minLengthMessage ||
       previous.maxLength !== node.maxLength || previous.maxLengthMessage !== node.maxLengthMessage ||
       previous.email !== node.email || previous.emailMessage !== node.emailMessage ||
       previous.pattern !== node.pattern || previous.patternMessage !== node.patternMessage
-    )) validatedValue = undefined;
+    )) {
+      invalidateCheck();
+      draft.setValidationIssue('');
+    }
     record.syncControl();
   };
 }
@@ -1237,7 +1488,7 @@ function numberField(record) {
   const draft = draftEditor(record, input, readNumber, node => node.numberValue);
   const current = () => draft.rejection ? readNumber(input, record.node) ?? draft.rejection.value
     : valueOf(record, record.node.numberValue);
-  function step(direction) {
+  function step(record, direction) {
     draft.commit();
     const { step, minimum, maximum } = record.node;
     const before = current();
@@ -1246,8 +1497,18 @@ function numberField(record) {
     else pump(record.context);
     record.syncControl();
   }
-  bindButton(minus, () => record, () => -1, (_, direction) => step(direction));
-  bindButton(plus, () => record, () => 1, (_, direction) => step(direction));
+  function bindStep(button, direction) {
+    bindPress(button, () => record, () => direction, (_, value, press) => {
+      const { context } = record;
+      if (hasComposition(context)) {
+        const input = press ?? capturePress(button, record, value);
+        input.activate = step;
+        context.deferred.push(input);
+      } else step(record, value);
+    });
+  }
+  bindStep(minus, -1);
+  bindStep(plus, 1);
   record.syncControl = () => {
     const value = current();
     if (!draft.keepValue) setInput(input, value);
@@ -1344,21 +1605,28 @@ function sliderField(record) {
   });
   input.addEventListener('keyup', event => keys.delete(event.key));
   input.addEventListener('blur', () => keys.clear());
+  function showValue(value) {
+    const display = String(value);
+    text(output, display);
+    attribute(input, 'aria-valuetext', display);
+  }
   input.addEventListener('input', () => {
     // Native range inputs emit more samples while the original pointer is held.
     const activeDrag = drag && POINTER_PRESSES.get(dragId) === drag ? drag : undefined;
-    if (activeDrag && !currentPress(activeDrag)) {
+    if (record.context.recovery || (activeDrag && !currentPress(activeDrag))) {
       record.syncControl();
       return;
     }
     const value = input.valueAsNumber;
-    text(output, String(value));
+    showValue(value);
     const press = activeDrag ?? keys.get(lastKey);
     interact(record, value, SLIDER, true, undefined, press?.dependencies);
   });
   record.syncControl = () => {
-    setInput(input, valueOf(record, record.node.eventValue));
-    text(output, input.value);
+    const value = valueOf(record, record.node.eventValue);
+    // The native range snaps its thumb to the step; the caption still describes the model.
+    setInput(input, value);
+    showValue(value);
   };
   return node => {
     label(node.label);
@@ -1471,7 +1739,7 @@ function selectField(record) {
 }
 
 function tabIndex(node) {
-  return clamp(Math.floor(node.eventValue), 0, Math.max(0, node.children.length - 1));
+  return node.eventValue;
 }
 
 function tabs(record) {
@@ -1480,19 +1748,18 @@ function tabs(record) {
   const pane = part(record.el, 'div', 'vera-tabpane');
   pane.setAttribute('role', 'tabpanel');
   const id = `vera-tabs-${++nextId}`;
+  pane.id = `${id}-pane`;
   record.host = pane;
   return node => {
     while (bar.children.length > node.options.length) bar.lastElementChild.remove();
     const selected = tabIndex(node);
-    pane.id = `${id}-pane-${selected}`;
-    attribute(pane, 'aria-labelledby', `${id}-tab-${selected}`);
     for (let i = 0; i < node.options.length; i++) {
       let button = bar.children[i];
       if (!button) {
         button = part(bar, 'button');
         button.id = `${id}-tab-${i}`;
         button.setAttribute('role', 'tab');
-        button.setAttribute('aria-controls', `${id}-pane-${i}`);
+        button.setAttribute('aria-controls', pane.id);
         bindButton(button, () => record, () => i);
         button.addEventListener('keydown', event => {
           const count = bar.children.length;
@@ -1512,25 +1779,9 @@ function tabs(record) {
       button.tabIndex = i === selected ? 0 : -1;
       button.disabled = !actionable(record);
     }
+    attribute(pane, 'aria-labelledby', bar.children[selected]?.id);
   };
 }
-
-// VeraIcons.ets: the native icon names and the paths in their 0..100 view box.
-const icons = {
-  check: 'M15 52.33 L38.33 75.67 L85 24.33', close: 'M15 15 L85 85 M85 15 L15 85',
-  plus: 'M50 15 L50 85 M15 50 L85 50', minus: 'M15 50 L85 50', 'chevron-right': 'M32.5 15 L67.5 50 L32.5 85',
-  navigate: 'M84 15 L16 43 L46 55 L58 85 Z',
-  pin: 'M50 85 C50 85 76 59 76 41 A26 26 0 0 0 24 41 C24 59 50 85 50 85 Z M62 41 A12 12 0 0 1 38 41 A12 12 0 0 1 62 41',
-  calendar: 'M17.33 26.67 H82.67 V85 H17.33 Z M17.33 45.33 H82.67 M33.67 15 V33.67 M66.33 15 V33.67',
-  clock: 'M15 50 A35 35 0 1 1 85 50 A35 35 0 1 1 15 50 M50 25.94 V52.19 L67.5 63.12',
-  star: 'M50 15.97 L60.69 38.33 L85 42.22 L67.5 59.72 L71.39 84.03 L50 72.36 L28.61 84.03 L32.5 59.72 L15 42.22 L39.31 38.33 Z',
-  user: 'M50 47 A16 16 0 1 1 50 15 A16 16 0 1 1 50 47 M20 85 C20 67 34 57 50 57 C66 57 80 67 80 85',
-  warning: 'M50 18.89 L85 81.11 H15 Z M50 44.17 V61.67 M50 71.39 V73.33',
-  info: 'M15 50 A35 35 0 1 1 85 50 A35 35 0 1 1 15 50 M50 45.62 V69.69 M50 30.31 V32.5',
-  trash: 'M17.33 26.67 H82.67 M38.33 26.67 V15 H61.67 V26.67 M26.67 26.67 V85 H73.33 V26.67 M41.83 43 V68.67 M58.17 43 V68.67',
-  list: 'M33.06 25.16 H85 M33.06 50 H85 M33.06 74.84 H85 M15 25.16 H17.26 M15 50 H17.26 M15 74.84 H17.26',
-  chart: 'M15 81.5 V48.83 M38.33 81.5 V18.5 M61.67 81.5 V58.17 M85 81.5 V32.5',
-};
 
 function iconSlot(parent, decorative = true) {
   const svg = svgElement('svg', { viewBox: '0 0 100 100', class: 'vera-icon-shape' });
@@ -1540,7 +1791,7 @@ function iconSlot(parent, decorative = true) {
   svg.append(path);
   parent.append(svg);
   return name => {
-    const commands = Object.hasOwn(icons, name) ? icons[name] : null;
+    const commands = iconPath(name) || null;
     attribute(path, 'd', commands);
     svg.classList.toggle('vera-no-icon', !commands);
     if (!decorative) attribute(svg, 'aria-label', commands ? name : null);
@@ -1548,15 +1799,36 @@ function iconSlot(parent, decorative = true) {
   };
 }
 
+function cellPosition(record) {
+  const parent = record.parent;
+  // The reconciler keys cells and rows by their slot within their parent.
+  const index = Number(record.key.slice('cell:'.length));
+  if (parent?.node.kind === 'grid') {
+    const columns = Number(parent.host.style.getPropertyValue('--columns'));
+    return `Row ${Math.floor(index / columns) + 1}, column ${index % columns + 1}`;
+  }
+  if (parent?.node.kind === 'row') {
+    const row = Number(parent.key.slice('row:'.length)) + 1;
+    return `Row ${row}, column ${index + 1}`;
+  }
+  return 'Cell';
+}
+
 function actionButton(record, initial) {
   bindButton(record.el, () => record, current => current.node.eventValue);
   const updateIcon = initial.kind === 'iconbutton' ? iconSlot(record.el) : null;
+  const cell = initial.kind === 'cell';
+  const label = cell && record.parent?.node.kind === 'row'
+    ? part(record.el, 'span', 'vera-cell-label') : record.el;
   return node => {
     if (updateIcon) {
       updateIcon(node.icon);
       attribute(record.el, 'aria-label', node.label || node.icon || 'Action');
       attribute(record.el, 'title', node.label || null);
-    } else text(record.el, node.text);
+    } else {
+      text(label, node.text);
+      if (cell) attribute(record.el, 'aria-label', node.text.trim() ? null : cellPosition(record));
+    }
     record.el.disabled = !actionable(record);
   };
 }
@@ -1581,7 +1853,6 @@ function numberText(node) {
 function textNode(record) {
   record.el.classList.add('vera-text');
   return node => {
-    if (node.kind === 'timer') return;
     const value = node.kind === 'numbertext' ? numberText(node)
       : node.kind === 'clocktext' ? (node.display ?? node.prefix + clockText(node.numberValue) + node.suffix)
       : node.text.replace(/(\d) (?=[°%])/g, '$1\u00a0');
@@ -1596,8 +1867,8 @@ function paintTimer(record, now) {
   text(record.el, `${hours ? two(hours) + ':' : ''}${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`);
 }
 
-function titleBlock(parent, titleClass = '') {
-  const title = part(parent, 'h3', `vera-optional ${titleClass}`);
+function titleBlock(parent) {
+  const title = part(parent, 'h3', 'vera-optional');
   const sub = part(parent, 'p', 'vera-support vera-optional');
   return (body, detail) => { optional(title, body); optional(sub, detail); };
 }
@@ -1646,11 +1917,12 @@ function titledGroup(record) {
 
 function callout(record, initial) {
   const snackbar = initial.kind === 'snackbar';
-  const host = snackbar ? part(byId('notifications'), 'aside', 'vera-node vera-snackbar') : record.el;
+  const host = snackbar ? element('aside', 'vera-node vera-snackbar') : record.el;
   if (snackbar) {
     // Keep the reconciler's slot in the tree; show the callout outside nested scrollers.
     record.el.hidden = true;
     record.el.classList.remove('vera-snackbar');
+    record.snackbarHost = host;
     record.release = () => host.remove();
   }
   const icon = snackbar ? null : iconSlot(host);
@@ -1662,14 +1934,17 @@ function callout(record, initial) {
   return (node, previous) => {
     if (snackbar) {
       if (previous?.style !== node.style) host.dataset.style = node.style;
-      optional(message, node.text);
+      text(message, node.text);
+      attribute(message, 'hidden', node.text ? null : '');
     } else {
       title(node.text, node.label);
       icon(initial.kind === 'banner' && ['warning', 'danger'].includes(node.style) ? 'warning' : node.icon);
     }
     text(button, node.value);
-    button.hidden = !node.value || !node.action;
-    button.disabled = !actionable(record);
+    const hidden = !node.value || !node.action;
+    const disabled = !actionable(record);
+    if (button.hidden !== hidden) button.hidden = hidden;
+    if (button.disabled !== disabled) button.disabled = disabled;
   };
 }
 
@@ -1829,12 +2104,22 @@ function surfaceOps(node) {
 
 function surface(record) {
   const picture = part(record.el, 'canvas');
-  picture.setAttribute('role', 'img');
   picture.setAttribute('aria-label', 'Drawing surface');
   const ctx = picture.getContext('2d');
   // ArkUI canvas uses vp in font declarations. Browser canvas uses CSS pixels.
   const font = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'font');
   Object.defineProperty(ctx, 'font', { set(value) { font.set.call(this, value.replace('vp ', 'px ')); } });
+  // The painter sets effects in CSS pixels, but Canvas does not transform these values with the geometry.
+  let bitmapScaleX = 1, bitmapScaleY = 1, bitmapBlurScale = 1;
+  for (const [name, toBitmap] of [
+    ['shadowOffsetX', value => value * bitmapScaleX],
+    ['shadowOffsetY', value => value * bitmapScaleY],
+    ['shadowBlur', value => value * bitmapBlurScale],
+    ['filter', value => value.replace(/^blur\(([^()]+)px\)$/, (_, radius) => `blur(${Number(radius) * bitmapBlurScale}px)`)],
+  ]) {
+    const property = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, name);
+    if (property) Object.defineProperty(ctx, name, {...property, set(value) { property.set.call(this, toBitmap(value)); }});
+  }
   let ops = [], drifting = false, animation = 0;
   let fillsWindow = false, needsLayout = false, width = 0, height = 0;
   const parts = [];
@@ -1862,7 +2147,11 @@ function surface(record) {
     const pixelsHigh = Math.max(1, Math.round(height * density));
     if (picture.width !== pixelsWide) picture.width = pixelsWide;
     if (picture.height !== pixelsHigh) picture.height = pixelsHigh;
-    ctx.setTransform(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0);
+    bitmapScaleX = pixelsWide / width;
+    bitmapScaleY = pixelsHigh / height;
+    // Blur takes one radius; rounding the bitmap dimensions can make the two scales slightly different.
+    bitmapBlurScale = Math.sqrt(bitmapScaleX * bitmapScaleY);
+    ctx.setTransform(bitmapScaleX, 0, 0, bitmapScaleY, 0, 0);
   }
   function repaint(layout = false) {
     needsLayout ||= layout;
@@ -1870,6 +2159,11 @@ function surface(record) {
   }
   const observer = new ResizeObserver(() => repaint(true));
   observer.observe(picture);
+  function motionChanged() {
+    if (reducedMotion.matches) for (const part of parts) part.start = -Infinity;
+    if (drifting || parts.length) repaint();
+  }
+  reducedMotion.addEventListener('change', motionChanged);
   function draw(now) {
     animation = 0;
     if (needsLayout) {
@@ -1901,6 +2195,7 @@ function surface(record) {
     }
   }
   record.release = () => {
+    reducedMotion.removeEventListener('change', motionChanged);
     observer.disconnect();
     cancelAnimationFrame(animation);
     cancelPointers();
@@ -1914,15 +2209,18 @@ function surface(record) {
     const [x, y] = gfxToSurface(gfxFit(w, h, minimum, maximum), event.offsetX, event.offsetY);
     return { x, y };
   }
+  function replayMotion(now = performance.now()) {
+    if (!parts.length || reducedMotion.matches) return;
+    for (const part of parts) part.start = now;
+    repaint();
+  }
   picture.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
-    // Touch plays a decorative picture too, without capturing the pointer or calling the VM.
-    if (parts.length) {
-      const now = performance.now();
-      for (const part of parts) part.start = now;
-      repaint();
+    if (!actionable(record)) {
+      // A decorative picture has no VM turn to wait for.
+      replayMotion();
+      return;
     }
-    if (!actionable(record)) return;
     const xy = point(event);
     if (!xy) return;
     const id = event.pointerId;
@@ -1952,6 +2250,33 @@ function surface(record) {
   picture.addEventListener('pointerup', event => end(event, 'up'));
   picture.addEventListener('pointercancel', event => end(event, 'cancel'));
   picture.addEventListener('lostpointercapture', event => end(event, 'cancel'));
+  function activate(press) {
+    if (!actionable(record)) return;
+    const { minimum, maximum } = record.node;
+    // The fitted drawing is centered. Use an ID outside the DOM pointerId range.
+    const center = { id: Number.MAX_SAFE_INTEGER, x: minimum / 2, y: maximum / 2 };
+    interact(record, { phase: 'down', ...center }, undefined, false, undefined, press?.dependencies);
+    interact(record, { phase: 'up', ...center });
+  }
+  let spacePress;
+  picture.addEventListener('keydown', event => {
+    if (!actionable(record) || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (event.key === 'Enter') activate();
+    else spacePress = capturePress(picture, record);
+  });
+  picture.addEventListener('keyup', event => {
+    if (event.key !== ' ' || !spacePress) return;
+    const press = spacePress;
+    spacePress = undefined;
+    if (currentPress(press, true)) activate(press);
+  });
+  picture.addEventListener('blur', () => { spacePress = undefined; });
+  // Assistive technology can click without a key press; physical clicks already sent a pair.
+  picture.addEventListener('click', event => {
+    if (!event.pointerType && event.detail === 0) activate();
+  });
   return (node, previous) => {
     const rebound = previous && previous.webKey !== node.webKey;
     if (rebound) {
@@ -1973,6 +2298,8 @@ function surface(record) {
         picture.style.removeProperty('--surface-height');
       }
     }
+    const accepted = record.context.acceptedInput;
+    const touched = accepted?.record === record && accepted.value?.phase === 'down' && currentBinding(accepted);
     const now = performance.now();
     if (!previous || previous.drawing !== node.drawing || previous.drawingNonFinite !== node.drawingNonFinite || rebound) {
       ops = surfaceOps(node);
@@ -1981,18 +2308,29 @@ function surface(record) {
       for (const op of ops) {
         if (op.kind === 'drift') drifting = true;
         if (op.kind !== 'moving') continue;
-        const old = parts[i];
-        // A NaN trigger is stable across redraws; a touch can still play the part.
-        if (!old || old.preset !== op.fx || !Object.is(old.trigger, op.sweep)) {
-          parts[i] = { preset: op.fx, trigger: op.sweep, duration: motionDuration(op.fx), start: old ? now : -Infinity };
+        const part = parts[i++] ??= { preset: op.fx, trigger: op.sweep, duration: motionDuration(op.fx), start: -Infinity };
+        const restyled = part.preset !== op.fx;
+        // A NaN trigger is stable across redraws; changing only a preset cannot wake a resting part.
+        if (!Object.is(part.trigger, op.sweep)) {
+          part.trigger = op.sweep;
+          if (!touched) part.start = reducedMotion.matches ? -Infinity : now;
+        } else if (restyled && now - part.start >= part.duration) part.start = -Infinity;
+        if (restyled) {
+          part.preset = op.fx;
+          part.duration = motionDuration(op.fx);
         }
-        i++;
       }
       parts.length = poses.length = i;
       record.el.toggleAttribute('data-moving', i > 0);
     }
+    // Start the accepted drawing once, including parts the down handler just added or retriggered.
+    if (touched) replayMotion(now);
     repaint(fill || changedFit || resized);
-    record.el.toggleAttribute('data-interactive', actionable(record));
+    const interactive = actionable(record);
+    record.el.toggleAttribute('data-interactive', interactive);
+    attribute(picture, 'role', interactive ? 'button' : 'img');
+    if (!interactive && document.activeElement === picture) picture.blur();
+    attribute(picture, 'tabindex', interactive ? 0 : null);
   };
 }
 
@@ -2004,6 +2342,9 @@ function vectorPath(record) {
   bindButton(path, () => record, current => current.node.eventValue);
   return node => {
     attribute(path, 'd', node.commands);
+    const fill = pathFill(record.context.theme, node.style);
+    // ArkUI writes alpha first; SVG uses CSS hex order.
+    attribute(path, 'fill', fill.length === 9 ? `#${fill.slice(3)}${fill.slice(1, 3)}` : fill);
     const enabled = actionable(record);
     attribute(path, 'role', enabled ? 'button' : null);
     attribute(path, 'aria-label', enabled ? 'Drawing action' : null);
@@ -2035,41 +2376,47 @@ function transform(record) {
   };
 }
 
-// Individual motion presets animate the existing subtree only when the program bumps its trigger.
-const motionPresets = {
-  pop: [350, 'none', 'scale(1.3)', 'none'], pulse: [490, 'none', 'scale(1.2)', 'none', 'scale(1.12)', 'none'],
-  jelly: [550, 'none', 'scale(1.28,.78)', 'scale(.84,1.18)', 'scale(1.1,.92)', 'none'],
-  press: [350, 'none', 'scale(.86)', 'scale(1.06)', 'none'],
-  flash: [360, { opacity: 1 }, { opacity: .2 }, { opacity: 1 }, { opacity: .35 }, { opacity: 1 }],
-  breathe: [1000, 'none', 'scale(1.07)', 'none'],
-  shake: [340, 'none', 'translateX(12px)', 'translateX(-10px)', 'translateX(7px)', 'translateX(-4px)', 'none'],
-  nod: [360, 'none', 'translateY(7px)', 'translateY(-5px)', 'translateY(4px)', 'none'],
-  wobble: [370, 'none', 'rotate(12deg)', 'rotate(-9deg)', 'rotate(6deg)', 'rotate(-3deg)', 'none'],
-  swing: [1020, 'none', 'rotate(-32deg)', 'rotate(26deg)', 'rotate(-15deg)', 'rotate(8deg)', 'none'],
-  recoil: [390, 'none', 'translateY(5px) scale(.94) rotate(-3deg)', 'scale(1.12) rotate(2deg)', 'none'],
-  bounce: [710, 'translateY(-44px)', 'none', 'translateY(-14px)', 'none', 'translateY(-4px)', 'none'],
-  hop: [560, 'none', 'translateY(-28px)', 'none', 'scale(1.12,.9)', 'none'],
-  jump: [760, 'none', 'scale(1.14,.86)', 'translateY(-46px)', 'none', 'scale(1.18,.8)', 'none'],
-  fall: [500, { transform: 'translateY(-70px)', opacity: 0 }, { transform: 'none', opacity: 1 }, 'scale(1.14,.86)', 'none'],
-  spin: [1100, 'rotate(0deg)', 'rotate(720deg)'], turn: [500, 'rotate(0deg)', 'rotate(360deg)'],
-  tumble: [840, 'rotate(0deg)', 'translateY(-26px) rotate(360deg)', 'rotate(720deg)'],
-  flip: [320, 'scaleX(.02)', 'scaleX(1)'], fade: [400, { opacity: 0 }, { opacity: 1 }],
-  rise: [420, { transform: 'translateY(28px) scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-  zoom: [420, { transform: 'scale(.2)', opacity: 0 }, { transform: 'scale(1.14)', opacity: 1 }, 'none'],
-  slide: [380, 'translateX(64px)', 'none'], float: [1200, 'none', 'translateY(-9px)', 'translateY(3px)', 'none'],
-  drift: [1350, 'none', 'translateX(10px)', 'translateX(-8px)', 'none'],
-  launch: [870, 'none', { transform: 'translateY(-120px)', opacity: 0 }, { transform: 'translateY(80px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-  roll: [800, 'none', 'translateX(46px) rotate(260deg)', 'none'],
-};
-
 function motion(record) {
+  const { style } = record.el;
+  let frame = null;
+  let preset, start, duration;
+
+  function rest() {
+    frame = null;
+    style.transform = style.transformOrigin = style.opacity = '';
+  }
+  function draw(now) {
+    const progress = (now - start) / duration;
+    if (reducedMotion.matches || progress >= 1) {
+      rest();
+      return;
+    }
+    const p = motionPose(preset, progress);
+    const perspective = p.axisX || p.axisY ? 'perspective(2400px) ' : '';
+    style.transformOrigin = `50% ${pivotPercent(p.pivotY)}`;
+    style.transform = `translate(${p.dx}px, ${p.dy}px) ${perspective}rotate3d(${p.axisX}, ${p.axisY}, ${p.axisZ}, ${p.angle}deg) scale(${p.scale * p.scaleX}, ${p.scale * p.scaleY})`;
+    style.opacity = String(p.opacity);
+    frame = requestAnimationFrame(draw);
+  }
+  function cancel() {
+    if (frame === null) return;
+    cancelAnimationFrame(frame);
+    rest();
+  }
+  record.release = cancel;
+
+  // A redraw or preset change alone does not replay the entrance.
   return (node, previous) => {
-    if (!previous || previous.numberValue === node.numberValue) return;
-    record.animation?.cancel();
-    if (reducedMotion.matches || !Object.hasOwn(motionPresets, node.style)) return;
-    const [duration, ...frames] = motionPresets[node.style];
-    record.el.style.transformOrigin = node.style === 'swing' ? 'center top' : node.style === 'wobble' ? 'center bottom' : '';
-    record.animation = record.el.animate(frames.map(frame => typeof frame === 'string' ? { transform: frame } : frame), { duration, easing: 'ease-in-out' });
+    if (!previous || Object.is(previous.numberValue, node.numberValue)) return;
+    const length = reducedMotion.matches ? 0 : motionDuration(node.style);
+    if (!length) {
+      cancel();
+      return;
+    }
+    preset = node.style;
+    start = performance.now();
+    duration = length;
+    if (frame === null) frame = requestAnimationFrame(draw);
   };
 }
 
@@ -2088,15 +2435,26 @@ function chartPath(values, length, y, center, barWidth) {
   }).join('');
 }
 
+function chartPoints(series, label, categories) {
+  if (!series.length) return '';
+  let description = `${label}: `;
+  for (let i = 0; i < series.length; i++) {
+    if (i) description += ', ';
+    description += `${categories[i] || `Point ${i + 1}`}: ${series[i] ?? 'no value'}`;
+  }
+  return `${description}.`;
+}
+
 function sparkline(record) {
   const label = part(record.el, 'figcaption', 'vera-field-label vera-optional');
   const ticks = part(record.el, 'div', 'vera-chart-ticks');
   const plot = part(record.el, 'div', 'vera-chart-plot');
   const chart = svgElement('svg', { class: 'vera-chart', viewBox: '0 0 320 120', preserveAspectRatio: 'none', role: 'img' });
+  const description = svgElement('desc');
   const grid = svgElement('path', { class: 'vera-chart-grid', d: 'M0 12H320 M0 44H320 M0 76H320 M0 108H320' });
   const first = svgElement('path');
   const second = svgElement('path', { class: 'vera-node' });
-  chart.append(grid, first, second);
+  chart.append(description, grid, first, second);
   plot.append(chart);
   const values = part(plot, 'div', 'vera-chart-values');
   const axis = part(record.el, 'div', 'vera-chart-axis');
@@ -2109,8 +2467,9 @@ function sparkline(record) {
     const length = Math.max(node.series.length, node.series2.length);
     const bars = node.bars;
     const modeChanged = !previous || bars !== previous.bars;
-    if (modeChanged || length !== Math.max(previous.series.length, previous.series2.length) ||
-      !sameArray(node.categories, previous.categories)) {
+    const categoriesChanged = !previous || !sameArray(node.categories, previous.categories);
+    const seriesChanged = !previous || !sameArray(node.series, previous.series) || !sameArray(node.series2, previous.series2);
+    if (modeChanged || categoriesChanged || length !== Math.max(previous.series.length, previous.series2.length)) {
       const slots = node.categories.length ? length : 0;
       const step = bars ? 1 : Math.max(1, Math.ceil((slots - 1) / 5));
       while (axis.children.length > slots) axis.lastElementChild.remove();
@@ -2120,17 +2479,26 @@ function sparkline(record) {
       axis.hidden = !slots;
     }
     legend.hidden = !node.series2.length;
-    text(key1, node.seriesLabel || 'Series 1');
-    text(key2, node.series2Label || 'Series 2');
+    const firstLabel = node.seriesLabel || 'Series 1';
+    const secondLabel = node.series2Label || 'Series 2';
+    text(key1, firstLabel);
+    text(key2, secondLabel);
     attribute(key2, 'data-style', node.series2Style || 'muted');
     attribute(second, 'data-style', node.series2Style || 'muted');
     if (modeChanged) {
       chart.toggleAttribute('data-bars', bars);
       ticks.hidden = bars;
       values.hidden = !bars;
+      if (bars) text(description, '');
+    }
+    if (!bars && (modeChanged || seriesChanged || categoriesChanged ||
+        node.seriesLabel !== previous.seriesLabel || node.series2Label !== previous.series2Label)) {
+      const firstPoints = chartPoints(node.series, firstLabel, node.categories);
+      const secondPoints = chartPoints(node.series2, secondLabel, node.categories);
+      text(description, firstPoints && secondPoints ? `${firstPoints} ${secondPoints}` : firstPoints || secondPoints);
     }
     const scaleChanged = modeChanged || node.maximum !== previous.maximum || (!bars && node.minimum !== previous.minimum);
-    if (!scaleChanged && sameArray(node.series, previous.series) && sameArray(node.series2, previous.series2)) return;
+    if (!scaleChanged && !seriesChanged) return;
 
     const min = bars ? 0 : finite(node.minimum);
     const maximum = finite(node.maximum);
@@ -2192,7 +2560,8 @@ const BUILD = {
   listgroup: titledGroup, timeline: titledGroup, banner: callout, emptystate: callout, snackbar: callout,
   listitem: infoRow, numberlistitem: infoRow, timelineitem: infoRow,
   stat: statistic, numberstat: statistic, tile: statistic, kvitem: statistic,
-  text: textNode, numbertext: textNode, clocktext: textNode, timer: textNode,
+  text: textNode, numbertext: textNode, clocktext: textNode,
+  timer: record => { record.el.classList.add('vera-text'); },
   field: textField, numberfield: numberField, timefield: timeOrDateField, datefield: timeOrDateField,
   checkbox: checkField, toggle: checkField, slider: sliderField, select: selectField, tabs,
   button: actionButton, cell: actionButton, iconbutton: actionButton, badge, icon: record => {
@@ -2232,8 +2601,7 @@ function createRecord(node, key, context, parent) {
   if (STACKS.has(kind)) el.classList.add('vera-stack');
   if (GROUPS.has(kind)) record.host = el;
   if (kind === 'ticker' || kind === 'backhandler') el.hidden = true;
-  if (!supported || kind === 'camera' || kind === 'world') {
-    el.classList.add('vera-unsupported');
+  if (!supported) {
     const component = kind === 'camera' ? 'Camera' : kind === 'world' ? 'World (3D)' : `Component ${kind}`;
     text(el, `${component} is not supported in the browser player.`);
   }

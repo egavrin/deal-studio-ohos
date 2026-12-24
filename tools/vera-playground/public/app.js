@@ -87,7 +87,8 @@ function selectRun(id, {keepPrompt = false, startedAutoRunId = ''} = {}) {
     promptEdited = false
     draft = null
   }
-  promptRun = keepPrompt ? state.history[0]?.id || '' : ''
+  // A poll may have followed another tab's run before this POST was acknowledged.
+  promptRun = ''
   lastRender = ''
   requestedDraft = null
   loadInitialDraft = false
@@ -120,58 +121,67 @@ function renderControls() {
   $('stop').disabled = posting || !state?.canStop
 }
 function render() {
-  const writer = state.writer ? `Current writer: ${state.writer.provider} · ${state.writer.model}` : ''
+  const writer = !state.writer ? 'Current writer: unavailable' : state.codeWriter
+    ? `Current plan and content writer: ${state.writer.provider} · ${state.writer.model} | Current code writer: Local · ${state.codeWriter.model}`
+    : `Current writer: ${state.writer.provider} · ${state.writer.model}`
   if ($('writer').textContent !== writer) $('writer').textContent = writer
   const runLabel = state.cortexOnly ? 'Generate program' : 'Run comparison'
   $('run-label').textContent = runLabel
   $('mode').textContent = state.cortexOnly ? 'Generate a VERA program using the Cortex selector.' : 'Compare the same request through Cloud Jev and Local Rust.'
   const generation = state.promptGeneration
   const unusedDraft = generation?.mode === 'manual' && generation.status === 'complete' && !generation.usedBy
-  const manualGeneration = generation?.mode === 'manual' && (promptIsGenerating(generation) || unusedDraft) ? generation : null
   const latest = state.history[0]
+  // A Random failure belongs to the current operation only until another run starts.
+  const currentFailure = generation?.status === 'failed' && generation.afterRunId === (latest?.id ?? null)
+  const manualGeneration = generation?.mode === 'manual' && (promptIsGenerating(generation) || unusedDraft || currentFailure) ? generation : null
   // An older unused draft stays in Notes, but no longer represents the current operation.
   const currentDraft = unusedDraft && generation.id !== supersededDraftId && (!latest || generation.createdAt >= latest.startedAt)
   const pinned = selected && state.history.find(row => row.id === selected)
   if (selected && !pinned) setSelection('')
   const row = pinned || latest
-  if (autoRunId !== '') {
-    if (!posting) {
-      // The first run of this Auto may already be behind a newer, still-empty run.
-      const started = state.history.find(candidate => candidate.id === autoRunId)
-      if (started?.prompt?.trim()) {
-        $('prompt').value = started.prompt
-        sizePrompt()
-        promptRun = started.id
-        promptEdited = false
-        draft = null
-        autoRunId = ''
-      } else if (started?.finishedAt || (!state.auto && !state.busy)) {
-        promptRun = row?.id || ''
-        autoRunId = ''
-      }
-    }
-  } else if (row?.prompt && row.id !== promptRun && (restorePrompt || (!promptEdited && !draft && !$('prompt').matches(':focus')))) {
-    $('prompt').value = row.prompt
-    sizePrompt()
-    promptRun = row.id
-    restorePrompt = false
-  }
-  // Follow the initial manual generation through completion on /, but not on a deep link.
-  if (loadInitialDraft && (currentDraft || promptIsGenerating(manualGeneration))) requestedDraft = {id: manualGeneration.id}
+  // On /, recover only a current draft. An explicit Random owns its generation even if a newer run appears first.
+  if (loadInitialDraft && (currentDraft || promptIsGenerating(manualGeneration))) requestedDraft = {id: manualGeneration.id, explicit: false}
   loadInitialDraft = false
-  if (requestedDraft?.id && generation?.id !== requestedDraft.id) requestedDraft = null
-  if (requestedDraft && generation?.mode === 'manual' && generation.id !== requestedDraft.previousId) {
-    if (promptIsGenerating(generation)) requestedDraft.id = generation.id
-    else {
+  if (requestedDraft?.id) {
+    const {id, explicit} = requestedDraft
+    if (generation?.id !== id || generation.mode !== 'manual') requestedDraft = null
+    else if (!promptIsGenerating(generation)) {
       requestedDraft = null
-      if (currentDraft) {
-        draft = {id: generation.id, prompt: generation.prompt}
+      if (unusedDraft && (explicit || currentDraft)) {
+        draft = {id, prompt: generation.prompt}
         restorePrompt = false
         promptEdited = false
         $('prompt').value = draft.prompt
         sizePrompt()
       }
     }
+  }
+  let promptRow, historyPrompt = row
+  if (autoRunId && !posting) {
+    // Look past any newer promptless runs, but do not recover requests that predate this Auto.
+    let started, newerPrompt
+    for (const candidate of state.history) {
+      if (candidate.id === autoRunId) { started = candidate; break }
+      if (!newerPrompt && candidate.prompt?.trim()) newerPrompt = candidate
+    }
+    if (started?.prompt?.trim()) {
+      promptRow = started
+      promptEdited = false
+      draft = null
+      autoRunId = ''
+    } else if (started?.finishedAt || (!state.auto && !state.busy)) {
+      promptRun = autoRunId
+      autoRunId = ''
+    }
+    if (autoRunId === '' && started && newerPrompt) historyPrompt = newerPrompt
+  }
+  if (autoRunId === '' && !requestedDraft?.explicit && historyPrompt?.prompt?.trim() && historyPrompt.id !== promptRun &&
+      (restorePrompt || (!promptEdited && !draft && !$('prompt').matches(':focus')))) promptRow = historyPrompt
+  if (promptRow) {
+    $('prompt').value = promptRow.prompt
+    sizePrompt()
+    promptRun = promptRow.id
+    restorePrompt = false
   }
   const readyDraft = unusedDraft && draft?.id === generation.id && draft.prompt === $('prompt').value
   const readyDraftHint = state.cortexOnly ? `The draft is ready. Select ${runLabel} to generate its program.` : 'The draft is ready. Select Run comparison to generate its previews.'
@@ -193,7 +203,9 @@ function render() {
   $('result-panels').removeAttribute('aria-busy')
   $('result-panels').classList.toggle('single-result', !showLocal)
   $('cloud-title').textContent = cortexRun ? 'Cortex selector' : 'Cloud Jev'
-  $('cloud-subtitle').textContent = cortexRun ? 'Generated with the Cortex selector' : 'Generated with our cloud model'
+  $('cloud-subtitle').textContent = row?.codeWriter && row.writer
+    ? `Run plan and content writer: ${row.writer.provider} · ${row.writer.model} | Run code writer: Local · ${row.codeWriter.model}`
+    : cortexRun ? 'Generated with the Cortex selector' : 'Generated with our cloud model'
   metricHint('cloud-selector-label', cortexRun ? 'Sum of all Cortex selector calls, measured on this host.' : 'Sum of all selector calls in this path, measured on this host.')
   metricHint('cloud-total-label', cortexRun ? 'Host time includes startup, generation, and preview checks.' : 'Per-path host time includes startup, generation, and preview checks. Shared planning time is separate.')
   $('local-screen').closest('.path').hidden = !showLocal
@@ -222,6 +234,8 @@ function render() {
   const decisions = [], errors = []
   const streamed = Object.hasOwn(streamedLabels, row.localModel)
   const runError = error => cortexRun && error === 'Prompt generation stopped. No new comparison will start.' ? 'Prompt generation stopped. No new program run will start.' : error
+  const promptError = runError(row.promptGeneration?.error)
+  const promptRejected = promptError && row.promptGeneration.mode === 'auto' && !row.prompt?.trim()
   for (const kind of ['cloud', 'local']) {
     const value = kind === 'cloud' ? row.paths.cloud : showLocal ? local : null
     const base = `/artifacts/${row.id}/${kind}/`
@@ -266,7 +280,7 @@ function render() {
     }
     if (value.selectorCalls) { const link = text('a', 'Selector request and reply log ↗'); link.href = base + 'selector-events.jsonl'; link.target = '_blank'; link.rel = 'noopener'; group.append(link) }
     decisions.push(group)
-    if (error) errors.push(text('p', `${name}: ${error}`))
+    if (error && !(promptRejected && value.status === 'interrupted' && error === promptError)) errors.push(text('p', `${name}: ${error}`))
   }
   $('decisions').classList.remove('muted'); $('decisions').replaceChildren(...decisions)
   renderMatched(cortexRun ? null : row.selectorComparison, row.id, errors)
@@ -278,7 +292,7 @@ function render() {
     const waiting = cortexRun ? 'Program generation starts only after a fresh request is accepted.' : 'No shared planning call starts until a fresh request is accepted.'
     notes.unshift(text('p',generated.status==='complete'?`Request generated by ${generated.provider || 'DeepSeek'} · ${duration(generated.ms)} · ${generated.attemptCount} attempt(s). Semantic novelty compared ${generated.novelty?.comparedRequests??0} prior requests. This is a heuristic, not a guarantee.`:`Request generation: ${generated.status} · ${generated.attemptCount} attempt(s). ${generated.nextRetryAt?'Next retry: '+new Date(generated.nextRetryAt).toLocaleTimeString()+'. ':''}Novelty checks are heuristic. ${waiting}`))
     const link=text('a','Generated request and novelty provenance ↗');link.href=generated.status==='complete'?`/artifacts/${row.id}/shared/prompt-generation.json`:`/prompts/${generated.id}.json`;link.target='_blank';link.rel='noopener';notes.splice(1,0,link)
-    if(generated.error)errors.push(text('p','Prompt generation: '+runError(generated.error)))
+    if (promptError) errors.push(text('p', 'Prompt generation: ' + promptError))
   }
   if (!cortexRun && row.plan?.sha256) {
     const link = text('a', 'Shared plan and provenance ↗'); link.href = `/artifacts/${row.id}/shared/shared-plan.json`; link.target = '_blank'; link.rel = 'noopener'; notes.push(link)
@@ -292,9 +306,11 @@ function render() {
   } else if (showLocal && row.localModel === 'laya-diagnostic') notes.unshift(text('p','Laya diagnostic mode uses real raw logits at temperature 1. These probabilities are uncalibrated. Official Laya token caps apply and every truncation appears in the selector log. This mode is playground-only and cannot enable app production answers.'))
   if(showLocal && local.selectorSource)notes.push(text('pre',JSON.stringify(local.selectorSource,null,2)))
   if(row.paths.cloud.selectorSource)notes.push(text('p',`${cortexRun ? 'Cortex' : 'Cloud'} selector source: `+JSON.stringify(row.paths.cloud.selectorSource)))
-  if (!cortexRun && row.plan?.error) errors.push(text('p', 'Shared plan: ' + row.plan.error))
+  if (!cortexRun && row.plan?.error && !(promptRejected && row.plan.status === 'not-started')) errors.push(text('p', 'Shared plan: ' + row.plan.error))
   if(manualGeneration) {
-    notes.unshift(text('p',`Request generation: ${manualGeneration.status} · ${manualGeneration.attemptCount} attempt(s). ${manualGeneration.nextRetryAt?'Next retry: '+new Date(manualGeneration.nextRetryAt).toLocaleTimeString()+'. ':''}Novelty checks are heuristic. ${manualGeneration.status==='complete'?(readyDraft?readyDraftHint:'An unused generated request is saved. Its provenance is available below.'):'Select Stop to cancel.'}`))
+    const hint = promptIsGenerating(manualGeneration) ? ' Select Stop to cancel.' : unusedDraft
+      ? ' ' + (readyDraft ? readyDraftHint : 'An unused generated request is saved. Its provenance is available below.') : ''
+    notes.unshift(text('p',`Request generation: ${manualGeneration.status} · ${manualGeneration.attemptCount} attempt(s). ${manualGeneration.nextRetryAt?'Next retry: '+new Date(manualGeneration.nextRetryAt).toLocaleTimeString()+'. ':''}Novelty checks are heuristic.${hint}`))
     notes.splice(1, 0, draftProvenance(manualGeneration))
     if(manualGeneration.error)errors.unshift(text('p','Prompt generation: '+manualGeneration.error))
   }
@@ -328,9 +344,11 @@ async function post(endpoint, body) {
   const version = selectionVersion, previousId = state.promptGeneration?.id
   clientError = ''
   posting = true
-  // Hold the editor while polls can arrive before the POST identifies our run.
+  // Hold the editor while polls can arrive before the POST identifies our operation.
+  const random = endpoint === '/api/random'
+  if (random) requestedDraft = {explicit: true}
   if (body.auto === true) autoRunId = null
-  startingHeartbeat = endpoint === '/api/random' || body.auto === true
+  startingHeartbeat = random || body.auto === true
   renderControls()
   try {
     const res = await fetch(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Playground-Token': state.token}, body: JSON.stringify(body)})
@@ -339,9 +357,10 @@ async function post(endpoint, body) {
     if (endpoint === '/api/run') supersededDraftId = previousId
     if (version === selectionVersion) {
       if (endpoint === '/api/run') selectRun('', {keepPrompt: true, startedAutoRunId: result.autoRunId})
-      if (endpoint === '/api/random') requestedDraft = {previousId}
+      if (random) requestedDraft = {id: result.promptGenerationId, explicit: true}
     }
   } catch (error) {
+    if (random && version === selectionVersion) requestedDraft = null
     if (body.auto === true) autoRunId = ''
     clientError = error.message
   }

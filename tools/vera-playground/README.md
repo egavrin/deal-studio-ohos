@@ -1,8 +1,8 @@
 # Cloud Jev and Local Rust playground
 
 Run the same mini-app request with Cloud Jev and the local mmBERT shared-state Q8 selector. The configured
-writer (DeepSeek by default) makes one plan that both paths verify and use. The same writer produces
-section content and code in both paths. The host runs the app's compiler and VM
+writer (DeepSeek by default) makes one plan that both paths verify and use. It also writes section
+content and, unless a local code writer is configured, code. The host runs the app's compiler and VM
 to draw each preview.
 
 ## Start from a fresh checkout
@@ -60,21 +60,57 @@ Omit `CHROMIUM_PATH` to use Playwright's installed Chromium.
 
 ### Use Cortex Light for generation and selection
 
-Export `DEVAGENT_BASE_URL` (the HTTPS API base ending in `/v1`) and `DEVAGENT_API_KEY` in your shell,
-then run either entry point:
+Both Playground and `agent-run.js` read the following settings from `~/.env` in your home directory.
+Use the HTTPS API base (ending in `/v1`) and API key provided by your DevAgent service.
+Put one setting per line, without trailing backslashes:
 
-```sh
-VERA_WRITER=cortex VERA_SELECTOR=cortex node tools/vera-playground/server.js
-VERA_WRITER=cortex node tools/vera-harness/agent-run.js -r -s cortex -o /tmp/vera-cortex tip
+```dotenv
+VERA_WRITER=cortex
+VERA_SELECTOR=cortex
+VERA_DEVAGENT_MODEL=cortex-light
+DEVAGENT_BASE_URL=https://your-devagent-host.example/v1
+DEVAGENT_API_KEY=your-devagent-api-key
 ```
 
-Cortex Light is the default model in Cortex mode. `VERA_WRITER=cortex` opts into planning, code writing and repairs.
-`VERA_SELECTOR=cortex` in Playground (or `-s cortex` in the CLI) opts into selecting blocks and checking requirements.
+You can also export any of these variables in your shell. Nonempty environment values override
+the file, and the CLI's `-s` overrides `VERA_SELECTOR`. Restart Playground after changing modes or
+models. With the settings above, run either command:
+
+```sh
+node tools/vera-playground/server.js
+node tools/vera-harness/agent-run.js -r -o /tmp/vera-cortex tip
+```
+
+The key and URL alone do not enable Cortex. `VERA_WRITER=cortex` selects it for planning and section
+content, and by default for code and repairs. `VERA_SELECTOR=cortex` independently selects it for picking
+blocks and checking requirements.
+`VERA_DEVAGENT_MODEL` accepts `cortex-light` (the default) or `cortex`.
 With both enabled, no TypeSafe key or Rust build is needed. **Generate program** builds a single
 result instead of comparing two selectors.
 The selector maps discrete decisions to the existing format; the resulting scores are not calibrated probabilities.
-Unset both variables to return to the DeepSeek writer and the Cloud Jev vs. Local Rust comparison.
-An explicit CLI `--local URL` still delegates code writing to `llama-server`.
+Remove `VERA_WRITER` and `VERA_SELECTOR` from both the shell and `~/.env` to restore the DeepSeek writer
+and Playground's Cloud Jev vs. Local Rust comparison.
+
+To use a separate local model for code and repairs, export `VERA_CODER_PROVIDER=local`,
+`VERA_CODER_BASE` (a loopback HTTP API base) and `VERA_CODER_MODEL` (the model ID accepted by that API)
+before starting Playground. Cortex still handles planning, section content and random requests when selected
+as the writer. Playground shows both writer models and retains the split on the saved run. Older runs
+keep their original metadata; they are not labeled with the current local model. Unset
+`VERA_CODER_PROVIDER` to have the configured writer handle code again.
+
+Invalid generation settings do not block the player or saved runs. Generation reports the setting to
+fix rather than switching models or retrying a configuration error. Random prompt uses only the
+configured planning writer and does not require the selector or local code writer.
+
+In `agent-run.js`, `VERA_SELECTOR` accepts `cloud` (Cloud Jev), `local` (Local Rust),
+or `cortex` (DevAgent). An explicit `-s` takes precedence. An unknown selector stops the CLI
+before it sends any generation requests. With neither setting, the CLI keeps its legacy Cloud Jev
+behavior. Explicit `cloud` uses the comparison transport and records `selector-events.jsonl`.
+
+The CLI's `--local URL` sends code, repairs, and **section content** to `llama-server`,
+independently of the selector. With `VERA_WRITER=cortex`, planning and change suggestions still
+use Cortex. In contrast, `VERA_CODER_PROVIDER=local` sends only code and repairs to the local
+model and leaves section content with Cortex.
 Cortex does not support the CLI temperature flag `-t`. Omit it when Cortex writes code;
 it remains available for DeepSeek and `--local URL`.
 

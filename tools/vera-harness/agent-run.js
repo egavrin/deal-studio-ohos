@@ -17,7 +17,7 @@ const path = require('node:path')
 const {AsyncLocalStorage} = require('node:async_hooks')
 const {askCortex, writerIdentity} = require('./host-writer')
 const {askCortexSelector} = require('./cortex-selector')
-const writer = writerIdentity(process.env)
+const {readHostEnv, cortexNames, resolvedHostEnv} = require('./host-env')
 const args = process.argv.slice(2)
 const option = (flag, fallback) => { const i = args.indexOf(flag); if (i < 0) return fallback; const v = args[i + 1]; args.splice(i, 2); return v }
 const flag = name => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true }
@@ -31,20 +31,20 @@ if (rewritesFor && rewritesFor === out) {
 }
 const promptFile = option('-p', path.join(__dirname, '../vera-bench/prompts.tsv'))
 const inputFile = option('-i', '')
+const {isCoderProvider, isProductionCoderMode, isSelectorMode} = require('./host-env')
 const coder = option('--coder', process.env.VERA_CODER_PROVIDER || 'cloud')
 const writerBase = option('--coder-base', process.env.VERA_CODER_BASE)
 const writerModel = option('--coder-model', process.env.VERA_CODER_MODEL)
-if (!['cloud', 'local'].includes(coder)) throw Error('--coder must be cloud or local')
-if (args.includes('--coder-mode') || (process.env.VERA_CODER_MODE && process.env.VERA_CODER_MODE !== 'production')) {
+if (!isCoderProvider(coder)) throw Error('--coder must be cloud or local')
+if (args.includes('--coder-mode') || !isProductionCoderMode(process.env.VERA_CODER_MODE)) {
   throw Error('Only the production-equivalent local writer configuration is supported; experimental coder modes are not agent-run options')
 }
 const capturePlan = option('--capture-plan', '')
 const sharedPlanFile = option('--shared-plan', '')
 const jobs = Number(option('-j', '4'))
 // The playground changes only this transport. The application agent and writer stay the same.
-const selector = option('-s', process.env.VERA_SELECTOR === 'cortex' ? 'cortex' : '')
-if (selector && !['cloud', 'local', 'cortex'].includes(selector)) throw Error('-s must be cloud, local or cortex')
-const cortexWriter = writer.provider === 'DevAgent'
+const selectorArg = option('-s', null)
+if (selectorArg !== null && !isSelectorMode(selectorArg)) throw Error('-s must be cloud, local or cortex')
 // -t sets the hole writers' temperature; the plan is unaffected. DevAgent does not accept a temperature.
 const temperatureGiven = args.includes('-t')
 const holeTemperature = Number(option('-t', '0'))
@@ -55,12 +55,22 @@ const holeTemperature = Number(option('-t', '0'))
 const localUrl = option('--local', '')
 const localForm = option('--local-requests', '')
 if (localForm && !['v1', 'v2', 'form'].includes(localForm)) throw Error('--local-requests must be v1, v2 or form')
+// An explicit -s makes VERA_SELECTOR irrelevant. Local code writers still use VERA_WRITER for planning.
+const fromFile = process.env[resolvedHostEnv] !== '1'
+const mode = readHostEnv(selectorArg === null ? ['VERA_WRITER', 'VERA_SELECTOR'] : ['VERA_WRITER'], fromFile)
+// An unset selector keeps the legacy Jev transport, distinct from an explicit cloud mode.
+const selector = selectorArg ?? mode.VERA_SELECTOR
+if (selectorArg === null && selector && !isSelectorMode(selector)) throw Error('VERA_SELECTOR must be cloud, local or cortex')
+const cortexWriter = mode.VERA_WRITER === 'cortex'
 const cortexCode = cortexWriter && !localUrl && coder === 'cloud'
 if (temperatureGiven && cortexCode) {
   throw Error('-t is not supported by the Cortex writer (DevAgent); use --local, --coder local or VERA_WRITER=deepseek to set temperature')
 }
 const relayLocal = flag('--local-relay')
 if (relayLocal && (selector !== 'local' || !process.connected)) throw Error('Local selector relay requires the playground IPC channel')
+const cortexEnv = cortexWriter || selector === 'cortex'
+  ? {...mode, ...readHostEnv(['VERA_DEVAGENT_MODEL', ...cortexNames], fromFile)} : mode
+const writer = writerIdentity(cortexEnv)
 
 // --host-lookup DIR: the phone's function lookup run on the host from DIR (models/, vera/ caches, intent-registry.json).
 // Its stand-ins must be installed before loading the app's code.
@@ -82,6 +92,7 @@ const surfaceGuide = fs.readFileSync(path.join(__dirname, '../../entry/src/main/
 const worldGuide = fs.readFileSync(path.join(__dirname, '../../entry/src/main/resources/rawfile/vera-world-skill.txt'), 'utf8')
 
 const localWriter = coder === 'local' ? require('./writer-transport').localInferenceServer({base: writerBase, model: writerModel}) : null
+const {InferenceSuffix, InferenceExecutionError, InferenceUnsupportedError} = loadVera('codewriter/inference/InferenceServer')
 const {LayaStream, localFailureMessage} = require('../vera-playground/laya-stream')
 const {askCloud} = require('../vera-playground/selector-comparison')
 const localStream = selector === 'local' && !relayLocal ? new LayaStream() : null
@@ -124,6 +135,7 @@ const impossibleCount = Number(option('--impossible', '0'))
 const homeWidget = (() => { const i = args.indexOf('--home-widget'); if (i < 0) return false; args.splice(i, 1); return true })()
 // --widgets-for RUNDIR: no agent: the widget made for the program an earlier run built (RUNDIR/<label>/program.vera).
 const widgetsFor = option('--widgets-for', '')
+if (rewritesFor && widgetsFor) throw Error('--rewrites-for and --widgets-for cannot be combined')
 
 const lookups = lookupFile ? new Map(Object.entries(JSON.parse(fs.readFileSync(lookupFile, 'utf8')))) : null
 // The key vera-tuning's tools/lookup-cache.js writes. Its last part was the agent's intent lookup merging the keyword
@@ -151,10 +163,10 @@ const prompts = inputFile ? [['request', JSON.parse(fs.readFileSync(inputFile, '
   .filter(l => l.trim() && !l.startsWith('#')).map(l => l.split('\t')).filter(([label]) => !args.length || args.includes(label))
 
 // The last reply's finish reason and token counts, for the record of each hole call (asks.jsonl).
-async function deepseekMessages(messages, maxTokens, json, think, temperature, meta, signal) {
+async function deepseekMessages(messages, maxTokens, json, think, temperature, meta) {
   try {
     const res = await fetch('https://api.deepseek.com/chat/completions', {method: 'POST',
-      signal: selector ? AbortSignal.any([signal, AbortSignal.timeout(120000)].filter(Boolean)) : signal,
+      signal: selector ? AbortSignal.timeout(120000) : undefined,
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.ARKESTR_API_KEY},
       body: JSON.stringify(Object.assign({model: 'deepseek-flash', stream: false, temperature, max_tokens: maxTokens,
         thinking: {type: think ? 'enabled' : 'disabled'}, messages},
@@ -175,18 +187,17 @@ function askWriter(system, user, maxTokens, json, options) {
   return writerMessages([{role: 'system', content: system}, {role: 'user', content: user}], maxTokens, json, options)
 }
 
-async function writerMessages(messages, maxTokens, json, {think = false, temperature = 0, meta, retryCodeOnLength = false, onAttempt, signal} = {}) {
+async function writerMessages(messages, maxTokens, json, {think = false, temperature = 0, meta, retryCodeOnLength = false, onAttempt} = {}) {
   requireTransport()
   if (!cortexWriter) {
     onAttempt?.()
-    return deepseekMessages(messages, maxTokens, json, think, temperature, meta, signal)
+    return deepseekMessages(messages, maxTokens, json, think, temperature, meta)
   }
   try {
-    const reply = await askCortex(process.env, {messages, maxTokens, json, think, retryCodeOnLength, onAttempt, signal})
+    const reply = await askCortex(cortexEnv, {messages, maxTokens, json, think, retryCodeOnLength, onAttempt})
     if (meta) Object.assign(meta, {provider: reply.provider, model: reply.model, finish: reply.finish, usage: reply.usage})
     return reply.content
   } catch (error) {
-    signal?.throwIfAborted()
     if (meta && error.completion) Object.assign(meta, error.completion)
     // Cancel this attempt. On the main route this also stops the whole-screen fallback.
     requestLog.getStore().transport.failure = error.message
@@ -371,7 +382,7 @@ function host(log, dir) {
           text = JSON.stringify(local.response)
         }
       } else if (selector === 'cortex') {
-        text = await askCortexSelector(process.env, body)
+        text = await askCortexSelector(cortexEnv, body)
       } else if (selector === 'cloud') text = await askCloud(body, process.env.TYPESAFE_API_KEY)
       else {
         const res = await fetch('https://api.typesafe.ai/v1/systemone', {method: 'POST',
@@ -386,9 +397,13 @@ function host(log, dir) {
       error = selector === 'local' ? localFailureMessage(failure) : failure.message
       throw providerFailure(error)
     } finally {
-      if (selector) fs.appendFileSync(path.join(dir, 'selector-events.jsonl'), JSON.stringify({selector, ms: performance.now() - started,
-        body, request: JSON.parse(body), response: text && !error ? JSON.parse(text) : null,
-        source: local.source, timings: local.timings, requestId: local.requestId, error}) + '\n')
+      if (selector) {
+        const event = JSON.stringify({selector, ms: performance.now() - started,
+          body, request: JSON.parse(body), response: text && !error ? JSON.parse(text) : null,
+          source: local.source, timings: local.timings, requestId: local.requestId, error}) + '\n'
+        if (rewritesFor) requestLog.getStore().log.selectorEvent = event
+        else fs.appendFileSync(path.join(dir, 'selector-events.jsonl'), event)
+      }
     }
   }
   const calls = new BlockCalls()
@@ -424,25 +439,28 @@ function host(log, dir) {
   // AGENT_ANSWER=other picks an answer other than the suggested one, to exercise drawing the plan again; else the default.
   h.ask = async q => process.env.AGENT_ANSWER === 'other' ? (q.fallback === 0 ? 1 : 0) : null
   const {HttpInferenceServer} = loadVera('codewriter/inference/implementations/HttpInferenceServer')
-  const {InferenceSuffix, InferenceExecutionError, InferenceUnsupportedError} = loadVera('codewriter/inference/InferenceServer')
   const {requirePlainChatCompletion} = loadVera('codewriter/inference/implementations/ChatCompletionsProtocol')
   const adapters = localUrl ? JSON.parse(process.env.VERA_LOCAL_ADAPTERS || '{}') : null
   const trained = localUrl ? require('./trained-local-inference').trainedLocalInference({
     endpoint: localUrl, contextTokens: LOCAL_CONTEXT, template: 'qwen3.5', adapters,
-    post: async (url,body,cancellation) => {
-      const controller=new AbortController(),off=cancellation?.onCancel(()=>controller.abort())||(()=>{})
-      try{const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});const result=await response.json();if(!response.ok)throw Error('llama-server HTTP '+response.status);return result}finally{off()}
+    post: async (url, body, cancellation) => {
+      const controller = new AbortController()
+      const unsubscribe = cancellation?.onCancel(() => controller.abort())
+      try {
+        const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(body), signal: controller.signal})
+        if (!response.ok) throw Error('llama-server HTTP ' + response.status)
+        return await response.json()
+      } finally { unsubscribe?.() }
     }
   }) : null
-  const server = trained || localWriter || new HttpInferenceServer(async (prefix, options, cancellation) => {
+  const server = trained ? new HttpInferenceServer(trained.complete) : localWriter || new HttpInferenceServer(async (prefix, options) => {
     requirePlainChatCompletion(prefix, options)
     if (options.tools.length > 0) throw new InferenceUnsupportedError('Host cloud writer does not support tool offerings')
     const meta = {}
-    const controller = cancellation && new AbortController()
-    const unsubscribe = cancellation?.onCancel(() => controller.abort())
     try {
       const text = await writerMessages(prefix.messages, options.maxOutputTokens, false, {
-        think: options.thinking, temperature: options.temperature, meta, signal: controller?.signal,
+        think: options.thinking, temperature: options.temperature, meta,
         retryCodeOnLength: requestLog.getStore().retryCodeOnLength
       })
       return Object.assign(new InferenceSuffix(), {text, finishReason: meta.finish || '',
@@ -451,7 +469,7 @@ function host(log, dir) {
       // Preserve usage for a rejected completion across the HTTP adapter's error boundary.
       if (!error.completion) throw error
       throw Object.assign(new InferenceExecutionError(error.message), {completion: error.completion})
-    } finally { unsubscribe?.() }
+    }
   })
   const handleCodeRequest = require('./observed-codewriter').observedCodewriter({
     id: trained ? 'local-trained' : localWriter ? 'local-code-v1' : cortexCode ? writer.provider : 'cloud-code-v1',
@@ -568,8 +586,7 @@ async function widgetOne(dir, label, prompt, source) {
   if (!made) return console.log(label.padEnd(24), 'widget   no suggestion')
   log.asks.push({kind: 'widget', seq: log.seq++, shows, ok: made.source.length > 0, attempts: made.attempts, failed: made.failed,
     written: made.written || '', source: made.source})
-  fs.mkdirSync(path.join(dir, 'widget'), {recursive: true})
-  fs.writeFileSync(path.join(dir, 'widget', 'asks.jsonl'), log.asks.map(a => JSON.stringify(Object.assign({label, prompt, shows}, a)) + '\n').join(''))
+  writeAsks(path.join(dir, 'widget'), log.asks, {label, prompt, shows})
   console.log(label.padEnd(24), 'widget  ', made.source.length > 0 ? 'ok in ' + made.attempts : 'failed: ' + String(made.failed).slice(0, 100))
 }
 
@@ -628,160 +645,209 @@ async function refineOne(dir, label, at, history, source, record, item, depth) {
       log.asks.push({kind: 'rewrite', seq: log.seq++, change, depth, ...outcome.rewrite, written, source: rewritten, base: source})
     } catch (e) { outcome.rewrite = {error: e.message} }
   }
-  writeRefineAsks(dir, at, label, history, change, log.asks)
+  writeAsks(path.join(dir, 'refine', at), log.asks, {label, prompt: history, change})
   return {outcome, next}
 }
 
 // Resolve symlinks before collapsing '..', even for an output that does not exist yet.
 function resolveArchivePath(file) {
+  if (!path.isAbsolute(file)) file = process.cwd() + path.sep + file
   try { return fs.realpathSync.native(file) } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
-  if (!path.isAbsolute(file)) return resolveArchivePath(process.cwd() + path.sep + file)
-  return path.join(resolveArchivePath(path.dirname(file)), path.basename(file))
+  const resolved = path.join(resolveArchivePath(path.dirname(file)), path.basename(file))
+  if (resolved !== file) {
+    try { return fs.realpathSync.native(resolved) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  if (fs.lstatSync(resolved, {throwIfNoEntry: false})?.isSymbolicLink()) {
+    throw Error('Cannot resolve rewrite output symlink: ' + file)
+  }
+  return resolved
 }
 
-function writeRefineFile(file, text) {
+function replaceFile(file, text, existing = fs.lstatSync(file, {throwIfNoEntry: false})) {
+  const mode = existing?.isFile() ? existing.mode & 0o777 : existing?.isSymbolicLink() ? 0o600 : undefined
   const temporary = file + '.' + require('node:crypto').randomUUID() + '.tmp'
+  const fd = fs.openSync(temporary, 'wx', mode === undefined ? 0o666 : 0o600)
   try {
-    fs.writeFileSync(temporary, text, {flag: 'wx'})
+    try {
+      fs.writeFileSync(fd, text)
+      // Creation is filtered by umask; keep an existing file's exact access bits.
+      if (mode !== undefined) fs.fchmodSync(fd, mode)
+    } finally { fs.closeSync(fd) }
     fs.renameSync(temporary, file)
-  } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary) }
+  } catch (error) {
+    unlessMissing(() => fs.unlinkSync(temporary))
+    throw error
+  }
 }
 
-function writeRefineAsks(dir, at, label, prompt, change, asks) {
-  const where = path.join(dir, 'refine', at)
-  fs.mkdirSync(where, {recursive: true})
-  writeRefineFile(path.join(where, 'asks.jsonl'), asks.map(a => JSON.stringify(Object.assign({label, prompt, change}, a)) + '\n').join(''))
+function appendRewriteSelectorEvent(file, event) {
+  const {O_APPEND, O_CREAT, O_WRONLY, O_RDONLY, O_NOFOLLOW} = fs.constants
+  const existing = fs.lstatSync(file, {throwIfNoEntry: false})
+  // Detach a shared inode before modifying it. Preparation already resolved any permitted symlink.
+  if (existing?.isFile() && existing.nlink > 1) {
+    replaceFile(file, fs.readFileSync(file, {flag: O_RDONLY | O_NOFOLLOW}), existing)
+  }
+  fs.appendFileSync(file, event, {flag: O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW})
 }
 
-function archivedSlots(refineDir) {
-  if (!fs.existsSync(refineDir)) return []
-  // Reusing -o can leave earlier attempts (including longer chains) on disk.
-  // Only the latest refinement's outcomes own slots. Older archives may have no index.
-  const index = path.join(refineDir, 'outcomes.json')
-  const slots = fs.existsSync(index)
-    ? JSON.parse(fs.readFileSync(index, 'utf8')).flatMap((row, i) => row.stage === 'proposal' ? [] : [String(row.at ?? i)])
-    : fs.readdirSync(refineDir)
-  return slots.filter(d => /^\d+(\.\d+)*$/.test(d)).sort()
+function unlessMissing(read) {
+  try { return read() } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
+  }
 }
 
-// Check the whole batch before the CLI writes anything, including selector events appended during a judgment.
+const slotName = /^\d+(\.\d+)*$/
+function archivedSlots(refine, index) {
+  const text = unlessMissing(() => fs.readFileSync(index, 'utf8'))
+  if (text === undefined) {
+    if (unlessMissing(() => fs.lstatSync(index))) throw new SyntaxError('Missing outcome index target')
+    return (unlessMissing(() => fs.readdirSync(refine)) ?? []).filter(at => slotName.test(at)).sort()
+  }
+  // An index, even an empty one, is authoritative. Older indices used the row position as the slot.
+  const rows = JSON.parse(text)
+  if (!Array.isArray(rows)) throw new SyntaxError('Expected an array of outcomes')
+  const slots = new Set()
+  for (const [i, row] of rows.entries()) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new SyntaxError('Invalid outcome at row ' + i)
+    if (row.stage === 'proposal') continue
+    const at = row.at === undefined && typeof row.change === 'string' ? i : row.at
+    if ((typeof at !== 'string' && typeof at !== 'number') || !slotName.test(String(at))) {
+      throw new SyntaxError('Invalid slot at row ' + i)
+    }
+    const slot = String(at)
+    if (slots.has(slot)) throw new SyntaxError('Duplicate slot ' + slot + ' at row ' + i)
+    slots.add(slot)
+  }
+  return [...slots].sort()
+}
+
+function readRewrites(label, protect) {
+  const source = path.join(rewritesFor, label)
+  const refine = path.join(source, 'refine')
+  const built = path.join(source, 'program.vera')
+  const index = path.join(refine, 'outcomes.json')
+  let problem
+  const input = (file, read) => {
+    try { return unlessMissing(read) } catch (error) {
+      if (!(error instanceof SyntaxError) && !error.syscall) throw error
+      problem ??= path.relative(source, file) + ': ' + error.message
+    }
+  }
+  const track = file => input(file, () => protect(file))
+  for (const file of [source, built, path.join(source, 'selector-events.jsonl'), refine, index, path.join(refine, 'changes.json')]) track(file)
+  const rewrites = []
+  let original
+  for (const at of input(index, () => archivedSlots(refine, index)) ?? []) {
+    const slot = path.join(refine, at)
+    const file = path.join(slot, 'asks.jsonl')
+    // Register the remaining inputs even if this label was already found unreadable.
+    track(slot)
+    track(file)
+    if (problem) continue
+    const events = input(file, () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => {
+      const event = JSON.parse(line)
+      if (!event || typeof event.kind !== 'string') throw new SyntaxError('Expected a journal event with a kind')
+      return event
+    }))
+    if (!events) continue
+    const program = events.find(e => e.kind === 'edit' && e.route === 'program')
+    if (!program || program.impossible || (program.ok && program.does) || program.cannot) continue
+    if (events.some(e => e.kind === 'edit' && e.route === 'section' && (e.ok || e.cannot))) continue
+    // Only a top-level change without a recorded base can use the built program.
+    const base = program.base !== undefined ? program.base : at.includes('.') ? '' :
+      (original ??= input(built, () => fs.readFileSync(built, 'utf8')) ?? '')
+    if (base) rewrites.push({at, base, change: program.change, prompt: program.prompt, depth: program.depth || 0})
+  }
+  if (problem) console.error(label + ': rewrite skipped; cannot read ' + problem)
+  else return rewrites
+}
+
+// Resolve the whole batch before writing anything, including selector events saved during replay.
 function prepareRewrites() {
   const sources = new Set([rewritesFor])
   const protect = file => {
-    try { sources.add(fs.realpathSync.native(file)) } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
-    }
+    const resolved = unlessMissing(() => fs.realpathSync.native(file))
+    if (resolved !== undefined) sources.add(resolved)
   }
   protect(path.join(rewritesFor, 'language.txt'))
-  const destinations = new Map()
-  const writeTo = (file, replacesEntry = false) => destinations.set(file, replacesEntry)
-  writeTo(out)
-  writeTo(path.join(out, 'language.txt'))
-  const queue = prompts.map(([label, prompt]) => {
-    const source = path.join(rewritesFor, label)
-    const refine = path.join(source, 'refine')
-    const dir = path.join(out, label)
-    const slots = archivedSlots(refine)
-    protect(source)
-    protect(path.join(source, 'program.vera'))
-    protect(path.join(source, 'selector-events.jsonl'))
-    protect(refine)
-    protect(path.join(refine, 'outcomes.json'))
-    writeTo(dir)
-    if (slots.length) {
-      const target = path.join(dir, 'refine')
-      writeTo(target)
-      if (selector) writeTo(path.join(dir, 'selector-events.jsonl'))
-      for (const at of slots) {
-        const slot = path.join(refine, at)
-        protect(slot)
-        protect(path.join(slot, 'asks.jsonl'))
-        writeTo(path.join(target, at))
-        writeTo(path.join(target, at, 'asks.jsonl'), true)
-      }
-    }
-    return [label, prompt, slots]
-  })
-  for (const [destination, replacesEntry] of destinations) {
-    // The atomic journal rename replaces the last component, rather than following it like appendFileSync.
-    const resolved = replacesEntry ? path.join(resolveArchivePath(path.dirname(destination)), path.basename(destination)) :
-      resolveArchivePath(destination)
-    // An unresolved link may still let a file write create its target in the archive.
-    if (!replacesEntry && fs.lstatSync(resolved, {throwIfNoEntry: false})?.isSymbolicLink()) {
-      throw Error('Cannot resolve rewrite output symlink: ' + destination)
-    }
-    for (let dir = resolved; ; dir = path.dirname(dir)) {
-      if (sources.has(dir)) throw Error('Rewrite output would overwrite the source archive: ' + destination)
+  const queue = []
+  for (const [label] of prompts) {
+    const rewrites = readRewrites(label, protect)
+    if (rewrites) queue.push({label, rewrites})
+  }
+  const safe = file => {
+    for (let dir = file; ; dir = path.dirname(dir)) {
+      if (sources.has(dir)) throw Error('Rewrite output would overwrite the source archive: ' + file)
       if (path.dirname(dir) === dir) break
     }
+    return file
   }
-  return queue
+  const destination = file => safe(resolveArchivePath(file))
+  safe(out)
+  const languageFile = destination(path.join(out, 'language.txt'))
+  for (const job of queue) {
+    job.dir = destination(path.join(out, job.label))
+    if (!job.rewrites.length) continue
+    if (selector) job.selectorFile = destination(path.join(job.dir, 'selector-events.jsonl'))
+    const target = destination(path.join(job.dir, 'refine'))
+    for (const rewrite of job.rewrites) {
+      rewrite.where = destination(path.join(target, rewrite.at))
+      // The rename replaces the last component itself, never the target of an asks.jsonl symlink.
+      safe(path.join(rewrite.where, 'asks.jsonl'))
+    }
+  }
+  return {queue, languageFile}
 }
 
 /**
  * --rewrites-for: the changes an earlier run's refines did not make either way (and did not refuse), each written again whole
  * from the program and history it was asked of, recorded in OUTDIR/<label>/refine/<at>/asks.jsonl as a refine is.
  */
-async function rewritesOf(dir, label, slots) {
-  const refineDir = path.join(rewritesFor, label, 'refine')
-  let done = 0, made = 0
-  for (const at of slots) {
-    const file = path.join(refineDir, at, 'asks.jsonl')
-    if (!fs.existsSync(file)) continue
-    const events = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
-    const edits = events.filter(e => e.kind === 'edit')
-    const program = edits.find(e => e.route === 'program')
-    if (!program || program.impossible || (program.ok && program.does) || program.cannot) continue
-    if (edits.some(e => e.route === 'section' && (e.ok || e.cannot))) continue
-    // Runs before chains (b05) did not record the program a change was asked of: for a change on the screen as built it is
-    // program.vera; a later change in a chain without it is skipped.
-    const built = path.join(rewritesFor, label, 'program.vera')
-    const base = program.base !== undefined ? program.base : (!at.includes('.') && fs.existsSync(built) ? fs.readFileSync(built, 'utf8') : '')
-    if (!base) continue
+async function rewritesOf({dir, label, rewrites, selectorFile}) {
+  fs.mkdirSync(dir, {recursive: true})
+  let made = 0
+  for (const {where, base, change, prompt, depth} of rewrites) {
     const log = {asks: [], seq: 0, task: 'program-rewrite'}
     // Each saved change is independent; keep provider failures in its own journal and continue the batch.
     const result = await inRequest(log, async () => {
       try {
-        const out = await rewriteProgram(base, program.change, program.prompt, log, dir)
+        const out = await rewriteProgram(base, change, prompt, log, dir)
         return {ok: out.source.length > 0, ...out}
       } catch (error) {
-        const {failure} = requestLog.getStore().transport
-        if (!failure) throw error
-        return {ok: false, does: false, failed: failure, written: '', source: ''}
+        if (!(error instanceof InferenceExecutionError || error instanceof InferenceUnsupportedError)) throw error
+        return {ok: false, does: false, failed: error.message, written: '', source: ''}
       }
     })
-    log.asks.push({kind: 'rewrite', seq: log.seq++, change: program.change, depth: program.depth || 0, ...result, base})
-    writeRefineAsks(dir, at, label, program.prompt, program.change, log.asks)
-    done++
+    // Saving a decision is an output operation, not a failed judgment or writer response.
+    if (log.selectorEvent) appendRewriteSelectorEvent(selectorFile, log.selectorEvent)
+    log.asks.push({kind: 'rewrite', seq: log.seq++, change, depth, ...result, base})
+    writeAsks(where, log.asks, {label, prompt, change})
     if (result.ok && result.does) made++
   }
-  if (done) console.log(label.padEnd(24), 'rewrite ', made, 'of', done, 'made')
+  if (rewrites.length) console.log(label.padEnd(24), 'rewrite ', made, 'of', rewrites.length, 'made')
 }
 
 /** Each proposed change made both ways; each one made is followed by --chain more, each on the program before it. */
 async function refineAll(dir, label, prompt, source, record) {
   const refineDir = path.join(dir, 'refine')
-  const index = path.join(refineDir, 'outcomes.json')
   const lines = []
-  fs.mkdirSync(refineDir, {recursive: true})
-  // Claim the index before even asking for changes. A journal only belongs to this run once indexed.
-  writeRefineFile(index, '[]')
-  const append = row => {
-    lines.push(row)
-    writeRefineFile(index, JSON.stringify(lines, null, 1))
-  }
+  const publish = () => replaceFile(path.join(refineDir, 'outcomes.json'), JSON.stringify(lines, null, 1))
   const suggest = async (history, base, n, m, at, depth) => {
     // A failed suggestion ends only this chain, not the other changes of the same screen.
     try { return await inRequest(null, () => proposeChanges(history, base, n, m)) } catch (e) {
-      append({at, depth, stage: 'proposal', error: e.message})
+      lines.push({at, depth, stage: 'proposal', error: e.message})
       console.log(label.padEnd(24), 'refine   proposal failed:', e.message)
-      return []
+      return null
     }
   }
-  const items = await suggest(prompt, source, refineCount, impossibleCount, null, 0)
-  fs.writeFileSync(path.join(refineDir, 'changes.json'), JSON.stringify(items, null, 1))
+  const items = (await suggest(prompt, source, refineCount, impossibleCount, null, 0)) ?? []
+  fs.mkdirSync(refineDir, {recursive: true})
+  replaceFile(path.join(refineDir, 'changes.json'), JSON.stringify(items, null, 1))
+  if (!items.length) publish()
   for (let k = 0; k < items.length; k++) {
     let history = prompt
     let state = {source, record}
@@ -789,13 +855,18 @@ async function refineAll(dir, label, prompt, source, record) {
     let at = String(k)
     for (let depth = 0; depth <= chainDepth && item; depth++) {
       const {outcome, next} = await refineOne(dir, label, at, history, state.source, state.record, item, depth)
-      // Publish the slot only after its complete journal has replaced any leftover journal.
-      append(outcome)
+      lines.push(outcome)
+      // The completed journal must be visible to replay before another request starts.
+      publish()
       if (!next || depth === chainDepth) break
       history = history + '\n\nRefinement:\n' + item.change
       state = next
       at = at + '.' + (depth + 1)
       const following = await suggest(history, state.source, 1, 0, at, depth + 1)
+      if (following === null) {
+        publish()
+        break
+      }
       item = following[0]
     }
   }
@@ -805,8 +876,17 @@ async function refineAll(dir, label, prompt, source, record) {
     ', impossible refused', refused, 'of', lines.filter(l => l.impossible).length)
 }
 
-function writeAsks(dir, label, asks) {
-  fs.writeFileSync(path.join(dir, 'asks.jsonl'), asks.map(a => JSON.stringify(Object.assign({label}, a)) + '\n').join(''))
+function writeAsks(dir, asks, context) {
+  fs.mkdirSync(dir, {recursive: true})
+  replaceFile(path.join(dir, 'asks.jsonl'), asks.map(a => JSON.stringify({...context, ...a}) + '\n').join(''))
+}
+
+function widgetsOf([label, prompt]) {
+  const dir = path.join(out, label)
+  fs.mkdirSync(dir, {recursive: true})
+  const source = unlessMissing(() => fs.readFileSync(path.join(widgetsFor, label, 'program.vera'), 'utf8'))
+  if (!source) return console.log(label.padEnd(24), 'SKIP     no program in ' + widgetsFor)
+  return widgetOne(dir, label, prompt, source)
 }
 
 function one(request) {
@@ -814,17 +894,10 @@ function one(request) {
   return inRequest(log, () => runOne(log, request))
 }
 
-async function runOne(log, [label, prompt, slots]) {
+async function runOne(log, [label, prompt]) {
   const {transport} = requestLog.getStore()
   const dir = path.join(out, label)
   fs.mkdirSync(dir, {recursive: true})
-  if (widgetsFor) {
-    const built = path.join(widgetsFor, label, 'program.vera')
-    const source = fs.existsSync(built) ? fs.readFileSync(built, 'utf8') : ''
-    if (!source) return console.log(label.padEnd(24), 'SKIP     no program in ' + widgetsFor)
-    return widgetOne(dir, label, prompt, source)
-  }
-  if (rewritesFor) return rewritesOf(dir, label, slots)
   const started = Date.now()
   let r
   let o = null
@@ -852,7 +925,7 @@ async function runOne(log, [label, prompt, slots]) {
     const message = transportFailure || error.message || String(error)
     fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({label, prompt, error: message,
       transportFailure, planError: log.planError || '', planningCalls: log.planningCalls, ms: Date.now() - started}))
-    if (!capturePlan) writeAsks(dir, label, log.asks)
+    if (!capturePlan) writeAsks(dir, log.asks, {label})
     return console.log(label.padEnd(24), 'ERROR', message.slice(0, 120))
   }
   const c = r.composed
@@ -861,7 +934,7 @@ async function runOne(log, [label, prompt, slots]) {
   if (log.code) fs.writeFileSync(path.join(dir, 'custom-replies.txt'), log.code.join('\n\n======== next attempt ========\n\n'))
   fs.writeFileSync(path.join(dir, 'holes.jsonl'), (log.holes || []).map(h => JSON.stringify(Object.assign({label}, h)) + '\n').join(''))
   fs.writeFileSync(path.join(dir, 'program.vera'), c.source || '')
-  writeAsks(dir, label, log.asks)
+  writeAsks(dir, log.asks, {label})
   const fill = r.blockFill
   let planned = 0
   try { planned = (JSON.parse(c.sketch || '{}').questions || []).length } catch (_) { /* A rejected model plan has no count. */ }
@@ -885,10 +958,13 @@ async function runOne(log, [label, prompt, slots]) {
 
 ;(async () => {
   try {
-    const queue = rewritesFor && !widgetsFor ? prepareRewrites() : prompts.slice()
+    const prepared = rewritesFor ? prepareRewrites() : null
+    const queue = prepared ? prepared.queue : prompts.slice()
     // The language the section writer is shown, once per run: what a short prompt leaves out of each section's system prompt.
     fs.mkdirSync(out, {recursive: true})
-    fs.writeFileSync(path.join(out, 'language.txt'), language)
-    await Promise.all(Array.from({length: Math.min(jobs, queue.length)}, async () => { while (queue.length) await one(queue.shift()) }))
+    if (prepared) replaceFile(prepared.languageFile, language)
+    else fs.writeFileSync(path.join(out, 'language.txt'), language)
+    const run = prepared ? rewritesOf : widgetsFor ? widgetsOf : one
+    await Promise.all(Array.from({length: Math.min(jobs, queue.length)}, async () => { while (queue.length) await run(queue.shift()) }))
   } finally { localAdapter?.close(); localStream?.close(); if (relayLocal && process.connected) process.disconnect() }
 })()

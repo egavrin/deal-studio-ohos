@@ -372,7 +372,9 @@ export function parseSketch(text: string): Sketch | null {
         }
       }
       if (input.kind === 'choice' && input.options.length === 0) { continue }
-      if (input.kind === 'choice' && input.measure === 'minutes' && minuteOptionsInSeconds(input.options)) { input.measure = 'seconds' }
+      if (input.kind === 'choice' && input.measure === 'minutes' && input.options.every(minuteLabelMatchesSeconds)) {
+        input.measure = 'seconds'
+      }
       if (input.kind === 'choice') {
         // The starting choice is an option index; a model sometimes gives the option's value instead.
         let at = input.options.findIndex((o: SketchOption): boolean => o.value === input.value)
@@ -1371,18 +1373,28 @@ function leadingNumber(label: string): number {
   return digits.length > 0 ? parseInt(digits) : 0
 }
 
-/** Options labelled in minutes whose values are already seconds. Keep the legacy check during sketch parsing. */
-function minuteOptionsInSeconds(options: SketchOption[], allowDecimalLabels: boolean = false): boolean {
-  return options.every((o: SketchOption): boolean => {
-    if (!allowDecimalLabels) {
-      let minutes = leadingNumber(o.label)
-      return minutes > 0 && o.label.toLowerCase().indexOf('min') >= 0 && o.value === minutes * 60
-    }
-    let label = o.label.match(/^\s*(\d+(?:\.\d+)?|\.\d+)\s*min(?:ute)?s?\b/i)
-    if (label === null) { return false }
-    let seconds = Number(label[1]) * 60
-    return seconds > 0 && isFinite(seconds) && Math.abs(o.value - seconds) <= seconds * Number.EPSILON
-  })
+/** The sketch parser's minute-only check: a leading whole number with "min" somewhere in the label. */
+function minuteLabelMatchesSeconds(o: SketchOption): boolean {
+  let minutes = leadingNumber(o.label)
+  return minutes > 0 && o.label.toLowerCase().indexOf('min') >= 0 && o.value === minutes * 60
+}
+
+/** Whether a single duration in a choice label agrees with its value in seconds when the selector abstains. */
+function durationLabelMatchesSeconds(o: SketchOption): boolean {
+  // Count durations, including adjective forms like "5-minute", before comparing values.
+  let durations = /(\d+(?:\.\d+)?|\.\d+)(?:\s*|-)(min(?:ute)?s?|s(?:ec(?:ond)?s?)?|h(?:rs?|ours?)?)\b/gi
+  let label = durations.exec(o.label)
+  if (label === null || durations.exec(o.label) !== null) { return false }
+  let prefix = o.label.slice(0, label.index)
+  let suffix = o.label.slice(label.index + label[0].length)
+  // A spaced em dash after a word separates the title from the duration: "Short — 5 min".
+  prefix = prefix.replace(/([A-Za-z\u00C0-\u024F\u0400-\u04FF]\s+)—\s+$/, '$1')
+  // Do not read part of a signed number or one endpoint of a range that only states its unit once.
+  if (/[\w.]$|[+\-–—−±]\s*$|\d[,:]$|\d\s*(?:\/|to|or)\s*$|\d\s+$/i.test(prefix) ||
+    /^\s*(?:[-–—−/]|to\b|or\b)\s*[+\-–—−±]?\s*\.?\d/i.test(suffix)) { return false }
+  let unit = label[2].toLowerCase().charAt(0)
+  let seconds = Number(label[1]) * (unit === 's' ? 1 : (unit === 'm' ? 60 : 3600))
+  return seconds > 0 && isFinite(seconds) && Math.abs(o.value - seconds) <= seconds * Number.EPSILON
 }
 
 /** Whether a stopwatch's list is its laps: the list or the stopwatch is named for laps, splits or rounds. */
@@ -1468,10 +1480,19 @@ function inHours(input: SketchInput): boolean {
   return isNumeric(input.kind) && input.measure === 'number' && /^\s*(h|hrs?|hours?)\s*$/i.test(input.unit)
 }
 
-/** What a countdown's length is counted in: seconds, minutes, or hours for an input in hours (inHours). */
-function lengthUnitOf(sketch: Sketch, id: string): string {
-  for (let i of sketch.inputs) { if (i.id === id && inHours(i)) { return 'hours' } }
-  return measureOf(sketch, id)
+/** A countdown source's measure, including input hours and evidence from choice labels on abstention. */
+function lengthUnitOf(sketch: Sketch, id: string, abstained: boolean = false): string {
+  for (let input of sketch.inputs) {
+    if (input.id !== id) { continue }
+    if (inHours(input)) { return 'hours' }
+    if (abstained && (isLengthChoice(input) || (input.kind === 'choice' && input.measure === 'minutes'))) {
+      let statedUnit = input.measure === 'minutes' ? 'minutes' : displayTimeUnit(input.unit)
+      if (statedUnit !== 'seconds' && input.options.every(durationLabelMatchesSeconds)) { return 'seconds' }
+      if (statedUnit.length > 0) { return statedUnit }
+    }
+    return input.measure
+  }
+  return constantOrValueMeasure(sketch, id)
 }
 
 const TIME_UNITS: Map<string, string> = new Map<string, string>([['seconds', 'a number of seconds'], ['minutes', 'a number of minutes'],
@@ -1500,6 +1521,10 @@ function numbersOf(input: SketchInput): string {
 /** What the input, constant or value `id` measures, '' when it is none of them. */
 function measureOf(sketch: Sketch, id: string): string {
   for (let i of sketch.inputs) { if (i.id === id) { return i.measure } }
+  return constantOrValueMeasure(sketch, id)
+}
+
+function constantOrValueMeasure(sketch: Sketch, id: string): string {
   for (let c of sketch.constants) { if (c.id === id) { return c.measure } }
   for (let v of sketch.values) { if (v.id === id) { return v.format } }
   return ''
@@ -2574,7 +2599,14 @@ function readLive(comp: Composition, answers: Record<string, Object>): void {
   // is not the only way to read it, the vocabulary's operands offer every live figure too.
 }
 
+/** Apply request settings once the selected choice's raw time unit is known, if it was resolved. */
+type FinishRequestSettings = (sketch: Sketch, resolvedChoice: SketchInput | undefined) => void
+
 export function readComposition(body: string, sketch: Sketch, widget: boolean = false): Composition {
+  return readCompositionWithStart(body, sketch, widget)
+}
+
+function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean, finishSettings?: FinishRequestSettings): Composition {
   let comp = new Composition(sketch)
   // Its own list of inputs: a default adds one (defaultInput), and the sketch is read again for a widget.
   comp.sketch = withList(sketch, sketch.list)
@@ -2586,6 +2618,7 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
     let found = parsed['answers']
     if (found !== null && found !== undefined) { answers = found as Record<string, Object> }
   } catch (_e) {
+    if (finishSettings !== undefined) { finishSettings(sketch, undefined) }
     comp.unbound.push('no answer from Jev')
     return comp
   }
@@ -2633,6 +2666,41 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
     comp.widgets.set(input.id, picked.length > 0 ? picked : allowed[0])
   }
 
+  let unitKey = ''
+  let keepUnit = false
+  let resolvedChoice: SketchInput | undefined
+  if (sketch.hasCountdown) {
+    let sources: string[] = []
+    lengthSources(sketch).forEach((_d: string, key: string) => { sources.push(key) })
+    comp.countdownFrom = answerOf(answers, 'countdown.length', sources, comp.answers)
+    unitKey = 'unit.' + comp.countdownFrom
+    let abstained = answerAbstained(answers[unitKey])
+    comp.countdownUnit = lengthUnitOf(sketch, comp.countdownFrom, abstained)
+    keepUnit = abstained && isTime(comp.countdownUnit)
+    if (keepUnit) {
+      let at = sketch.inputs.findIndex((i: SketchInput): boolean =>
+        i.id === comp.countdownFrom && i.kind === 'choice' && i.measure !== comp.countdownUnit)
+      if (at >= 0) {
+        let input = sketch.inputs[at]
+        // Keep the sketch the selector saw for checking its replies; the composition uses the resolved measure.
+        let resolved = new SketchInput()
+        resolved.id = input.id
+        resolved.label = input.label
+        resolved.kind = input.kind
+        resolved.min = input.min
+        resolved.max = input.max
+        resolved.value = input.value
+        resolved.unit = input.unit
+        resolved.measure = comp.countdownUnit
+        resolved.options = input.options
+        resolved.setting = input.setting
+        resolvedChoice = resolved
+        comp.sketch.inputs[at] = resolved
+      }
+    }
+  }
+  if (finishSettings !== undefined) { finishSettings(comp.sketch, resolvedChoice) }
+
   // Values nothing could work out, with why: refused, or left out at the end when the sketch added them.
   let failed: Map<string, string> = new Map<string, string>()
   // A figure a chosen section already shows is that section's (what it holds is said to Jev: FragmentSpec.owns): it leaves,
@@ -2663,7 +2731,7 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
       binding.formula = parts[0]
       binding.a = parts[1]
       binding.b = parts[2]
-      binding.scale = timeScale(sketch, i, binding, v.format)
+      binding.scale = timeScale(comp.sketch, i, binding, v.format)
     }
     let formula = FORMULAS.find((f: Formula): boolean => f.id === binding.formula)
     let why = ''
@@ -2687,30 +2755,12 @@ export function readComposition(body: string, sketch: Sketch, widget: boolean = 
   }
 
   if (sketch.hasCountdown) {
-    let sources: string[] = []
-    lengthSources(sketch).forEach((_d: string, key: string) => { sources.push(key) })
-    comp.countdownFrom = answerOf(answers, 'countdown.length', sources, comp.answers)
     let unclear = comp.countdownFrom.length === 0 ||
       dependsOn(comp, comp.countdownFrom).some((d: string): boolean => CLOCK_OPERANDS.indexOf(d) >= 0)
     if (!unclear) {
-      // A worked-out value's unit is its format; an input's or a constant's is Jev's reading of its labels.
-      comp.countdownUnit = lengthUnitOf(sketch, comp.countdownFrom)
-      // An abstention keeps a time explicitly named by the plan, including a numeric choice's display unit.
-      // Without a stated time unit, the size-based decision below still applies. Hours are never put to a vote.
-      let unitKey = 'unit.' + comp.countdownFrom
-      let unit = answers[unitKey]
-      let abstained = answerAbstained(unit)
-      if (abstained && comp.countdownUnit !== 'seconds' && comp.countdownUnit !== 'hours') {
-        let input = sketch.inputs.find((i: SketchInput): boolean => i.id === comp.countdownFrom)
-        if (input !== undefined && input.kind === 'choice') {
-          let statedUnit = isLengthChoice(input) ? displayTimeUnit(input.unit) : comp.countdownUnit
-          if (isTime(statedUnit)) {
-            comp.countdownUnit = statedUnit === 'minutes' && minuteOptionsInSeconds(input.options, true) ? 'seconds' : statedUnit
-          }
-        }
-      }
-      let keepUnit = abstained && isTime(comp.countdownUnit)
-      if (comp.countdownUnit !== 'hours' && unit !== undefined && !keepUnit) {
+      // Without a time unit settled by the plan or the labels on abstention, read the selector's pick or fall back by size.
+      // Hours are never put to a vote.
+      if (comp.countdownUnit !== 'hours' && answers[unitKey] !== undefined && !keepUnit) {
         comp.countdownUnit = answerOf(answers, unitKey, ['seconds', 'minutes'], comp.answers, UNIT_ABOVE)
         if (comp.countdownUnit.length === 0) {
           // Not a length of time at all -- a tea timer once ran from its choice's position, 0 to 2 -- is not used for one.
@@ -4883,7 +4933,7 @@ export type PlanReview = (sketch: Sketch) => Promise<string>
  */
 export async function composeFromSketch(result: ComposeResult, prompt: string, sketch: Sketch, askChoices: JevAsk,
     widget: boolean = false, pre: Record<string, Object> | null = null, settled: string[] = [],
-    cancellation?: OperationCancellation): Promise<ComposeResult> {
+    cancellation?: OperationCancellation, finishSettings?: FinishRequestSettings): Promise<ComposeResult> {
   throwIfCancelled(cancellation)
   result.parsed = sketch
   let started = Date.now()
@@ -4908,9 +4958,13 @@ export async function composeFromSketch(result: ComposeResult, prompt: string, s
     throwIfCancelled(cancellation)
   }
   result.jevMs += Date.now() - started
-  if (body.length === 0) { result.note = 'Jev did not answer twice'; return result }
+  if (body.length === 0) {
+    if (finishSettings !== undefined) { finishSettings(sketch, undefined) }
+    result.note = 'Jev did not answer twice'
+    return result
+  }
   if (pre !== null) { body = withAnswers(body, pre!) }
-  let comp = readComposition(body, sketch, widget)
+  let comp = readCompositionWithStart(body, sketch, widget, finishSettings)
   result.answers = comp.answers
   if (comp.unbound.length > 0) {
     result.note = 'unbound: ' + comp.unbound.join('; ')
