@@ -10,7 +10,6 @@ const path = require('node:path')
 const ts = require(process.env.VERA_TYPESCRIPT_PATH || 'typescript')
 const {createHash} = require('node:crypto')
 const os = require('node:os')
-const {runInNewContext} = require('node:vm')
 const {Worker, isMainThread, parentPort, workerData} = require('node:worker_threads')
 
 function retainedSources() {
@@ -935,7 +934,7 @@ fs.writeFileSync(path.join(__dirname, 'proofs/widget-rich.svg'), svgOf(richOps, 
   const huge = Number.MAX_SAFE_INTEGER * 2
   const empty = [[0, huge], [huge, 0]].map(([columns, rows]) =>
     G.invokeStdGfx('repeat', nums([columns, rows, 1, 1]).concat([new VeraArrayValue([dot()])])).op)
-  const afterEmpty = runInNewContext('svgOf(ops)', {svgOf, ops: [...empty, rect.op]}, {timeout: 1000})
+  const afterEmpty = require('node:vm').runInNewContext('svgOf(ops)', {svgOf, ops: [...empty, rect.op]}, {timeout: 1000})
   assert.equal(afterEmpty, svgOf([rect.op]), 'an empty repeat paints no copies and leaves the next shape visible')
   // The bubble wrap example: a 12 x 12 sheet within a card picture's 60 shapes, painted in full.
   const bubbles = compileVeraSource(fs.readFileSync(path.join(__dirname, 'examples/widget-bubbles.vera'), 'utf8'))
