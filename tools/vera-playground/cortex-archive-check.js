@@ -35,13 +35,13 @@ function titleEdit(source, at) {
   return [header, header.replace('"Tip Calculator"', JSON.stringify(titles[at]))]
 }
 
-function supplementsReplies(complete, interrupt) {
+function supplementsReplies(complete, interrupt, interruptSlot = 0) {
   const output = path.join(process.env.VERA_CORTEX_SUPPLEMENTS_OUTPUT, 'third')
   const expectPublished = slots => {
     assert.deepEqual(readJson(outcomes(output)).filter(row => row.stage !== 'pending').map(({at}) => at), slots)
   }
   if (interrupt) {
-    const target = journal(output, '0')
+    const target = journal(output, String(interruptSlot))
     const rename = fs.renameSync
     // Stop at the actual journal replacement, without unwinding or waiting on a timer.
     fs.renameSync = (from, to) => {
@@ -57,7 +57,7 @@ function supplementsReplies(complete, interrupt) {
         if (!user.startsWith('The app was made for: ' + thirdPrompt)) {
           return first ? complete(JSON.stringify({changes: changes.slice(0, 1)}), 'length') : replyError(503)
         }
-        if (interrupt) return complete(JSON.stringify({changes: [changes[1]]}))
+        if (interrupt) return complete(JSON.stringify({changes: changes.slice(1, 2 + interruptSlot)}))
         if (user.includes('\n\nRefinement:\n' + changes[1])) {
           expectPublished(['0', '1'])
           return replyError(503)
@@ -96,7 +96,8 @@ function supplementsReplies(complete, interrupt) {
       }
       assert.ok(user.includes('Answer with edits, not the whole program.'))
       if (at === 0) return replyError(503)
-      expectPublished(interrupt ? [] : at === 1 ? ['0'] : ['0', '1', '1.1'])
+      if (interrupt) expectPublished(at === 1 ? [] : ['0'])
+      else expectPublished(at === 1 ? ['0'] : ['0', '1', '1.1'])
       return complete(['<<<<<<< SEARCH', header, '=======', renamed, '>>>>>>> REPLACE'].join('\n'))
     },
   }
@@ -106,6 +107,7 @@ function archiveReplies(fixture, complete) {
   if (fixture === 'supplements') return supplementsReplies(complete)
   if (fixture === 'interrupt-before') return supplementsReplies(complete, 'before')
   if (fixture === 'interrupt-after') return supplementsReplies(complete, 'after')
+  if (fixture === 'interrupt-before-second') return supplementsReplies(complete, 'before', 1)
   if (fixture !== 'replay') return
   const judge = (state, {instructions}) => {
     const at = changes.findIndex(change => instructions.includes(change))
@@ -198,16 +200,18 @@ function checkInterrupted({dir, spawnCli, runCli}, base) {
   write(batch, 'third\t' + thirdPrompt + '\n')
   const staleChange = {kind: 'edit', route: 'program', ok: false, change: changes[2], prompt: thirdPrompt, base}
   const stale = JSON.stringify(staleChange) + '\n'
-  for (const when of ['before', 'after']) {
+  for (const [when, pending, previous] of [['before', '0', stale], ['after', '0', stale], ['before-second', '1', '{"kind":']]) {
     const source = path.join(dir, 'refine-interrupted-' + when)
     const app = path.join(source, 'third')
     write(outcomes(app), JSON.stringify([{at: '3', change: staleChange.change}]))
-    write(journal(app, '0'), stale)
+    write(journal(app, pending), previous)
     write(journal(app, '3'), stale)
     const interrupted = spawnCli({VERA_CORTEX_FIXTURE: 'interrupt-' + when, VERA_CORTEX_SUPPLEMENTS_OUTPUT: source},
-      '-p', batch, '-o', source, '--refine', '1')
+      '-p', batch, '-o', source, '--refine', String(Number(pending) + 1))
     assert.equal(interrupted.signal, 'SIGKILL', interrupted.stderr)
-    assert.ok(!readJson(outcomes(app)).some(row => row.change === changes[1]), 'the completed outcome was not published')
+    const rows = readJson(outcomes(app))
+    assert.deepEqual(rows.map(({at, stage}) => [at, stage]), pending === '0' ? [['0', 'pending']] : [['0', undefined], ['1', 'pending']])
+    if (when !== 'after') assert.equal(read(journal(app, pending)), previous)
     assert.equal(read(journal(app, '3')), stale)
 
     const output = path.join(dir, 'interrupted-replay-' + when)
@@ -215,7 +219,6 @@ function checkInterrupted({dir, spawnCli, runCli}, base) {
     const fixture = when === 'before' ? 'no-requests' : 'replay'
     runCli({VERA_CORTEX_FIXTURE: fixture}, '-s', 'cortex', '-p', batch, '-o', output, '--rewrites-for', source)
     if (when === 'before') {
-      assert.equal(read(journal(app, '0')), stale)
       assert.equal(fs.existsSync(path.join(replay, 'refine')), false, 'a pending slot must not replay its old journal')
     } else {
       const edit = readEvents(journal(app, '0')).find(event => event.kind === 'edit' && event.route === 'program')

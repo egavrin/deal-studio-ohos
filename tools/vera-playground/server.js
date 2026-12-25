@@ -593,7 +593,7 @@ function createPlayground(options = {}) {
       const files = {'/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
         '/shell.css': ['shell.css', 'text/css'],
         '/runner': ['runner.html', 'text/html; charset=utf-8'], '/runner.js': ['runner.js', 'text/javascript'], '/runner.css': ['runner.css', 'text/css'],
-        '/renderer.js': ['renderer.js', 'text/javascript'], '/pattern-worker.js': ['pattern-worker.js', 'text/javascript']}
+        '/renderer.mjs': ['renderer.mjs', 'text/javascript'], '/pattern-worker.js': ['pattern-worker.js', 'text/javascript']}
       if (req.method === 'GET' && files[url.pathname]) return send(200, fs.readFileSync(path.join(publicDir, files[url.pathname][0])), files[url.pathname][1])
       send(404, {error: 'Not found'})
     } catch (_) { send(500, {error: 'Local server could not complete the request'}) }

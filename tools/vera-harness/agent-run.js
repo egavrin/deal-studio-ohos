@@ -722,7 +722,7 @@ function archivedSlots(refine, index) {
     }
     const slot = String(at)
     if (slots.has(slot)) throw new SyntaxError('Duplicate slot ' + slot + ' at row ' + i)
-    slots.set(slot, row.batch)
+    slots.set(slot, row)
   }
   return [...slots].sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1)
 }
@@ -733,23 +733,25 @@ function readRewrites(label, protect) {
   const built = path.join(source, 'program.vera')
   const index = path.join(refine, 'outcomes.json')
   let problem
-  const input = (file, read) => {
+  const input = (file, read, pending = false) => {
     try { return unlessMissing(read) } catch (error) {
       if (!(error instanceof SyntaxError) && !error.syscall) throw error
-      problem ??= path.relative(source, file) + ': ' + error.message
+      if (!pending) problem ??= path.relative(source, file) + ': ' + error.message
     }
   }
   const track = file => input(file, () => protect(file))
   for (const file of [source, built, path.join(source, 'selector-events.jsonl'), refine, index, path.join(refine, 'changes.json')]) track(file)
   const rewrites = []
   let original
-  for (const [at, batch] of input(index, () => archivedSlots(refine, index)) ?? []) {
+  for (const [at, row] of input(index, () => archivedSlots(refine, index)) ?? []) {
+    const batch = row?.batch
     const slot = path.join(refine, at)
     const file = path.join(slot, 'asks.jsonl')
     // Register the remaining inputs even if this label was already found unreadable.
     track(slot)
     track(file)
     if (problem) continue
+    // A pending slot may still hold an unreadable journal from the previous batch.
     const events = input(file, () => {
       const current = []
       for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -760,7 +762,7 @@ function readRewrites(label, protect) {
         current.push(event)
       }
       return current
-    })
+    }, row?.stage === 'pending')
     if (!events) continue
     const program = events.find(e => e.kind === 'edit' && e.route === 'program')
     if (!program || program.impossible || (program.ok && program.does) || program.cannot) continue

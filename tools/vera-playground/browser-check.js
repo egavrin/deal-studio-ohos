@@ -481,11 +481,17 @@ function view(state: AppState): ui.View {
     assert.deepEqual(inputs.splice(0), [1, 10], 'do not replay the lost action or send the queued action from the old screen')
 
     // Lose the write before it reaches the server; a fresh press should still work.
-    await page.route(inputURL, route => route.abort(), {times: 1})
-    await Promise.all([
+    let lostTurn
+    await page.route(inputURL, route => {
+      lostTurn = route.request().postDataJSON().turn
+      return route.abort()
+    }, {times: 1})
+    const [snapshot] = await Promise.all([
       page.waitForResponse(res => res.url().endsWith('/api/player/frame') && res.ok()),
       button(page, 'Add').click(),
     ])
+    assert.ok(Number.isSafeInteger(lostTurn) && lostTurn > 0, 'The lost input must carry a valid turn')
+    assert.equal(snapshot.request().postDataJSON().turn, lostTurn, 'Recovery must request a snapshot for the lost input turn')
     await rendered(page, 'Running: recovery.vera')
     await button(page, 'Add').click()
     await rendered(page, 'Count 21')

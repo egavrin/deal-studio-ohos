@@ -2,7 +2,7 @@ import { decodeGfxOps, gfxFit, gfxToSurface, paintGfx } from '/api/player/GfxPai
 import { iconPath } from '/api/player/VeraIcons.js';
 import { motionDuration, motionPose, pivotPercent, TRANSFORM_DISTANCE } from '/api/player/VeraMotion.js';
 import { pathFill } from '/api/player/VeraTheme.js';
-import { BUILD, GROUPS, STACKS, TAGS, attribute, clamp, clockText, element, finite, optional, paintTimer, part, sameArray, supportsKind, svgElement, text } from './renderer.js';
+import { BUILD, GROUPS, STACKS, TAGS, attribute, clamp, clockText, element, finite, optional, paintTimer, part, sameArray, supportsKind, svgElement, text } from './renderer.mjs';
 
 export { supportsKind };
 

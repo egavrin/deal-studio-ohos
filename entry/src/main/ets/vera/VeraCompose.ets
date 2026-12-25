@@ -787,10 +787,16 @@ function evalFormula(n: ExprNode, env: Map<string, number>): number {
   return Math.pow(a, b)
 }
 
+/** Operations that combine two like amounts and keep their measure. */
+function writtenCombinesLike(n: ExprNode): boolean {
+  return (n.kind === 'bin' && (n.op === '+' || n.op === '-')) ||
+    (n.kind === 'call' && (n.name === 'min' || n.name === 'max'))
+}
+
 /**
- * The unit of time a written formula gives, when it only adds, subtracts, rounds or picks among lengths of one
- * unit (a plain number goes with either): 'seconds', 'minutes', or '' for anything else -- a product or a
- * quotient may already be the conversion itself (remaining / 60).
+ * The unit of time a written formula preserves through addition, subtraction, rounding or choosing among like amounts.
+ * A literal fits any unit. A product or quotient may already be an explicit conversion (remaining / 60),
+ * so its unit is unknown here.
  */
 function writtenMeasure(n: ExprNode, operands: Operand[]): string {
   if (n.kind === 'num') { return 'any' }
@@ -798,9 +804,9 @@ function writtenMeasure(n: ExprNode, operands: Operand[]): string {
     let o = operands.find((x: Operand): boolean => x.id === n.name)
     return o !== undefined && isTime(o.measure) ? o.measure : ''
   }
-  let alike = n.kind === 'neg' || (n.kind === 'bin' && (n.op === '+' || n.op === '-')) ||
-    (n.kind === 'call' && ['round', 'floor', 'ceil', 'abs', 'min', 'max'].indexOf(n.name) >= 0)
-  if (!alike) { return '' }
+  let preserves = n.kind === 'neg' || writtenCombinesLike(n) ||
+    (n.kind === 'call' && (n.name === 'round' || n.name === 'floor' || n.name === 'ceil' || n.name === 'abs'))
+  if (!preserves) { return '' }
   let unit = 'any'
   for (let a of n.args) {
     let m = writtenMeasure(a, operands)
@@ -808,6 +814,24 @@ function writtenMeasure(n: ExprNode, operands: Operand[]): string {
     if (m !== 'any') { unit = m }
   }
   return unit
+}
+
+function readsWrittenOperand(n: ExprNode, id: string): boolean {
+  return n.kind === 'id' ? n.name === id : n.args.some((arg: ExprNode): boolean => readsWrittenOperand(arg, id))
+}
+
+/** Reject mixed seconds and minutes where the revised input is used in an operation that needs like amounts. */
+function writtenUnitConflict(n: ExprNode, operands: Operand[], revised: string): boolean {
+  // A conversion around a conflicting operation cannot fix its operands.
+  for (let arg of n.args) {
+    if (writtenUnitConflict(arg, operands, revised)) { return true }
+  }
+  if (!writtenCombinesLike(n) && n.kind !== 'cmp' && !(n.kind === 'bin' && n.op === '%')) { return false }
+  let a = writtenMeasure(n.args[0], operands)
+  if (!isTime(a)) { return false }
+  let b = writtenMeasure(n.args[1], operands)
+  // Untyped literals and explicit conversions are still judged by the example and selector.
+  return a !== b && isTime(b) && readsWrittenOperand(n, revised)
 }
 
 /** The formula in VERA: the names are the view's locals, and division goes through share(). */
@@ -1187,27 +1211,32 @@ function operandList(sketch: Sketch, index: number): Operand[] {
 
 /** What `formula` over a and b measures, or '' when their units do not fit it. */
 function resultMeasure(formula: string, a: Operand, b: Operand | null): string {
+  // Of binary formulas with an operand and itself only a square is worth offering.
+  if (b !== null && a.id === b.id && formula !== 'multiply' && formula !== 'copy' && formula !== 'round_up') { return '' }
+  return operationMeasure(formula, a.measure, b !== null ? b.measure : '')
+}
+
+function operationMeasure(formula: string, a: string, b: string): string {
   let scalar = (m: string): boolean => m === 'count' || m === 'number'
-  if (formula === 'copy') { return a.measure }
+  if (formula === 'copy') { return a }
   // A time of day is shown as it is; adding to it or scaling it is not offered.
-  if (a.measure === 'clock' || (b !== null && b.measure === 'clock')) { return '' }
+  if (a === 'clock' || b === 'clock') { return '' }
   // Rounding a plain number up makes a whole count of things; rounded money is still money.
-  if (formula === 'round_up') { return a.measure === 'number' || a.measure === 'fraction' ? 'count' : a.measure }
-  // A value times itself is a square; any other formula of an operand with itself is not worth offering.
-  if (b === null || (a.id === b.id && formula !== 'multiply')) { return '' }
-  if (formula === 'add' || formula === 'subtract') { return a.measure === b.measure && a.measure !== 'percent' ? a.measure : '' }
-  if (formula === 'multiply') { return scalar(b.measure) && a.measure !== 'percent' ? a.measure : '' }
+  if (formula === 'round_up') { return a === 'number' || a === 'fraction' ? 'count' : a }
+  if (b === '') { return '' }
+  if (formula === 'add' || formula === 'subtract') { return a === b && a !== 'percent' ? a : '' }
+  if (formula === 'multiply') { return scalar(b) && a !== 'percent' ? a : '' }
   if (formula === 'divide') {
-    if (scalar(b.measure)) { return a.measure }
-    return a.measure === b.measure ? 'fraction' : ''
+    if (scalar(b)) { return a }
+    return a === b ? 'fraction' : ''
   }
   if (formula === 'divide_up') {
-    let d = resultMeasure('divide', a, b)
+    let d = operationMeasure('divide', a, b)
     return d === 'number' || d === 'fraction' || d === 'count' ? 'count' : d
   }
-  if (formula === 'ratio_percent') { return a.measure === b.measure ? 'percent' : '' }
+  if (formula === 'ratio_percent') { return a === b ? 'percent' : '' }
   if (formula === 'percent_of' || formula === 'add_percent' || formula === 'subtract_percent') {
-    return b.measure === 'percent' && a.measure !== 'percent' ? a.measure : ''
+    return b === 'percent' && a !== 'percent' ? a : ''
   }
   return ''
 }
@@ -2719,7 +2748,7 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     }
     if (keys.length === 0 || keys.length >= MAX_CRITERIA) {
       let why = keys.length === 0 ? 'nothing to work it out from' : 'too many ways to work it out'
-      let fault = useWritten(comp, answers, i, binding)
+      let fault = useWritten(comp, answers, i, binding, resolvedChoice)
       if (fault.length > 0) { failed.set(v.id, why + '; ' + fault) }
       comp.bindings.set(v.id, binding)
       continue
@@ -2748,12 +2777,12 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
       if (stray.length > 0) { why = 'uses ' + stray + ', which no fixed number holds' }
     }
     if (why.length > 0) {
-      let fault = useWritten(comp, answers, i, binding)
+      let fault = useWritten(comp, answers, i, binding, resolvedChoice)
       if (fault.length > 0) { failed.set(v.id, why + '; ' + fault) }
     } else if (writtenSaysMore(v, binding.formula)) {
       // The plan's own formula bounds or rounds what the vocabulary's cannot ("max(0, a - b)" is not
       // "subtract"): it wins when it holds up. When it does not, the vocabulary's stays, unchanged.
-      useWritten(comp, answers, i, binding)
+      useWritten(comp, answers, i, binding, resolvedChoice)
     }
     comp.bindings.set(v.id, binding)
   }
@@ -3178,13 +3207,21 @@ const DEADLINE_ABOVE: number = 0.4
  * Binds value number `index` to the sketch's written formula, or says why not. The worked example is run
  * through the values before it as they are bound, so a mistake earlier in the chain fails here too.
  */
-function useWritten(comp: Composition, answers: Record<string, Object>, index: number, binding: Binding): string {
+function useWritten(comp: Composition, answers: Record<string, Object>, index: number, binding: Binding,
+                    resolvedChoice: SketchInput | undefined): string {
   let sketch = comp.sketch
   let v = sketch.values[index]
   if (v.formula.length === 0) { return 'no written formula' }
   let parsed = parseFormula(v.formula, formulaNames(sketch, index))
   if (parsed.node === null) { return 'its written formula ' + parsed.error }
   if (Number.isNaN(v.result)) { return 'its written formula has no worked example' }
+  let operands: Operand[] | undefined
+  if (resolvedChoice !== undefined && parsed.reads.indexOf(resolvedChoice.id) >= 0) {
+    operands = operandList(sketch, index)
+    if (writtenUnitConflict(parsed.node, operands, resolvedChoice.id)) {
+      return 'its written formula uses incompatible units after resolving ' + resolvedChoice.label
+    }
+  }
   let env = exampleNumbers(comp, index)
   let got = evalFormula(parsed.node, env)
   if (Number.isNaN(got)) {
@@ -3202,7 +3239,7 @@ function useWritten(comp: Composition, answers: Record<string, Object>, index: n
   binding.reads = parsed.reads
   // As for the vocabulary's formulas: seconds shown as minutes are divided, not read as minutes. An egg timer's
   // "time left", format minutes, was written as the countdown's remaining seconds and read 6:00:00 for 6 minutes.
-  let m = writtenMeasure(parsed.node, operandList(sketch, index))
+  let m = writtenMeasure(parsed.node, operands ?? operandList(sketch, index))
   binding.scale = m === 'seconds' && v.format === 'minutes' ? ' / 60' : (m === 'minutes' && v.format === 'seconds' ? ' * 60' : '')
   comp.answers.push('written.' + v.id + ': ' + v.formula)
   return ''

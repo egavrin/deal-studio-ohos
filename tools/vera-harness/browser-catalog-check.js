@@ -11,7 +11,7 @@ async function checkCatalog(page) {
   const kinds = loadVera('VeraUiCatalog').catalogKinds()
   const unsupported = page
     ? await page.evaluate(unsupportedKinds, {kinds, modulePath: '/runner.js'})
-    : await unsupportedKinds({kinds, modulePath: '../vera-playground/public/renderer.js'})
+    : await unsupportedKinds({kinds, modulePath: '../vera-playground/public/renderer.mjs'})
   assert.deepEqual(unsupported, ['camera', 'world'], 'Browser renderer coverage changed')
 }
 
