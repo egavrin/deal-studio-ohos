@@ -142,12 +142,20 @@ async function main() {
     try {
       await input(counter.session, counter.tree, button('Add'), 1, 500)
     } finally { badClone.mock.restore() }
-    const added = await input(counter.session, counter.tree, button('Add'), 1)
+    const add = {session: counter.session, key: find(counter.tree, button('Add')).webKey, value: 1}
+    const added = await post('input', {...add, turn: 1})
     assert.equal(count(added.tree), 8)
     assert.equal(added.theme.background, counter.theme.background)
     assert.notEqual(added.theme.background, another.theme.background)
-    const subtracted = await input(counter.session, added.tree, button('Subtract'), -1)
-    assert.equal(count(subtracted.tree), 7)
+    // Reading the frame settles a missing write without retiring its live control.
+    const counterSnapshot = await post('frame', {session: counter.session, turn: 2})
+    assert.deepEqual(counterSnapshot.tree, added.tree)
+    assert.equal(counterSnapshot.receipt?.turn, 1)
+    assert.deepEqual(await post('input', {...add, turn: 2}, 409), {error: 'This input turn ended'})
+    const subtracted = await post('input', {
+      session: counter.session, key: find(added.tree, button('Subtract')).webKey, value: -1, turn: 3,
+    })
+    assert.equal(count(subtracted.tree), 7, 'Only the fresh write should execute')
     assert.equal(count((await post('input', {session: another.session})).tree), 7)
     idleFor(4 * 60_000)
     wallNow += 4 * 60_000
@@ -180,6 +188,20 @@ async function main() {
     await post('keepalive', {session: counter.session}, 410)
     await post('input', {session: counter.session}, 410)
     await post('frame', {session: expiring.session}, 410)
+
+    const stopped = await post('start', {example: 'counter'})
+    let termination
+    const stopOnInput = mock.method(Worker.prototype, 'postMessage', function () {
+      termination = this.terminate()
+    })
+    try {
+      assert.deepEqual(await input(stopped.session, stopped.tree, button('Add'), 1, 410),
+        {error: 'Program worker stopped; check Node.js and TypeScript.'})
+    } finally {
+      stopOnInput.mock.restore()
+      await termination
+    }
+    await post('frame', {session: stopped.session}, 410)
 
     const drawing = await post('start', {example: 'drawing'})
     const surface = kind('surface')
@@ -364,6 +386,9 @@ function view(state: AppState): ui.View {
       let sampled
       for (let i = 2; i <= 20; i++) sampled = await pulseAt(100 + i * 16.4 + 0.01)
       assert.deepEqual(totals(sampled), [16 + 328, 328, 20], 'Surface and Ticker elapsed must not drift')
+      const snapshot = await send(528.6, {snapshot: true})
+      assert.deepEqual(snapshot.tree, sampled.tree, 'Reading the snapshot must not run the overdue frame or tick')
+      assert.equal(snapshot.tickerInMs, 0)
       const skipped = await pulseAt(528.6, {frameOnly: true})
       assert.deepEqual(totals(skipped), [16 + 328 + 100, 328, 20], 'Clamp a long frame without running the overdue tick')
       assert.equal(skipped.tickerInMs, 0)
@@ -406,7 +431,7 @@ function view(state: AppState): ui.View {
         assert.match(failed.notice, /atLocalTime expects/)
         assert.deepEqual(failed.tree, started.tree, 'A failed batch must not publish the earlier tick')
         const snapshot = await send(failedAt, {snapshot: true})
-        assert.equal(snapshot.receipt.rolledBack, true)
+        assert.deepEqual(snapshot.receipt, {turn: 1, rolledBack: true, notice: failed.notice})
         assert.deepEqual([snapshot.animated, snapshot.tickerInMs, snapshot.slowTickerInMs],
           [true, goodAt - failedAt, goodAt - failedAt], 'The healthy timer must still be scheduled after rollback')
 
@@ -533,8 +558,14 @@ function view(state: AppState): ui.View {
     assert.equal(find(clearedNote.tree, kind('field')).value, '')
     assert.equal(find(clearedNote.tree, button('Clear')), null)
     assert.equal(find(clearedNote.tree, button('Save')).webKey, find(draft.tree, button('Save')).webKey)
-    const edited = await input(draft.session, draft.tree, kind('field'), note)
+    const edit = {session: draft.session, key: find(draft.tree, kind('field')).webKey}
+    const edited = await post('input', {...edit, value: note, turn: 1})
     assert.equal(find(edited.tree, kind('field')).value, note)
+    const rejectedEdit = await post('input', {...edit, value: 'x'.repeat(4097), turn: 2}, 409)
+    assert.match(rejectedEdit.error, /4096 characters/)
+    const draftSnapshot = await post('frame', {session: draft.session, turn: 2})
+    assert.deepEqual(draftSnapshot.tree, edited.tree)
+    assert.equal(draftSnapshot.receipt, undefined, 'A rejected write must not leave a receipt')
     // Save was captured before the text edit revealed a different action.
     const saved = await input(draft.session, draft.tree, button('Save'), 0)
     assert.equal(saved.tree.screenId, 'saved')

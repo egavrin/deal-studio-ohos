@@ -35,10 +35,20 @@ function titleEdit(source, at) {
   return [header, header.replace('"Tip Calculator"', JSON.stringify(titles[at]))]
 }
 
-function supplementsReplies(complete) {
+function supplementsReplies(complete, interrupt) {
+  const output = path.join(process.env.VERA_CORTEX_SUPPLEMENTS_OUTPUT, 'third')
   const expectPublished = slots => {
-    const index = outcomes(path.join(process.env.VERA_CORTEX_SUPPLEMENTS_OUTPUT, 'third'))
-    assert.deepEqual(readJson(index).map(({at}) => at), slots)
+    assert.deepEqual(readJson(outcomes(output)).filter(row => row.stage !== 'pending').map(({at}) => at), slots)
+  }
+  if (interrupt) {
+    const target = journal(output, '0')
+    const rename = fs.renameSync
+    // Stop at the actual journal replacement, without unwinding or waiting on a timer.
+    fs.renameSync = (from, to) => {
+      if (to === target && interrupt === 'before') process.kill(process.pid, 'SIGKILL')
+      rename(from, to)
+      if (to === target && interrupt === 'after') process.kill(process.pid, 'SIGKILL')
+    }
   }
   return {
     plan(system, user, plan, counterPlan) {
@@ -47,6 +57,7 @@ function supplementsReplies(complete) {
         if (!user.startsWith('The app was made for: ' + thirdPrompt)) {
           return first ? complete(JSON.stringify({changes: changes.slice(0, 1)}), 'length') : replyError(503)
         }
+        if (interrupt) return complete(JSON.stringify({changes: [changes[1]]}))
         if (user.includes('\n\nRefinement:\n' + changes[1])) {
           expectPublished(['0', '1'])
           return replyError(503)
@@ -66,7 +77,7 @@ function supplementsReplies(complete) {
       const question = questions['does.0']
       if (!question) return
       const at = changes.findIndex(change => question.instructions.includes(change))
-      const matches = at >= 0 ? hasTitle(state, titles[at]) :
+      const matches = at >= 0 ? !interrupt && hasTitle(state, titles[at]) :
         question.instructions.includes('a tap counter') && state.includes('function c_bump(')
       return Response.json({answers: {'does.0': {probabilities: {yes: matches ? 1 : 0}}}})
     },
@@ -76,7 +87,7 @@ function supplementsReplies(complete) {
         user.includes('The section must do:\n- ' + change + '\n'))
       assert.ok(at >= 0, 'Unexpected refinement request')
       if (user.includes('The section as it is now.')) {
-        return at === 0 ? replyError(502) : complete('<cannot>This section does not control the screen title.</cannot>')
+        return at === 0 || interrupt ? replyError(502) : complete('<cannot>This section does not control the screen title.</cannot>')
       }
       const [header, renamed] = titleEdit(user, at)
       if (user.includes('Edits of this program could not make the change.')) {
@@ -85,7 +96,7 @@ function supplementsReplies(complete) {
       }
       assert.ok(user.includes('Answer with edits, not the whole program.'))
       if (at === 0) return replyError(503)
-      expectPublished(at === 1 ? ['0'] : ['0', '1', '1.1'])
+      expectPublished(interrupt ? [] : at === 1 ? ['0'] : ['0', '1', '1.1'])
       return complete(['<<<<<<< SEARCH', header, '=======', renamed, '>>>>>>> REPLACE'].join('\n'))
     },
   }
@@ -93,6 +104,8 @@ function supplementsReplies(complete) {
 
 function archiveReplies(fixture, complete) {
   if (fixture === 'supplements') return supplementsReplies(complete)
+  if (fixture === 'interrupt-before') return supplementsReplies(complete, 'before')
+  if (fixture === 'interrupt-after') return supplementsReplies(complete, 'after')
   if (fixture !== 'replay') return
   const judge = (state, {instructions}) => {
     const at = changes.findIndex(change => instructions.includes(change))
@@ -178,6 +191,43 @@ function checkSupplements({dir, runCli}, base) {
   assert.equal(second.section.cannot, 'This section does not control the screen title.')
   assert.equal(second.rewrite, undefined)
   assert.ok(last.program.does, 'a failed follow-up proposal must not stop later changes')
+}
+
+function checkInterrupted({dir, spawnCli, runCli}, base) {
+  const batch = path.join(dir, 'interrupted-refine.tsv')
+  write(batch, 'third\t' + thirdPrompt + '\n')
+  const staleChange = {kind: 'edit', route: 'program', ok: false, change: changes[2], prompt: thirdPrompt, base}
+  const stale = JSON.stringify(staleChange) + '\n'
+  for (const when of ['before', 'after']) {
+    const source = path.join(dir, 'refine-interrupted-' + when)
+    const app = path.join(source, 'third')
+    write(outcomes(app), JSON.stringify([{at: '3', change: staleChange.change}]))
+    write(journal(app, '0'), stale)
+    write(journal(app, '3'), stale)
+    const interrupted = spawnCli({VERA_CORTEX_FIXTURE: 'interrupt-' + when, VERA_CORTEX_SUPPLEMENTS_OUTPUT: source},
+      '-p', batch, '-o', source, '--refine', '1')
+    assert.equal(interrupted.signal, 'SIGKILL', interrupted.stderr)
+    assert.ok(!readJson(outcomes(app)).some(row => row.change === changes[1]), 'the completed outcome was not published')
+    assert.equal(read(journal(app, '3')), stale)
+
+    const output = path.join(dir, 'interrupted-replay-' + when)
+    const replay = path.join(output, 'third')
+    const fixture = when === 'before' ? 'no-requests' : 'replay'
+    runCli({VERA_CORTEX_FIXTURE: fixture}, '-s', 'cortex', '-p', batch, '-o', output, '--rewrites-for', source)
+    if (when === 'before') {
+      assert.equal(read(journal(app, '0')), stale)
+      assert.equal(fs.existsSync(path.join(replay, 'refine')), false, 'a pending slot must not replay its old journal')
+    } else {
+      const edit = readEvents(journal(app, '0')).find(event => event.kind === 'edit' && event.route === 'program')
+      assert.ok(edit, 'expected a completed program edit')
+      assert.deepEqual([edit.change, edit.ok, edit.does], [changes[1], true, false])
+      assert.ok(hasTitle(edit.source, titles[1]))
+      assert.deepEqual(fs.readdirSync(path.join(replay, 'refine')), ['0'], 'only the current batch is eligible')
+      const result = readEvents(journal(replay, '0')).at(-1)
+      assert.deepEqual([result.kind, result.base, result.change, result.does], ['rewrite', edit.base, edit.change, true])
+      assert.ok(hasTitle(result.source, titles[1]))
+    }
+  }
 }
 
 function createReplaySource(dir, base) {
@@ -381,6 +431,7 @@ function checkCollisions({dir, spawnCli}, archive) {
 
 function checkArchives(cli, base) {
   checkSupplements(cli, base)
+  checkInterrupted(cli, base)
   const archive = createReplaySource(cli.dir, base)
   checkReplay(cli, archive)
   checkCollisions(cli, archive)

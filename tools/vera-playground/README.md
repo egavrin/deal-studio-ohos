@@ -53,10 +53,29 @@ the tab for more than five minutes, the server can reclaim the session.
 Text fields update the program after a 400 ms pause or when you leave the field.
 After a server restart, **Reset** starts a fresh session without reloading the page.
 
-Run `node tools/vera-playground/player-check.js` for the VM and HTTP checks.
-For the browser checks, install `playwright-core` and run
-`CHROMIUM_PATH=/path/to/chromium node tools/vera-playground/browser-check.js`.
-Omit `CHROMIUM_PATH` to use Playwright's installed Chromium.
+Run these host checks without Chromium or model keys:
+
+```sh
+node tools/vera-playground/player-check.js
+node tools/vera-harness/run-all.js --filter=browser-catalog
+```
+
+The first checks the player VM and HTTP API. The second runs the browser renderer's
+catalogue coverage check, which the host harness discovers automatically.
+
+For the optional Chromium checks, install `playwright-core` alongside TypeScript.
+Set `CHROMIUM_PATH` to your Chromium executable, or omit it to use the Chromium
+installed by `npx playwright-core install chromium`.
+
+```sh
+node tools/vera-playground/browser-smoke.js
+node tools/vera-playground/browser-check.js
+```
+
+The smoke check opens `/runner`, checks renderer coverage against the catalogue,
+and uploads, clicks, edits, and resets a small VERA program. The deep check runs
+the same smoke check first, then covers history, Auto, input races, timers, and
+gestures. Both start and stop their own local server and need no model keys.
 
 ### Use Cortex Light for generation and selection
 

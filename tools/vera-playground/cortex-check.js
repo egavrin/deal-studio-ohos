@@ -231,8 +231,10 @@ async function checkTimerUnits() {
   const secondsCount = {...choiceLength([{label: '10 seconds', value: 10}, {label: '30 seconds', value: 30}]), unit: 'seconds', measure: 'count'}
   const unmarkedSeconds = choiceLength([{label: '30 seconds', value: 30}, {label: '60 seconds', value: 60}])
   const mixedMinuteMeasure = {...choiceLength([{label: 'Short (1 s)', value: 1}, {label: 'Long (1 min)', value: 60}]), measure: 'minutes'}
+  const storedMinute = {...mixedMinuteMeasure, value: 1}
   const startMinute = {prompt: 'Start at 1 minute', index: 0, figure: '1:00'}
-  for (const [name, input, unit, seconds, start] of [
+  const sumLabel = 'Total duration'
+  for (const [name, input, unit, seconds, start, sumFigure] of [
     ['planned seconds', count, null, 30],
     ['planned minutes', {...count, measure: 'minutes', value: 121}, null, 7260],
     ['planned hours', {...count, measure: 'number', unit: 'hours', value: 2}, null, 7200],
@@ -301,6 +303,8 @@ async function checkTimerUnits() {
       {prompt: 'Start at 60 minutes', index: 0, figure: '0:01'}],
     ['omitted unit keeps the minute measure and its initial choice', mixedMinuteMeasure, undefined, 60, startMinute],
     ['explicit minutes keeps the minute measure and its initial choice', mixedMinuteMeasure, 'minutes', 60, startMinute],
+    ['adding a minute to a choice resolved as 60 seconds', storedMinute, null, 60, null, '2:00'],
+    ['explicit minutes preserves addition in minutes', storedMinute, 'minutes', 3600, null, '1:01:00'],
     ['selector overrides explicit choice unit', {...smallSeconds, unit: 's'}, 'minutes', 600],
     ['legacy omission preserves numeric choice', largeMinutes, undefined, 180],
     ['legacy omission does not infer a choice unit from s', {...smallSeconds, unit: 's'}, undefined, 10],
@@ -311,12 +315,17 @@ async function checkTimerUnits() {
   ]) {
     const sketch = {title: 'Timer', inputs: [{id: 'len', label: 'Length', ...input}],
       countdown: {label: 'Timer', length: 'len'}}
+    if (sumFigure) {
+      sketch.constants = [{id: 'extraMinute', label: 'Extra minute', measure: 'minutes', value: 1}]
+      sketch.values = [{id: 'combined', label: sumLabel, means: 'the selected duration plus one minute', format: 'seconds'}]
+    }
     const choose = request => {
       const questions = Object.keys(JSON.parse(request).questions)
       assert.ok(questions.includes('countdown.length'), name)
       if (input.unit !== 'hours') assert.ok(questions.includes('unit.len'), name)
       const choices = {'countdown.length': 'len'}
       if (start) choices['expr.chosen'] = 'copy:len:'
+      if (sumFigure) choices['expr.combined'] = 'add:len:extraMinute'
       if (unit !== undefined) return selectAnswers(request, {...choices, 'unit.len': unit})
       return JSON.stringify({answers: Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, {choice}]))})
     }
@@ -336,10 +345,19 @@ async function checkTimerUnits() {
     const vm = programVM(source)
     const state = vm.execute('init')
     assert.deepEqual(encodeRuntimeValue(vm.execute('countdownSeconds', [state])), ['n', seconds], name)
-    if (start) {
+    if (start || sumFigure) {
       const [view] = decodeVeraUi(vm.execute('view', [state]))
-      assert.equal(find(view, 'select', 'Length')?.eventValue, start.index, name)
-      assert.equal(find(view, 'stat', 'Selected duration')?.text, start.figure, name)
+      if (start) {
+        assert.equal(find(view, 'select', 'Length')?.eventValue, start.index, name)
+        assert.equal(find(view, 'stat', 'Selected duration')?.text, start.figure, name)
+      } else {
+        const stat = find(view, 'stat', sumLabel)
+        if (unit === null && stat === undefined) {
+          assert.ok(comp.custom.some(need => need.startsWith(`the figure "${sumLabel}":`)), `${name}: missing formula fallback`)
+        } else {
+          assert.equal(stat?.text, sumFigure, name)
+        }
+      }
     }
   }
 }

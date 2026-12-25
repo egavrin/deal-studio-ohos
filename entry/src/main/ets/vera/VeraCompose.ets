@@ -2728,10 +2728,14 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     if (answerOf(answers, 'steps.' + v.id, ['more'], comp.answers, MORE_STEPS_ABOVE).length > 0) { picked = '' }
     if (picked.length > 0) {
       let parts = picked.split(':')
-      binding.formula = parts[0]
-      binding.a = parts[1]
-      binding.b = parts[2]
-      binding.scale = timeScale(comp.sketch, i, binding, v.format)
+      // The selector saw the original measure; a formula reading the resolved choice may no longer fit.
+      if (resolvedChoice === undefined || (parts[1] !== resolvedChoice.id && parts[2] !== resolvedChoice.id) ||
+          expressionsFor(comp.sketch, i).has(picked)) {
+        binding.formula = parts[0]
+        binding.a = parts[1]
+        binding.b = parts[2]
+        binding.scale = timeScale(comp.sketch, i, binding, v.format)
+      }
     }
     let formula = FORMULAS.find((f: Formula): boolean => f.id === binding.formula)
     let why = ''

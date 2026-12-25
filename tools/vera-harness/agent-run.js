@@ -598,11 +598,11 @@ async function jevDoes(change, body, dir) {
 }
 
 /**
- * One change made both ways, every call recorded in refine/<at>/asks.jsonl. `history` is what the screen was made for
- * with the refinements before this one, as the app keeps it (GeneratePage.ets: "Refinement:" between them). Returns the
- * outcome and the program (and composition) a later change in the chain starts from, or null when neither way made it.
+ * One change made both ways. `history` is what the screen was made for with the refinements before this one,
+ * as the app keeps it (GeneratePage.ets: "Refinement:" between them). Returns the trace, outcome and the program
+ * (and composition) a later change in the chain starts from, or null when neither way made it.
  */
-async function refineOne(dir, label, at, history, source, record, item, depth) {
+async function refineOne(dir, at, history, source, record, item, depth) {
   const {change, impossible} = item
   const log = {asks: [], seq: 0}
   const outcome = {at, depth, change, impossible}
@@ -645,8 +645,7 @@ async function refineOne(dir, label, at, history, source, record, item, depth) {
       log.asks.push({kind: 'rewrite', seq: log.seq++, change, depth, ...outcome.rewrite, written, source: rewritten, base: source})
     } catch (e) { outcome.rewrite = {error: e.message} }
   }
-  writeAsks(path.join(dir, 'refine', at), log.asks, {label, prompt: history, change})
-  return {outcome, next}
+  return {outcome, next, asks: log.asks}
 }
 
 // Resolve symlinks before collapsing '..', even for an output that does not exist yet.
@@ -705,12 +704,12 @@ function archivedSlots(refine, index) {
   const text = unlessMissing(() => fs.readFileSync(index, 'utf8'))
   if (text === undefined) {
     if (unlessMissing(() => fs.lstatSync(index))) throw new SyntaxError('Missing outcome index target')
-    return (unlessMissing(() => fs.readdirSync(refine)) ?? []).filter(at => slotName.test(at)).sort()
+    return (unlessMissing(() => fs.readdirSync(refine)) ?? []).filter(at => slotName.test(at)).sort().map(at => [at])
   }
   // An index, even an empty one, is authoritative. Older indices used the row position as the slot.
   const rows = JSON.parse(text)
   if (!Array.isArray(rows)) throw new SyntaxError('Expected an array of outcomes')
-  const slots = new Set()
+  const slots = new Map()
   for (const [i, row] of rows.entries()) {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new SyntaxError('Invalid outcome at row ' + i)
     if (row.stage === 'proposal') continue
@@ -718,11 +717,14 @@ function archivedSlots(refine, index) {
     if ((typeof at !== 'string' && typeof at !== 'number') || !slotName.test(String(at))) {
       throw new SyntaxError('Invalid slot at row ' + i)
     }
+    if ((row.stage === 'pending' || row.batch !== undefined) && (typeof row.batch !== 'string' || !row.batch)) {
+      throw new SyntaxError('Missing or invalid batch at row ' + i)
+    }
     const slot = String(at)
     if (slots.has(slot)) throw new SyntaxError('Duplicate slot ' + slot + ' at row ' + i)
-    slots.add(slot)
+    slots.set(slot, row.batch)
   }
-  return [...slots].sort()
+  return [...slots].sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1)
 }
 
 function readRewrites(label, protect) {
@@ -741,18 +743,24 @@ function readRewrites(label, protect) {
   for (const file of [source, built, path.join(source, 'selector-events.jsonl'), refine, index, path.join(refine, 'changes.json')]) track(file)
   const rewrites = []
   let original
-  for (const at of input(index, () => archivedSlots(refine, index)) ?? []) {
+  for (const [at, batch] of input(index, () => archivedSlots(refine, index)) ?? []) {
     const slot = path.join(refine, at)
     const file = path.join(slot, 'asks.jsonl')
     // Register the remaining inputs even if this label was already found unreadable.
     track(slot)
     track(file)
     if (problem) continue
-    const events = input(file, () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => {
-      const event = JSON.parse(line)
-      if (!event || typeof event.kind !== 'string') throw new SyntaxError('Expected a journal event with a kind')
-      return event
-    }))
+    const events = input(file, () => {
+      const current = []
+      for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        if (!line) continue
+        const event = JSON.parse(line)
+        if (!event || typeof event.kind !== 'string') throw new SyntaxError('Expected a journal event with a kind')
+        if (batch !== undefined && event.batch !== batch) return
+        current.push(event)
+      }
+      return current
+    })
     if (!events) continue
     const program = events.find(e => e.kind === 'edit' && e.route === 'program')
     if (!program || program.impossible || (program.ok && program.does) || program.cannot) continue
@@ -834,40 +842,43 @@ async function rewritesOf({dir, label, rewrites, selectorFile}) {
 /** Each proposed change made both ways; each one made is followed by --chain more, each on the program before it. */
 async function refineAll(dir, label, prompt, source, record) {
   const refineDir = path.join(dir, 'refine')
+  const batch = require('node:crypto').randomUUID()
   const lines = []
   const publish = () => replaceFile(path.join(refineDir, 'outcomes.json'), JSON.stringify(lines, null, 1))
   const suggest = async (history, base, n, m, at, depth) => {
     // A failed suggestion ends only this chain, not the other changes of the same screen.
     try { return await inRequest(null, () => proposeChanges(history, base, n, m)) } catch (e) {
       lines.push({at, depth, stage: 'proposal', error: e.message})
+      publish()
       console.log(label.padEnd(24), 'refine   proposal failed:', e.message)
       return null
     }
   }
-  const items = (await suggest(prompt, source, refineCount, impossibleCount, null, 0)) ?? []
   fs.mkdirSync(refineDir, {recursive: true})
+  // Start with no slots even if the proposal fails, returns no changes, or is interrupted.
+  publish()
+  const items = (await suggest(prompt, source, refineCount, impossibleCount, null, 0)) ?? []
   replaceFile(path.join(refineDir, 'changes.json'), JSON.stringify(items, null, 1))
-  if (!items.length) publish()
   for (let k = 0; k < items.length; k++) {
     let history = prompt
     let state = {source, record}
     let item = items[k]
     let at = String(k)
     for (let depth = 0; depth <= chainDepth && item; depth++) {
-      const {outcome, next} = await refineOne(dir, label, at, history, state.source, state.record, item, depth)
-      lines.push(outcome)
-      // The completed journal must be visible to replay before another request starts.
+      // Announce the slot first. Once its journal is renamed into place, replay can read it
+      // by batch even if the outcome below is never published.
+      lines.push({at, batch, stage: 'pending'})
+      publish()
+      const {outcome, next, asks} = await refineOne(dir, at, history, state.source, state.record, item, depth)
+      writeAsks(path.join(refineDir, at), asks, {label, prompt: history, change: item.change, batch})
+      outcome.batch = batch
+      lines[lines.length - 1] = outcome
       publish()
       if (!next || depth === chainDepth) break
       history = history + '\n\nRefinement:\n' + item.change
       state = next
       at = at + '.' + (depth + 1)
-      const following = await suggest(history, state.source, 1, 0, at, depth + 1)
-      if (following === null) {
-        publish()
-        break
-      }
-      item = following[0]
+      item = (await suggest(history, state.source, 1, 0, at, depth + 1))?.[0]
     }
   }
   const made = key => lines.filter(l => !l.impossible && l[key] && l[key].ok && l[key].does !== false).length
