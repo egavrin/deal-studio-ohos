@@ -28,8 +28,8 @@ export const DEV_PARAMETER_NAMES: string[] = [
   'jevProxy', 'proofSource', 'veraSurface', 'veraRefineEdit',
   'probeTarget', 'probeParams', 'probeMode', 'probeSdkTarget', 'probeSdkParams',
   'probeSdkSearch', 'veraBenchmark', 'veraVmSafetyBenchmark', 'veraSdkEval',
-  'veraCompose', 'veraComposePlan', 'veraCustom', 'veraAlign', 'veraWhole',
-  'veraTemplateSelect', 'worldFloorGain', 'stageTrace', 'localModel', 'codewriterBenchmarks'
+  'veraCompose', 'veraComposePlan', 'veraCustom', 'veraWhole',
+  'veraTemplateSelect', 'worldFloorGain', 'stageTrace', 'localModel', 'codewriterBenchmarks', 'recordBench'
 ]
 
 function textParam(params: Record<string, Object>, key: string): string {

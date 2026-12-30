@@ -18,7 +18,7 @@ import { checkWidgetProgramOffMain } from './WidgetCheckTask'
 // TODO(dslynko): reconsider `AgentHost`
 export function appAgentHost(status: (text: string) => void, preview: (vbc2: string) => void,
     cancelled: () => boolean = (): boolean => false, language: string = '', surfaceGuide: string = '',
-    cancellation: OperationCancellation | undefined, gateway: ModelGateway): AgentHost {
+    cancellation: OperationCancellation | undefined, gateway: ModelGateway, typeSafeSelectorOnly: boolean = false): AgentHost {
   let host = new AgentHost()
   /** The route's own status line, put back after a search has waited for its model. */
   let shown = ''
@@ -54,6 +54,9 @@ export function appAgentHost(status: (text: string) => void, preview: (vbc2: str
   host.askJev = async (body: string): Promise<string> => {
     checkAgent(host)
     try {
+      // A TypeSafe-only run must not switch selector backends if settings change during generation.
+      if (typeSafeSelectorOnly &&
+        (!settings.hasSelectorKey() || settings.useLocalSelector() || settings.useJevProxy())) { return '' }
       return await askSelector(body, settings.getSelectorKey(), operation, gateway)
     } finally {
       checkAgent(host)

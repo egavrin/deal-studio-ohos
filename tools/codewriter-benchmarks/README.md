@@ -25,9 +25,38 @@ Replay supplies frozen responses, rejects missing or unused decisions before cod
 and reconstructs the production continuation. Later response-induced dependencies
 remain ordinary workflow calls.
 
-The 30 prompts in `requests.json` were recaptured through production preparation.
-The saved decisions form a new baseline. Compare writers using the same suite.
-Each request has a case ID and one production operation input.
+The checked-in suite contains offline regression fixtures for production preparation
+with the D123 needs prompt. It reuses the archived planner replies and the selector
+replies for unchanged requests. It is not a D123 provider capture or a measure of D123
+planner quality. Compare writers using the same suite.
+
+The original December 30, 2026 capture is in commit
+`5fb7bbc35731ed539877e8bb042c23a5766296e9` at `tools/codewriter-benchmarks/suite/`.
+The original `manifest.json` has SHA-256
+`0e61b7c522121402c8c51db024b3b9bfd7262442623ea8af647d7116f7cfc107`
+and lists the original SHA-256 of every checkpoint. Its workflow lock identity is
+`fe1302042a5fb64f0b9a63f5dbd6d013b50857348f7c1d8a33295ed6efb8a069`.
+
+All 30 original checkpoints passed strict replay on the parent source. An offline
+adapter then supplied those same replies to current production preparation. It checked
+request order and bodies against the parent replay, and checked the fingerprints against
+the original checkpoints after substituting the original system prompt for D123 in the
+comparison only. The D123 prompt changed 31 of 38 planner fingerprints. The other seven
+planner fingerprints, 47 selector fingerprints and 28 lookup fingerprints stayed the
+same. No checkpoint bytes outside those 31 keys changed in `ae141eb446fa0ec96760ad3fa8e82c9cb3841347`.
+
+The review fixes changed six of those fixtures. `hf-05-descriptive`,
+`el-02-descriptive` and `si-01-terse` no longer ask the selector to verify a shell
+that implements none of the requested behavior. Their other requests are unchanged.
+In `hf-02-descriptive`, `pf-06-descriptive` and `tp-02-descriptive`, only the
+`addEntry` return in the selector's program changed: it now keeps the date, time or
+toggle draft. The selector still asks about a chart, envelope balances or the sorted
+itinerary, respectively. Those features are not in the supplied programs, so these
+three requests have explicit offline `no` answers without provider metadata. The
+remaining 24 checkpoints are byte-for-byte unchanged. No live preparation services
+were called. The suite lock records the sources and settings used for this replay.
+
+Each request in `requests.json` has a case ID and one production operation input.
 
 ```json
 [
@@ -42,8 +71,8 @@ Replay checks request fingerprints, including planner instructions and selector
 criteria. Changed preparation calls can require recapture. A failed build can
 still trigger whole-screen fallback and fresh lookups after resumption.
 
-The capture lock records where the saved decisions came from. A new run can use
-changed code. Its separate execution lock records the current files and settings
+The suite lock records the sources and settings used to produce the checkpoints.
+For the archived replies, see the original capture above. A new run can use changed code. Its separate execution lock records the current files and settings
 so workers can detect changes between cases. ETS hashes follow the harness loader
 (including `VERA_SOURCE_ROOT`), while resources follow `VERA_REPO_ROOT`. File names
 stay relative so identical copies have the same identity. Device builds require

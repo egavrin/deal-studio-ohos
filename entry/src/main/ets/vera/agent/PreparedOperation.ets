@@ -9,13 +9,12 @@ import { writeWidget } from './AgentWidget'
 import { settleProgram } from './AgentRepair'
 import { copyPrepared } from '../PreparedData'
 import { composeEnabled, composePlanEnabled, customSectionsEnabled } from '../VeraCompose'
-import { alignIsEnabled, alignIsWide } from './AgentAlign'
 import { surfaceRouteEnabled } from './AgentSurface'
 import { templateSelectEnabled } from '../VeraTemplateSelectFlag'
 
 export function operationControls(): string {
   return [composeEnabled(), composePlanEnabled(), customSectionsEnabled(), wholeScreenEnabled(),
-    alignIsEnabled(), alignIsWide(), surfaceRouteEnabled(), templateSelectEnabled()].join(',')
+    surfaceRouteEnabled(), templateSelectEnabled()].join(',')
 }
 
 export class OperationInput {

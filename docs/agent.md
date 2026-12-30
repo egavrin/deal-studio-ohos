@@ -6,11 +6,43 @@ reason, on the Generate screen and in the chat alike. A change to an existing pr
 
 For a plan with several screens, the route now branches **before the flat Sketch and part selection**: one shared-module contribution implements the full app, with named views over one `AppState`. It does not run this screen pipeline once per screen. Single-screen requests keep the existing path. See [multi-view generation](multiscreen-agent.md) for the shared Generate/Chat path, validation and limitations.
 
-The idea: planning and building each have a fast path, where Jev picks something ready, and a slow path, where the model writes it. A simple
-request is built from Jev's picks alone; the more a request asks that nothing ready does, the more of it the model writes, down to the whole
-screen. **The composer's parts and the catalogue's sections are chosen together**, by the same Jev call, so there is no second planner: a
-separate pick of sections and a layout from the request alone (`VeraTemplatePipeline.ets`, "the blocks", since deleted) used to follow the agent, and was
-removed from the route because it never served -- none of the 121 prompts of the table below, none of 22 more on the merged choice.
+## Current single screen route
+
+Normal generation uses the unified layout selection described in the [record benchmark](record-benchmark.md).
+Generate and Chat use the same compact needs planner (`vera/NeedsPlan.ets`). It gives the main controls priority
+and keeps the controls, state and results of a live interaction in one need.
+The planner produces `NeedsPlan`.
+`VeraCompose.buildComposeRequest` asks about compatible capabilities together with fields, formulas and effects.
+`RecordLayout.ets` and `RecordSummary.ets` work on the original entries. `FunctionalLayouts.ets` adapts specialized
+renderers for time, independent content and phone actions. `VeraAgent` checks prose claims and open requirements
+together against the assembled program. It sends work it cannot verify to the writer.
+
+Version `d3b2b9f` contains the historical B and C comparison routes. Current builds use one route.
+Saved apps still run from source and bytecode. If their metadata names a retired kind, edits use source refinement.
+The [fixed plan results](../tools/vera-bench/records-paired/unified.md) distinguish selection from working behavior.
+
+## Reading the Metrics tab
+
+The Metrics tab keeps the timing chart and detailed cards for the latest request. The build summary shows
+what Vera reused, what it changed or wrote, and why it used another route when a reason is available.
+Each request has its own result, elapsed time, cost estimate and model counts. Request history covers this
+editing session, including failed, cancelled and replaced requests. Selecting an older request shows its
+summary without undoing the app. Starting a new app clears the list.
+
+The result describes the program Vera served. An assembled program uses existing parts. A hybrid program
+also contains code the model wrote or repaired. A written program came from a whole program request.
+A structural edit changes the saved layout. A section edit, source edit or rewrite uses the code writer.
+An edit that leaves the previous preview on screen can still be a failed request.
+
+In `vera/run-log.jsonl`, records with `metricsVersion: 2` include `breakdown.route`, `breakdown.groups`
+and the reason for a fallback when known. `modelCalls` counts model requests, including selector requests.
+`writerCalls` counts only requests for code, including repairs. In version 2, `elapsedMs` excludes
+recorded time waiting for a planner answer. Older records can use different definitions for both fields.
+Compare records within the same metrics version.
+
+Unknown prices are not zero. Amounts are model API estimates, not invoices. Some stages overlap and some
+work has no timer. Use elapsed time rather than adding the stage durations. Feature names come from the
+saved layout, not a second model call or a test of the program's behavior.
 
 ## Games, toys, simulations, drawings: the surface route
 
@@ -182,9 +214,8 @@ change, with the game guide (a surface that fills the screen) or the scene guide
 section's `__PASSTHROUGH__` is written out and that a new setting the scene settles from is copied in when it starts); the
 model answers with SEARCH/REPLACE edits (a whole program only when most of it changes). The result is played as a new one
 is -- fingers, and for a scene each button pressed -- and repaired by edits against that, at most twice; then asked once
-more with thinking on. A change that does not pass leaves the program on the screen as it was and says why. A structural
-edit of a composed screen (add, remove, move a block) is still tried first; one it hands on comes here. The change is
-traced (`surface-edit`).
+more with thinking on. A change that does not pass leaves the program on the screen as it was and says why.
+The change is traced (`surface-edit`).
 
 Measured (deepseek-flash, host, 2026-10-30, one run each):
 
@@ -201,7 +232,6 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
 |---|---|---|
 | **plan of needs** | what DeepSeek (no thinking) writes: a JSON object of inputs, constants and a list of *needs*, each of a type that says what the person sees -- `figure` (with its formula over neutral names, `entries.total`, `clock.remaining`; `shown: false` when it only feeds another), `countdown`, `stopwatch`, `entries`, `content` (written for the request), `action` (what the phone does, with its trigger) -- and at most two questions. It is told nothing of the parts or the catalogue. Content and action needs quote the request's own words; one whose quote is not in the request is not built | `NeedsPlan.ets` (`NEEDS_PROMPT`, `parseNeedsPlan`) |
 | **sketch** | the plan as the composer reads it, which `sketchFrom` makes from the plan of needs: inputs, constants, values, a countdown or stopwatch, a list, events, *ready* needs (content a section does whole), other items. The composer's internal model; nobody writes it any more | `VeraCompose.ets` (`Sketch`, `parseSketch`) |
-| **Jev's choice of a section or a part** | one Jev call, before the composer's own, with one question per need that a part and a section of the catalogue can both do (a countdown, entries the person keeps, content written for the request); the options are cut by the plan's own facts first | `NeedsChoose.ets` (`buildChooseRequest`) |
 | **Jev's choices** | one Jev call over the sketch: a formula for each value, a widget for each input, an effect and a moment for each event, a catalogue section for each ready need, what is covered or left out | `buildComposeRequest`, `readComposition` |
 | **block** | one piece of a program in the one format (`FragmentSpec`): state fields, handlers, a view, and tokens for content, ports and holes. The catalogue's **sections** (checklist, itinerary, timeline, charts, timer, reminders, ...) and the composer's **parts** (inputs, figures, clock, list, effects) are both blocks | `VeraTemplates.ets`, `compositionParts` |
 | **ScreenPlan** | the one plan format both paths give: the screen's *state* (named values), its *slots* (each thing it does, with what it reads and writes, and whether it is a phone action) and the *components* that fill them. A slot is *open* until something fills it; a plan with an open slot is not served | `ScreenPlan.ets` |
@@ -225,38 +255,8 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
    - an event no effect does as asked, the person's own records, a figure nothing works out, an item of "other",
      a ready need with no section: a slot for the written section;
    - an input nothing uses is left out, with a note.
-2b. **Part or section, one question per need** (`buildChooseRequest`, `NeedsChoose.ets`; one Jev call, which also asks which section
-   each *content* need is, whose data it is, and whether it needs a search). Where a part and a section can both do a need, the
-   question puts them side by side (`clock.part`: the part or `timer`; `list.part`: the part, `record_log` or `reminders`). What a
-   section cannot stand in for is not offered, from the plan's own facts: `timer` only for a countdown of one fixed time with nothing at its
-   end and no figure reading the time left (`timerMayTakeCountdown`); nothing that keeps entries when something happens as an entry is
-   added or tapped, and only `record_log` when a figure reads the entries (`listSectionsFor`). A stopwatch is always the part. The
-   answers go to the composer under the keys it reads, and its own call does not ask them again. A confident pick (the bar of any
-   ready pick) takes the part's place -- the part is gone from the program, the section has a slot of its own (`section.<kind>`)
-   and is read against the need by the claims check (`chooseSections`, `canReplaceClock`, `canReplaceList`, `replaceList` in
-   `VeraCompose.ets`, which carry the pick out and still refuse it when a countdown's length is set by the person, a value reads the
-   time left or the entries, or an event is at the countdown's end or on an entry). Without an answer from Jev the parts stay. A section
-   is never added beside the part that does the same: Align's pool leaves out `timer` beside a countdown or a stopwatch and the
-   entry-keeping sections beside a list that is wired to something (`alignKindsFor`). Host checks `needs-choose-check.js`, `merge-check.js`.
-3a. **Align** (on by default, `--ps veraAlign 0` turns it off; `AgentAlign.ets`). What the choices leave for the model to write -- a ready
-   need no section was chosen for, an event no effect does, an item of "other" -- is offered to the catalogue once more:
-   one Jev question per such need, whose answers are a ready-made section (the plan's ready kinds, `reminders`,
-   `calendar_event`) or none. A section at 0.5 or more is added once, whatever number of needs it does, and takes those
-   needs out of what is written; what Jev finds none for is still written. The person's own records and the figures
-   worked out by a written formula are never offered, and a section the screen already has does not stand in for a need.
-   When nothing is left to write, the inputs the composer kept only for the written section are dropped. Measured so far:
-   8 prompts live, one changed (`set an alarm for my medication every day` is a `reminders` section instead of a notice)
-   and none given a section wrongly; not yet run on the 121 prompts or on a phone.
-   The default pool (`--ps veraAlign 1` gives the plain one: ready kinds, `reminders`, `calendar_event`) offers every section that stands alone, not only the plan's ready kinds (timer, note, rating,
-   record_log and progress_goal as well), bar `actions`, `metrics` and `filter_box`. What is still left is then
-   asked once more among the **readers** (`list_summary`, `number_strip`, ...) a section on the screen can feed: every port the
-   reader reads must be published, by name and type, by a section chosen already (`readerKinds`). Host-checked (`align-agent-check.js`) and run on
-   the phone on five short prompts: no section was chosen wrongly (`reminders@0.97` for a daily water reminder, `none` for a workout timer
-   with notes), the readers' question was never reached (a checklist's "how many are done" is dropped before Align sees it).
-   The composer's parts publish ports too (`compositionParts`): the inputs a person sets, the list's `entries` and `count`,
-   and, only when a section on the screen reads a port, each value as a function `port_<id>(state)`. A section that reads
-   a name a part publishes is bound to it by name; naming is the plan's, so this meets rarely until the plan's values
-   are matched to a reader's ports by a question of their own (not built).
+   The composer keeps the planned field names and types. It offers compatible list operations together with
+   the other choices. Specialized renderers still supply independent content, timers, live figures and actions.
 
 4. **Fill.** The catalogue sections' content is written (from a web search when it must be real) and their holes
    filled, by the one fill both the agent and the blocks use (`SectionFill.ets`): a trend chart is always grounded in a
@@ -264,12 +264,8 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
    of the real world is a `live` need of the plan: Jev says yes or no to each (`live.N`), and the yeses are one
    `live_figure` section whose call the host writes from a source it finds now; the plan's formulas read its figures
    through its ports (`docs/live-sources.md`).
-4b. **Slots and claims.** What each chosen section offers (a button for each item, a calendar, a style) is read from the
-   request by one Jev call (`buildSlotRequest`); without it the catalogue's defaults leave out what the request asks for.
-   What the composer left out because a section is said to do it (`comp.claimed`) is then read against the assembled
-   screen (`agent/AgentClaims.ets`); a claim the screen does not meet goes back to the plan as a slot to write, and the
-   hole that follows writes it or reports it. The plan's own questions to the person are part of every "did the request
-   ask for this" question to Jev (inputs, figures, fields and items of "other" alike).
+   **Claims.** The agent checks claimed and outstanding prose needs together against the assembled screen.
+   Missing or negative answers leave the work with the writer. It never uses a second catalogue search.
 5. **Section hole.** One section is written for the open slots (`writeHole`, `writeSection`):
    - for every need the app's own lookups run first (in parallel; the plan's `phone` flag no longer decides whether to look) (`find_sdk_function`, then
      `find_intent_function`, both by embeddings; `lookupText` in `agent/AgentHost.ets` fits whole records of each), and the section may call only targets they returned -- every `sdk.call` target is
@@ -287,10 +283,25 @@ Host check: `tools/vera-harness/surface-edit-check.js` (mocked model).
    program served goes through it, whoever assembled it: the agent, the blocks, a written section or the whole screen.
    **Record.** A served screen that rebuilds exactly from its plan gets a record (`VeraComposition.ets`, `AgentResult.record`):
    the plan's components in order, the catalogue's blocks with their values and hole bodies, everything else (the composer's
-   parts, a written section, a notice) as it is. A request to add a section, take one away, swap or move one is then
-   answered without the model (`tryStructuralEdit`); it may point at the catalogue's blocks and the written section or
-   notice, never at a part (the parts hold each other's state). No record when the repair edited the program, and none is
-   kept that does not rebuild the served one. A chat widget is not edited this way.
+   parts, a written section, a notice) as it is. Version 3 also stores the resolved plan for eligible record lists.
+   No record is kept when a repair changed the generated program. A chat widget is not edited this way.
+
+   **Changing a list.** For example, a person who has logged workouts can ask for total minutes by activity.
+   `LayoutEditChoices.ets` offers sums for pairs of text and numeric fields. One cloud TypeSafe request asks which
+   change to make and whether that choice covers the whole request. Neither question sees the saved rows. Both
+   answers must agree and meet the confidence threshold. The host chooses the operands from the offered pair.
+   It does not interpret the reply as code. A new field needs a quoted label. No choice deletes a data field.
+
+   `LayoutEdit.ets` first checks that the saved parts still match the plan and the current source. It rebuilds the
+   parts that share state, leaves written sections alone, saves and reloads the candidate record in memory, compiles
+   the program and runs it. `LayoutState.ets` checks the existing rows, drafts and pending undo and runs the new
+   view with the migrated data. If migration fails, the edit stops. Unsupported edits and old records without a
+   plan go to ordinary source refinement instead. This replaces the old add, remove, replace and move selector.
+
+   Generate loads saved data even when a retired kind prevents reconstruction. It checks the types of stored
+   fields before accepting a source edit. Save captures the current preview and commits its state before
+   publishing the new version. Replacing a request never installs the earlier program while the change is
+   pending. If data has changed since that request, send a new change instead of replacing it.
 7. **Whole screen**, when the agent did not build it: the sketch as one hole, with the same lookups and checks.
 8. **Not built**, with what the agent said.
 
@@ -309,9 +320,9 @@ said, and each lookup is made once. A refusal of several needs together is not r
   what it does instead (`phoneRule`, `AgentCustom.ets`).
 - The time the person takes to answer a question of the plan is measured apart (`Asked.waitedMs`) and said apart ("Composed in
   5.6 s (and 6.6 s waiting for your answer)"): it is theirs, not the app's.
-- The Metrics tab shows this run only: where the time went stage by stage (`RunStages.ets`), the model calls with their tokens,
-  speed and cost, the lookups the app's own tools made (`ToolLog.ets`) and which of Jev, Exa and DeepSeek answered
-  (`ServiceHealth.ets`). Nothing is kept for the next session.
+- The detailed Metrics cards show the latest request: stage timings (`RunStages.ets`), model tokens, speed and cost,
+  tool lookups (`ToolLog.ets`) and which of Jev, Exa and DeepSeek answered (`ServiceHealth.ets`). The session history
+  is separate from the run log on disk.
 
 ## Results
 
@@ -383,14 +394,14 @@ model's plan in the host checks (`tools/vera-harness/needs-lib.js`: `needsOf`, `
 ## Switches and tools
 
 - `--ps veraCustom 0` turns written sections off;
-  `--ps veraWhole 0` the whole-screen hole; `--ps veraAlign 0` turns off the offer of what would be written to the catalogue first (`1` for the plain pool).
+  `--ps veraWhole 0` turns off the whole screen fallback.
 - Host checks run under node with `VERA_TYPESCRIPT_PATH` naming a `typescript` package (the kit's is under
   `~/agent-kit-sdk/command_line_tools/ohpm/node_modules/typescript`).
 - `tools/vera-harness/agent-run.js [-r] [-w]` runs the agent (or the whole route: the agent, then the whole screen) live on the host: DeepSeek
   (`$ARKESTR_API_KEY`), Jev (`$TYPESAFE_API_KEY`), Exa (`$EXA_API_KEY`, optional).
 - Every written hole is recorded: a `hole` event in the app's trace, `holes.jsonl` beside each host run.
   `tools/vera-harness/hole-report.py` groups the needs that recur -- the blocks the catalogue lacks.
-- Host checks: `tools/vera-harness/{agent,plan,parts,compose,route,pipeline,section-fill,align,align-agent,needs-plan,needs-choose,merge,length-feeders}-check.js`;
+  Host checks include `unified-route-check.js`, `layout-edit-check.js` and `layout-state-check.js`.
   fixtures in `tools/vera-harness/compose/` (recorded sketches, read as plans of needs through `needs-lib.js`) and `tools/vera-harness/needs-plans/`.
 
 ## Known limits

@@ -1,7 +1,5 @@
 /**
- * Composition of a screen from sections: composeFragments() assembles the blocks (FragmentSpec, VeraTemplates.ets) chosen
- * for a screen into one `.vera` program for compileVeraSource, and buildSlotRequest()/readSlotValues() ask Jev what each
- * chosen block is to show. Who chooses the blocks is the agent's business (agent/VeraAgent.ets, VeraCompose.ets).
+ * composeFragments assembles the selected renderers and written sections into one Vera program.
  *
  * Why a composer instead of a plain substitute(): a fragment is not a whole program,
  * it is one piece (state fields, an init() contribution, handler function(s), one view() block)
@@ -10,7 +8,7 @@
  *
  * - Every fragment's state field and function names contain the literal substring "IDX",
  *   replaced here with the fragment's 1-based slot number, so two instances of the same kind
- *   (e.g. two `metrics` sections) never collide.
+ *   (e.g. two `note` sections) never collide.
  * - Vera has no object-spread, so every fragment's update function must return the *entire*
  *   AppState literally. A fragment's `functions` text therefore carries one `__PASSTHROUGH__`
  *   token, filled in here with `, otherField: state.otherField` for every *other* chosen
@@ -24,116 +22,14 @@
  * sweep (tools/..., see conversation history) before this file was written, not assumed.
  */
 
-import { FragmentSpec, SlotSpec, fragments, bannerSectionView } from './VeraTemplates'
+import { FragmentSpec, fragments, bannerSectionView } from './VeraTemplates'
 
-const MODEL: string = 'jev-latest'
-
-/** Per-slot cosmetic bar. */
-const SLOT_PICK_ABOVE: number = 0.25
-
-function criteriaRecord(criteria: Map<string, string>): Record<string, Object> {
-  let out: Record<string, Object> = {}
-  criteria.forEach((text: string, key: string) => { out[key] = text })
-  return out
-}
-
-/** "__LIST_STYLE_IDX__" -> "list_style"; the request/response key suffix for a per-slot cosmetic SlotSpec. */
-function slotKey(token: string): string {
-  let trimmed = token
-  if (trimmed.startsWith('__')) { trimmed = trimmed.substring(2) }
-  if (trimmed.endsWith('__')) { trimmed = trimmed.substring(0, trimmed.length - 2) }
-  trimmed = trimmed.split('_IDX').join('')
-  return trimmed.toLowerCase()
-}
-
-/**
- * The slot questions alone, for sections already chosen: what each one is to show or offer (a button for each item, a
- * calendar, a style), read against the request. Whoever chose the sections without this call (the agent's composer) gets
- * the catalogue's defaults, which leave out everything optional the request asks for.
- */
-export function buildSlotRequest(prompt: string, kinds: string[]): string {
-  let specs = fragments()
-  let questions: Record<string, Object> = {}
-  for (let i = 0; i < kinds.length; i++) {
-    let spec = findFragment(specs, kinds[i])
-    if (spec === null) { continue }
-    for (let slot of spec.slots) {
-      let slotQuestion: Record<string, Object> = {}
-      slotQuestion['type'] = slot.kind
-      slotQuestion['instructions'] = slot.instructions
-      slotQuestion['criteria'] = criteriaRecord(slot.criteria)
-      questions['section' + (i + 1).toString() + '.' + spec.kind + '.' + slotKey(slot.token)] = slotQuestion
-    }
-  }
-  let body: Record<string, Object> = {}
-  body['model'] = MODEL
-  body['state'] = prompt
-  body['questions'] = questions
-  return JSON.stringify(body)
-}
-
-/** Each chosen section's slot values (token to value, `kinds` order) from the answer to buildSlotRequest; defaults when unreadable. */
-export function readSlotValues(body: string, kinds: string[]): Map<string, string>[] {
-  let specs = fragments()
-  let answers: Record<string, Object> = {}
-  try {
-    let parsed = JSON.parse(body) as Record<string, Object>
-    let raw = parsed['answers']
-    if (raw !== null && raw !== undefined) { answers = raw as Record<string, Object> }
-  } catch (_e) {
-    answers = {}
-  }
-  let out: Map<string, string>[] = []
-  for (let i = 0; i < kinds.length; i++) {
-    let values: Map<string, string> = new Map<string, string>()
-    let spec = findFragment(specs, kinds[i])
-    if (spec !== null) {
-      for (let slot of spec.slots) { values.set(slot.token, readSlotValue(answers, i + 1, kinds[i], slot)) }
-    }
-    out.push(values)
-  }
-  return out
-}
 
 function findFragment(specs: FragmentSpec[], kind: string): FragmentSpec | null {
   for (let spec of specs) { if (spec.kind === kind) { return spec } }
   return null
 }
 
-export function readChoiceValue(answers: Record<string, Object>, key: string, allowed: string[], above: number, fallback: string): string {
-  let raw = answers[key]
-  if (raw === null || raw === undefined) { return fallback }
-  let answer = raw as Record<string, Object>
-  let choice = answer['choice']
-  if (choice === null || choice === undefined || typeof choice !== 'string') { return fallback }
-  let picked = choice as string
-  if (allowed.indexOf(picked) < 0) { return fallback }
-  let confidence = answer['confidence']
-  let sure = confidence !== null && confidence !== undefined && typeof confidence === 'number' ? confidence as number : 1
-  if (sure < above) { return fallback }
-  return picked
-}
-
-function readSlotValue(answers: Record<string, Object>, slotIndex: number, kind: string, slot: SlotSpec): string {
-  let key = 'section' + slotIndex.toString() + '.' + kind + '.' + slotKey(slot.token)
-  let fallback = slot.values[0]
-  let raw = answers[key]
-  if (raw === null || raw === undefined) { return fallback }
-  let answer = raw as Record<string, Object>
-  if (slot.kind === 'noul') {
-    let value = answer['noul']
-    if (value === null || value === undefined || typeof value !== 'number') { return fallback }
-    return (value as number) > (slot.above >= 0 ? slot.above : SLOT_PICK_ABOVE) ? slot.values[1] : slot.values[0]
-  }
-  let choice = answer['choice']
-  if (choice === null || choice === undefined || typeof choice !== 'string') { return fallback }
-  let picked = choice as string
-  if (slot.values.indexOf(picked) < 0) { return fallback }
-  let confidence = answer['confidence']
-  let sure = confidence !== null && confidence !== undefined && typeof confidence === 'number' ? confidence as number : 1
-  if (sure < SLOT_PICK_ABOVE) { return fallback }
-  return picked
-}
 
 /**
  * Resolves "IDX" to a slot's instance number, then applies every one of that slot's own
@@ -330,7 +226,7 @@ export function composeProgram(chosenKinds: string[], globalValues: Map<string, 
 /** The state field that holds which pane of a widget's tabs is open. */
 const TAB_FIELD: string = 'paneTab'
 
-/** The name of a block's tab: the block's own (`tab`), else its kind in words ("record_log" is "Record log"), made different from the tabs before it. */
+/** The name of a block's tab: the block's own (`tab`), else its kind in words ("key_facts" is "Key facts"), made different from the tabs before it. */
 function paneLabel(spec: FragmentSpec, taken: string[]): string {
   let words = spec.tab.length > 0 ? spec.tab : spec.kind.split('_').join(' ')
   let label = words.substring(0, 1).toUpperCase() + words.substring(1)
@@ -339,6 +235,35 @@ function paneLabel(spec: FragmentSpec, taken: string[]): string {
   let n = 2
   while (taken.indexOf(out) >= 0) { out = label + ' ' + n.toString(); n++ }
   return out
+}
+
+/** Exclude comments and quoted examples. Keep only the styles and handler names used below. */
+function controlSource(source: string): string {
+  return source.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, (s: string): string => {
+    if (s.startsWith('//')) { return '' }
+    return /^"(primary|hero|c_\w+|onStart|onStop|onReset|onTick)"$/.test(s) ? s : '""'
+  })
+}
+
+/** Prefer a directly operated view over setup. Leave record consumers and auxiliary actions in place. */
+function directControls(spec: FragmentSpec, priority: string): boolean {
+  if (spec.kind !== 'custom' || spec.stateFields.length === 0) { return false }
+  let view = controlSource(spec.viewBlock)
+  if (/\bstate\s*\.\s*entries\b/.test(view)) { return false }
+  if (priority === 'duration') {
+    // A surface can use the configured duration but drive itself through frame and pointer events.
+    // If it uses the built-in clock's state or handlers, keep Start first. Inspect before passthrough.
+    if (!/\bui\.Surface\s*\([^;()]*,\s*"c_\w+"\s*,\s*"c_\w+"\s*\)/.test(view)) { return false }
+    let code = view + '\n' + controlSource(spec.functions)
+    return /\bcountdownSeconds\s*\(/.test(code) && !/\b(onStart|onStop|onReset|onTick)\b/.test(code) &&
+      !/\.\s*(running|elapsedMs|finished)\b|[{,]\s*(running|elapsedMs|finished)\s*:(?!\s*(number|boolean)\b)/.test(code)
+  }
+  if (/\bui\.Surface\s*\([^;()]*,\s*"c_\w+"\s*\)/.test(view)) { return true }
+  if (/\bui\.Ticker\s*\(/.test(view) && /\bui\.(Button|IconButton|Cell|ListItem|NumberListItem)\s*\(/.test(view)) { return true }
+  if (priority !== 'direct') { return false }
+  if (/\bui\.Path\s*\([^;()]*,\s*"c_\w+"\s*,/.test(view)) { return true }
+  if (/\bui\.(TextField|NumberField|DateField|TimeField)\s*\(/.test(view) && !/\bui\.Section\s*\(\s*"hero"/.test(view)) { return false }
+  return /\bui\.Button\s*\(\s*"primary"/.test(view)
 }
 
 export function composeFragments(specAt: (FragmentSpec | null)[], globalValues: Map<string, string>,
@@ -424,6 +349,8 @@ export function composeFragments(specAt: (FragmentSpec | null)[], globalValues: 
   let tabPanes: string[] = []
   // Blocks drawn first (FragmentSpec.viewFirst) go before the rest, in their own order; their numbers stay those of their places.
   let firstBlocks: string[] = []
+  let controls: string[] = []
+  let priority = widget ? '' : (globalValues.get('__CONTROLS_FIRST__') ?? '')
   for (let i = 0; i < specAt.length; i++) {
     let spec = specAt[i]
     if (spec === null) { continue }
@@ -441,9 +368,11 @@ export function composeFragments(specAt: (FragmentSpec | null)[], globalValues: 
       tabNames.push(paneLabel(spec, tabNames))
       tabPanes.push(name)
     }
-    if (spec.viewFirst && pane < 0) { firstBlocks.push(block) } else { viewBlocks.push(block) }
+    if (spec.viewFirst && pane < 0) { firstBlocks.push(block) }
+    else if (priority.length > 0 && directControls(spec, priority)) { controls.push(block) }
+    else { viewBlocks.push(block) }
   }
-  viewBlocks = firstBlocks.concat(viewBlocks)
+  viewBlocks = firstBlocks.concat(controls).concat(viewBlocks)
 
   let bannerShow = globalValues.get('__BANNER_SECTION__') === 'show'
   let theme = globalValues.get('__THEME__')

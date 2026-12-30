@@ -25,8 +25,11 @@
  */
 
 import { NeedsPlan } from './NeedsPlan'
+import { addFunctionalQuestions, bindFunctionalLayouts } from './FunctionalLayouts'
+import { RecordLayout, RecordOptions, addCapabilities, readCapabilities, recordQuestions } from './RecordLayout'
+import { recordSummary, SUMMARY_ROWS } from './RecordSummary'
 import { OperationCancellation, throwIfCancelled } from './OperationCancellation'
-import { FragmentSpec, StateFieldSpec, PortSpec, VetoSpec, fragments, vetoes, LIVE_KIND, liveFigureNumber } from './VeraTemplates'
+import { FragmentSpec, StateFieldSpec, PortSpec, fragments, LIVE_KIND, liveFigureNumber } from './VeraTemplates'
 import { blockDefaults } from './VeraTemplateContent'
 import { ScreenPlan, PlanSlot, PlanComponent, StateItem, assemblePlan, FILL_PART, FILL_BLOCK, FILL_EFFECT, FILL_HOLE, FILL_OPEN,
   PLAN_FROM_SKETCH, TO_WRITE } from './ScreenPlan'
@@ -49,16 +52,6 @@ export function customSectionsEnabled(): boolean { return customEnabled }
 let planEnabled: boolean = true
 export function setComposePlanEnabled(on: boolean): void { planEnabled = on }
 export function composePlanEnabled(): boolean { return planEnabled }
-
-/**
- * Kinds of the catalogue the plan may ask for: the sections whose substance is content written for the request, which
- * the parts above cannot build. Left out are the blocks that do what a part already does (a timer, a log of entries,
- * reminders, a note, a slider, summary numbers, one calendar event, buttons), so a plan does not move a part's job
- * into a section and lose the figures worked out from it; the blocks only useful next to another (a filter box, a
- * detail view, the readers of a log); and the intent panel, whose rows are a call of their own.
- */
-export const READY_KINDS: string[] = ['checklist', 'key_facts', 'trend_chart', 'spotlight', 'search_list', 'data_table', 'timeline',
-  'bar_chart', 'itinerary', 'idea_deck']
 
 /** Something the plan cannot settle without the person: the answers, and the one the plan was drawn for. */
 export class SketchQuestion {
@@ -190,16 +183,18 @@ export class ListField {
    * figures that read the entries show it at once instead of "No reading yet". NaN when the request names none.
    */
   seed: number = NaN
+  /** A field appended by an edit must not change which original field is required. */
+  appended: boolean = false
 }
 
-/** Entries the person adds through a form of up to four fields (none: one entry per tap), each stamped with the minute it was added. */
+/** Entries the person adds through a form of up to six fields (none: one entry per tap), each stamped with the minute it was added. */
 export class SketchList {
   label: string = ''
   fields: ListField[] = []
 }
 
 const FIELD_KINDS: string[] = ['text', 'number', 'time', 'date', 'toggle']
-const MAX_FIELDS: number = 4
+const MAX_FIELDS: number = 6
 
 /** The list's first field of `kind`, or null. */
 function firstField(l: SketchList, kind: string): ListField | null {
@@ -466,8 +461,9 @@ export function parseSketch(text: string): Sketch | null {
         given.push(n)
       }
     }
+    // Reject an unrepresentable record instead of quietly building a truncated editor.
+    if (given.length > MAX_FIELDS) { return null }
     for (let rf of given) {
-      if (l.fields.length >= MAX_FIELDS) { break }
       let field = new ListField()
       field.id = usableId(str(rf, 'id', ''), taken)
       if (field.id.length === 0) { continue }
@@ -486,6 +482,7 @@ export function parseSketch(text: string): Sketch | null {
       taken.push(field.id)
       l.fields.push(field)
     }
+    if (l.fields.length !== given.length) { return null }
     sketch.list = l
     ensureLapFields(sketch)
   }
@@ -1204,6 +1201,20 @@ function operandList(sketch: Sketch, index: number): Operand[] {
     let numberField = firstField(sketch.list, 'number')
     if (numberField !== null) {
       out.push(new Operand('entryTotal', numberField.label + ' of all ' + sketch.list.label + ' added up', numberField.measure))
+      // Do not grow the ordinary arithmetic catalogue or let unrelated questions pick a new operand.
+      if (sketch.list.fields.length >= 2) {
+        let fields = sketch.list.fields.filter((f: ListField): boolean => f.kind === 'number')
+        if (fields.length === 2) {
+          let formula = index < sketch.values.length ? sketch.values[index].formula : ''
+          if (index === sketch.values.length || formula.indexOf('entry_second_total') >= 0) {
+            out.push(new Operand('entry_second_total', 'sum of ' + fields[1].label + ' across entries', fields[1].measure))
+          }
+          if (index === sketch.values.length || formula.indexOf('entry_product_total') >= 0) {
+            out.push(new Operand('entry_product_total', 'sum across entries of (' + fields[0].label + ' times ' +
+              fields[1].label + ' in the same row)', 'number'))
+          }
+        }
+      }
     }
   }
   return out
@@ -1465,14 +1476,14 @@ function hasLaps(comp: Composition): boolean {
   return isLapList(comp.sketch) && entryAnswerEvent(comp).length === 0
 }
 
-/**
- * Whether an input nothing else reads stays for the section the model writes. When a section of the catalogue took the list, its own form
- * is where entries are made: an input the sketch had beside the list only repeats it, unless a need of the section's own names it. The
- * needs "shows ..." are what the section left behind and read no input.
- */
+/** Whether an input nothing else reads stays for the section the model writes. */
 function keptForCustom(comp: Composition, input: SketchInput): boolean {
   let label = input.label.toLowerCase()
-  let named = comp.custom.some((need: string): boolean => !need.startsWith('shows ') && need.toLowerCase().indexOf(label) >= 0)
+  // A need can refer to an input by its plan id even when the displayed label shares words
+  // with a per-entry field. Ids are validated identifiers. Never match part of a longer id.
+  let reference = new RegExp('\\b' + input.id + '\\b')
+  let named = comp.custom.some((need: string): boolean => !need.startsWith('shows ') &&
+    (reference.test(need) || need.toLowerCase().indexOf(label) >= 0))
   if (named) { return true }
   // Beside a list part, an input that shares a word with one of the list's own fields ("Mood scale" and "Mood") is that field again.
   // A choice or a number is a number field again; a switch, a time or words are not.
@@ -1482,7 +1493,7 @@ function keptForCustom(comp: Composition, input: SketchInput): boolean {
       if (f.kind === 'number' && wordsOf(f.label).some((w: string): boolean => words.indexOf(w) >= 0)) { return false }
     }
   }
-  return comp.replaced.every((r: Replaced): boolean => LIST_SECTIONS.indexOf(r.kind) < 0)
+  return true
 }
 
 /** The lower-case words of three letters or more in a label. */
@@ -1680,87 +1691,6 @@ function detailQuestion(item: string): Record<string, Object> {
   return choice('In a widget for this request, what is "' + item + '"?', part)
 }
 
-/** The Jev request: one independent choice per requirement in the sketch. */
-/** The sections of the catalogue a countdown or stopwatch may be, and the part, as the options of one question; null for neither. */
-export function clockOptions(sketch: Sketch): Map<string, string> | null {
-  // The section counts down from one of a few set times; it has no stopwatch.
-  if (!sketch.hasCountdown) { return null }
-  let out: Map<string, string> = new Map<string, string>()
-  out.set(PART, 'the app builds its own countdown from the numbers on the screen: start, stop and reset, a length that follows what ' +
-    'the person sets, and phone actions at its end')
-  for (let f of fragments()) { if (CLOCK_SECTIONS.indexOf(f.kind) >= 0) { out.set(f.kind, f.criteria) } }
-  return out.size > 1 ? out : null
-}
-
-/** The sections a list the person fills in may be, and the part, as the options of one question; null when there is no list. */
-export function listOptions(sketch: Sketch): Map<string, string> | null {
-  if (sketch.list === null) { return null }
-  let out: Map<string, string> = new Map<string, string>()
-  out.set(PART, 'the app\'s own plain list: ' + describeList(sketch.list!) + '. Each entry is typed into a form of those fields and added ' +
-    'with an Add button. The only figures it gives are how many entries there are ' +
-    'and the sum of one number field; it has no total for each person or category, no chart of them and no settling up of who owes whom')
-  for (let f of fragments()) {
-    if (LIST_SECTIONS.indexOf(f.kind) < 0) { continue }
-    // The readers of the catalogue show what the log publishes: the question says so, as the part's own limits are said.
-    out.set(f.kind, f.kind === 'record_log' ? f.criteria + '. Readers of the catalogue add to it figures for each person or category ' +
-      '(totals, an average, a balance), a bar chart of them and who should pay whom' : f.criteria)
-  }
-  return out.size > 1 ? out : null
-}
-
-/** What the screen is to show besides the list, in words, for the question about the list: the plan's values and other needs. */
-export function listNeeds(sketch: Sketch): string {
-  let needs: string[] = []
-  for (let v of sketch.values) { needs.push(v.label + (v.means.length > 0 ? ' (' + v.means + ')' : '')) }
-  for (let o of sketch.other) { needs.push(o) }
-  for (let r of sketch.ready) { needs.push(r) }
-  return needs.length === 0 ? '' : ' The screen also has to show or do: ' + needs.slice(0, 8).join('; ') + '.'
-}
-
-/**
- * The questions about the plan's ready needs: which section of the catalogue does each, whose data it shows, and whether the
- * sections' content has to come from a search. Nothing when the plan has none. (The needs plan asks them first, NeedsChoose.ets.)
- */
-/**
- * Whether an item of the plan's "other" is something an itinerary already does, asked of each when the plan has content for a
- * section: whether one is chosen is decided in the same call, so the question that names the chosen section's own (within.other)
- * cannot say what an itinerary holds. Read only when the itinerary is chosen; without it the West Lake plan's "when to head back"
- * and "walking time between stops" were written again beside the itinerary, disagreeing with it ("Broken Bridge to Broken Bridge").
- */
-export function askItinerary(sketch: Sketch, questions: Record<string, Object>): void {
-  // Only where an itinerary could be the answer: a plan with content for a section and a time of day or a length of time in it.
-  // Asked of every plan with ready needs, a habit tracker's six "other" items were six questions on every call (review of #46).
-  if (sketch.ready.length === 0 || !hasTimes(sketch)) { return }
-  let spec = fragments().find((f: FragmentSpec): boolean => f.kind === 'itinerary')
-  if (spec === undefined) { return }
-  let verdict: Map<string, string> = new Map<string, string>()
-  verdict.set('yes', 'yes: an itinerary like that already does it')
-  verdict.set('no', 'no: it is something more')
-  for (let i = 0; i < sketch.other.length; i++) {
-    if (isScene(sketch.other[i])) { continue }
-    questions['itinerary.other.' + i.toString()] = choice('If the places were shown as an itinerary that already has ' + spec!.owns +
-      ', would "' + sketch.other[i] + '" be part of that itinerary?', verdict)
-  }
-  // Each time of day or length of time the plan works out: the itinerary's own (a stop's time, when the day ends, how long it
-  // takes, the minutes between stops) or not. "Time at the airport before boarding" is not, and does not leave with them (itineraryShows).
-  let own: Map<string, string> = new Map<string, string>()
-  // A total of the stops' own numbers is theirs too: "Total walking" and "Time at stops" stood above the stops as the plan's own
-  // figures (1:30:00, 4:30:00), worked out from its inputs and not from the stops shown, so free to disagree with them.
-  own.set('yes', 'yes: it is one of those, a stop of the day with its time, or a total or count of the stops, their lengths or the time between them')
-  own.set('no', 'no: it is about something else than the stops (the time at an airport, daylight, a budget)')
-  for (let v of sketch.values) {
-    if (v.format !== 'clock' && v.format !== 'minutes') { continue }
-    questions['itinerary.value.' + v.id] = choice('If the places were shown as an itinerary that already has ' + spec!.owns +
-      ', would the figure "' + v.label + '" (' + v.means + ') be one of those?', own)
-  }
-}
-
-/** Whether the plan has a time of day the person sets, or a time of day or a length of time it works out: what an itinerary is made of. */
-function hasTimes(sketch: Sketch): boolean {
-  return sketch.inputs.some((i: SketchInput): boolean => i.kind === 'time') ||
-    sketch.values.some((v: SketchValue): boolean => v.format === 'clock' || v.format === 'minutes')
-}
-
 /**
  * Whether a time-of-day figure ends the plan's list of places or steps -- a flight to catch, a closing time. Asked for each when the
  * plan has content for a section; a section that reads "deadline" shows only what fits before it.
@@ -1798,30 +1728,8 @@ export function askLive(sketch: Sketch, questions: Record<string, Object>): void
 /** Above this, Jev's yes to a live figure is taken: a yes or no is reliable well above the cosmetic bar (INCLUDE_ABOVE). */
 export const LIVE_ABOVE: number = 0.65
 
-export function askReady(sketch: Sketch, questions: Record<string, Object>): void {
-  if (sketch.ready.length === 0) { return }
-  let sections: Map<string, string> = new Map<string, string>()
-  for (let f of fragments()) { if (READY_KINDS.indexOf(f.kind) >= 0) { sections.set(f.kind, f.criteria) } }
-  sections.set('none', 'none of these: it needs something none of these sections does')
-  // A section's content is written for the request; the person's own records cannot be, however a plan words them.
-  let whose: Map<string, string> = new Map<string, string>()
-  whose.set('own', 'the person\'s own records: notes, entries, contacts, messages or files they keep, which nobody else could write')
-  whose.set('written', 'facts, places, steps, figures or suggestions that anyone could look up or write for the request')
-  for (let i = 0; i < sketch.ready.length; i++) {
-    questions['ready.' + i.toString()] = choice('The request needs "' + sketch.ready[i] + '". Which of these sections does exactly that?', sections)
-    questions['whose.' + i.toString()] = choice('What does "' + sketch.ready[i] + '" show?', whose)
-  }
-  // The catalogue's own question: whether the sections' content has to come from a search.
-  let real = vetoes().find((v: VetoSpec): boolean => v.key === 'needs_real_data')!
-  questions['real_data'] = choice(real.instructions, real.criteria)
-}
-
-/**
- * `settled` names questions that are not asked because something else answered them already (the needs plan's own choice of a
- * section or a part, NeedsChoose.ets); readComposition reads those answers from the body it is given.
- */
-export function buildComposeRequest(prompt: string, sketch: Sketch, widget: boolean = false, settled: string[] = [],
-    sections: Map<string, string> = new Map<string, string>()): string {
+/** The selector request for choosing widgets, formulas, effects and layouts from a sketch. */
+export function buildComposeRequest(prompt: string, sketch: Sketch, widget: boolean = false): string {
   let questions: Record<string, Object> = {}
 
   let theme: Map<string, string> = new Map<string, string>()
@@ -1905,17 +1813,6 @@ export function buildComposeRequest(prompt: string, sketch: Sketch, widget: bool
     }
   }
 
-  // As for inputs: a field the sketch added on its own is left out, when nothing reads it.
-  if (sketch.list !== null) {
-    for (let f of sketch.list.fields) {
-      let asked: Map<string, string> = new Map<string, string>()
-      asked.set('asked', 'the request asks for it or clearly needs it')
-      asked.set('added', 'the request neither asks for it nor needs it')
-      questions['asked.field.' + f.id] = choice('Does the request ask the person to fill in "' + f.label + '" for each entry of ' +
-        sketch.list.label + '?' + planQuestions(sketch), asked)
-    }
-  }
-
   let moments = momentsOf(sketch)
   for (let e of sketch.events) {
     let effects: Map<string, string> = new Map<string, string>()
@@ -1940,6 +1837,8 @@ export function buildComposeRequest(prompt: string, sketch: Sketch, widget: bool
   let parts = partsOf(sketch)
   for (let i = 0; i < sketch.other.length; i++) {
     if (isScene(sketch.other[i])) { continue }
+    // For full screens, coverage of prose requirements is checked against the assembled program.
+    if (!widget) { continue }
     let options: Map<string, string> = copyOf(parts)
     options.set('none', 'none of these: it needs something the app does not have')
     questions['covers.' + i.toString()] = choice('The request also asks for "' + sketch.other[i] +
@@ -1956,51 +1855,25 @@ export function buildComposeRequest(prompt: string, sketch: Sketch, widget: bool
     // looks or is worked is left out rather than refused, as long as what it works out or does is all there.
     if (widget) { questions['detail.' + i.toString()] = detailQuestion(sketch.other[i]) }
   }
-  // Which ready-made section handles each need the plan gave one, by the catalogue's own words for each.
-  askReady(sketch, questions)
+  addFunctionalQuestions(questions, sketch, widget)
   askLive(sketch, questions)
   askDeadline(sketch, questions)
-  askItinerary(sketch, questions)
-  if (sketch.ready.length > 0) {
-    // A plan names a section's own buttons and lists again as events and items of other: what a section does is left
-    // to it, by Jev's reading rather than the plan's.
-    let needs: Map<string, string> = new Map<string, string>()
-    for (let i = 0; i < sketch.ready.length; i++) {
-      // A section already chosen for the need says what it holds, so that what it holds is not asked of the person a second time.
-      let spec = fragments().find((f: FragmentSpec): boolean => f.kind === sections.get('ready.' + i.toString()))
-      needs.set('ready.' + i.toString(), 'part of the ready-made section for: ' + sketch.ready[i] +
-        (spec !== undefined && spec.owns.length > 0 ? ' (the section already has: ' + spec.owns + ')' : ''))
-    }
-    needs.set('none', 'no: something of its own, apart from all of these')
-    for (let e of sketch.events) {
-      questions['within.event.' + e.id] = choice('Is "' + e.when + ': ' + e.what + '" part of one of these?', needs)
-    }
-    for (let input of sketch.inputs) {
-      questions['within.input.' + input.id] = choice('Is setting "' + input.label + '" part of one of these?', needs)
-    }
-    for (let v of sketch.values) {
-      questions['within.value.' + v.id] = choice('Is showing "' + v.label + '" (' + v.means + ') part of one of these?', needs)
-    }
-    for (let i = 0; i < sketch.other.length; i++) {
-      if (isScene(sketch.other[i])) { continue }
-      questions['within.other.' + i.toString()] = choice('Is "' + sketch.other[i] + '" part of one of these?', needs)
-    }
-  }
   // The same for an event no effect does: "show 'Egg is ready' at zero" was sketched as one.
   if (widget) {
     for (let e of sketch.events) { questions['detail.event.' + e.id] = detailQuestion(e.when + ': ' + e.what) }
   }
 
+  if (offerRecords(sketch, widget)) {
+    let time = recordTime(sketch.list!)
+    let extra = recordQuestions(recordNumbers(sketch.list!), recordNeeds(sketch), recordSuffix(sketch.inputs),
+      time === null ? '' : time.label)
+    Object.keys(extra).forEach((key: string) => { questions[key] = extra[key] })
+    addRecordCapabilities(questions, sketch.list!, recordNeeds(sketch))
+  }
   let body: Record<string, Object> = {}
   body['model'] = 'jev-latest'
   body['state'] = 'Request: ' + prompt + '\nThe app has:\n' + describeSketch(sketch)
-  if (settled.length > 0) {
-    let kept: Record<string, Object> = {}
-    Object.keys(questions).forEach((key: string) => { if (settled.indexOf(key) < 0) { kept[key] = questions[key] } })
-    body['questions'] = kept
-  } else {
-    body['questions'] = questions
-  }
+  body['questions'] = questions
   return JSON.stringify(body)
 }
 
@@ -2032,15 +1905,11 @@ export class Replaced {
   }
 }
 
-/** A length of time in words: "2 hours", "15 minutes", "90 seconds". */
-export function lengthWords(seconds: number): string {
-  let plural = (n: number, unit: string): string => n.toString() + ' ' + unit + (n === 1 ? '' : 's')
-  if (seconds >= 3600 && seconds % 3600 === 0) { return plural(seconds / 3600, 'hour') }
-  if (seconds >= 60 && seconds % 60 === 0) { return plural(seconds / 60, 'minute') }
-  return plural(Math.round(seconds), 'second')
-}
-
 export class Composition {
+  layoutValues: Map<string, string>[] = []
+  unusedInputCount: number = 0
+  recordLayout: RecordLayout | null = null
+  recordFigures: Map<string, SketchValue> = new Map<string, SketchValue>()
   sketch: Sketch
   /**
    * The figure (a time of day) Jev named as the time by which the list of places or steps has to be over: it is published under
@@ -2088,8 +1957,6 @@ export class Composition {
    * `blocks` once when any is here, and the formulas read them through its ports.
    */
   live: SketchLive[] = []
-  /** For each of the sketch's ready needs, the section Jev chose for it, '' for none. */
-  readyKinds: string[] = []
   /** Whether their content has to come from a search: real places, prices or facts rather than placeholders. */
   realData: boolean = false
   /** Needs neither the parts nor a section do, for a custom section the model writes (agent/AgentCustom.ets). */
@@ -2099,13 +1966,12 @@ export class Composition {
   /** The needs of `custom` that are something the phone or another app does: the section is shown the phone's functions for them. */
   phoneNeeds: string[] = []
   /**
-   * The needs of `custom` that are figures the plan works out by its own formula (PlanSlot.worked): a figure that could not be
-   * bound, and one over the entries left beside a record_log (replaceList), when its formula reads no live figure (workedByPlan).
+   * Unbound figures left to `custom` that the plan can work out with its own formulas and no phone lookup (PlanSlot.worked).
    */
   workedNeeds: string[] = []
   /**
    * For such a need, the effect Jev named for it before something it needs (a place, a title) could not be given: a section of
-   * the catalogue that does that effect does the need too (dropProvided).
+   * the catalogue can still be selected to supply that effect.
    */
   customEffects: Map<string, string> = new Map<string, string>()
   /**
@@ -2113,45 +1979,20 @@ export class Composition {
    * decide whether it does, so the finished screen is read against these (agent/AgentClaims.ets).
    */
   claimed: string[] = []
+  /** Phone claims keep their effect selection (possibly empty) until the assembled section is verified. */
+  claimedPhoneEffects: Map<string, string> = new Map<string, string>()
   /** Sections that took the place of a part the plan called for (a countdown, a list), with the need they were chosen for. */
   replaced: Replaced[] = []
   constructor(sketch: Sketch) { this.sketch = sketch }
+
+  addReplacement(kind: string, need: string): void {
+    this.replaced.push(new Replaced(kind, need))
+  }
 }
 
 const PICK_ABOVE: number = 0.25
 
-/**
- * Leaves out the events whose effect a chosen section already does (SlotSpec.provides, for the slots Jev turned on): the
- * section's button and the part's would be the same button twice. Returns what was left out, in words.
- */
-export function dropProvided(comp: Composition, provided: string[]): string[] {
-  let out: string[] = []
-  comp.events = comp.events.filter((e: SketchEvent): boolean => {
-    let fx = comp.effects.get(e.id)
-    if (fx === undefined || provided.indexOf(fx) < 0) { return true }
-    comp.effects.delete(e.id)
-    comp.args.delete(e.id)
-    comp.moments.delete(e.id)
-    comp.dropped.push('event "' + e.what + '": a section does it')
-    out.push(e.what)
-    return false
-  })
-  // An event whose effect was named but could not be given what it needs (the place of a stop: the section's stops are the section's)
-  // went to the section the model writes; a section that does that effect does it, so it is not written as well.
-  let done: string[] = []
-  comp.customEffects.forEach((fx: string, need: string) => { if (provided.indexOf(fx) >= 0) { done.push(need) } })
-  for (let need of done) {
-    comp.customEffects.delete(need)
-    comp.custom = comp.custom.filter((c: string): boolean => c !== need)
-    comp.phoneNeeds = comp.phoneNeeds.filter((c: string): boolean => c !== need)
-    comp.unboundNeeds = comp.unboundNeeds.filter((c: string): boolean => c !== need)
-    comp.dropped.push('event "' + need + '": a section does it')
-    out.push(need)
-  }
-  return out
-}
-
-/** The sketch with another list, for a composition that leaves some of the list's fields out. */
+/** Copy the sketch before changing which parts are built. */
 function withList(sketch: Sketch, list: SketchList | null): Sketch {
   let out = new Sketch()
   out.title = sketch.title
@@ -2233,202 +2074,6 @@ export function answerOf(answers: Record<string, Object>, key: string, allowed: 
   return picked
 }
 
-/** Whether any value's formula reads one of `names`. */
-function readsAny(comp: Composition, names: string[]): boolean {
-  let found = false
-  comp.bindings.forEach((b: Binding) => {
-    for (let name of [b.a, b.b].concat(b.reads)) { if (names.indexOf(name) >= 0) { found = true } }
-  })
-  return found
-}
-
-/** The sketch without its countdown or stopwatch: a section does it. */
-function withoutClock(sketch: Sketch): Sketch {
-  let out = withList(sketch, sketch.list)
-  out.inputs = sketch.inputs
-  out.countdown = ''
-  out.hasCountdown = false
-  out.stopwatch = ''
-  out.hasStopwatch = false
-  return out
-}
-
-/**
- * Whether the `timer` section may take the countdown's place: the length is one fixed time of the plan's (a person who sets it
- * needs the part, which follows the input), and nothing else on the screen is wired to the clock -- an event at its end, a value
- * that reads the time left or passed.
- */
-export function canReplaceClock(comp: Composition): boolean {
-  let sketch = comp.sketch
-  if (!sketch.hasCountdown || comp.blocks.indexOf('timer') >= 0) { return false }
-  if (!sketch.constants.some((k: SketchConstant): boolean => k.id === comp.countdownFrom)) { return false }
-  let atEnd = false
-  comp.moments.forEach((moment: string) => { if (moment === 'countdown_end') { atEnd = true } })
-  return !atEnd && !readsAny(comp, CLOCK_OPERANDS)
-}
-
-/**
- * Whether the countdown may be the interval timer: its lengths and rounds are the section's own settings, so the plan's lengths may be
- * inputs; but nothing else on the screen may read the clock, and nothing but a buzz may happen as it ends (the section signals each
- * change of phase itself).
- */
-export function canTakeRounds(comp: Composition): boolean {
-  if (!comp.sketch.hasCountdown || comp.blocks.indexOf('interval_timer') >= 0) { return false }
-  let other = false
-  comp.moments.forEach((moment: string, id: string) => {
-    if (moment !== 'countdown_end') { return }
-    let effect = comp.effects.get(id) ?? ''
-    if (effect !== 'vibrate' && effect !== 'beep') { other = true }
-  })
-  return !other && !readsAny(comp, CLOCK_OPERANDS)
-}
-
-/** What a points ledger does on a tap: award a task, redeem a reward, keep the balance. */
-const LEDGER_WORDS: RegExp = /\b(rewards?|tasks?|chores?|stars?|points?|balance|redeem\w*|earn\w*|spend\w*)\b/i
-
-/** The sections that would list the ledger's tasks or rewards a second time; the plan picked each of them in one run or another. */
-const LEDGER_TAKES: string[] = ['checklist', 'idea_deck', 'data_table', 'search_list', 'key_facts', 'timeline', 'bar_chart']
-
-/** The plan's inputs for the people's names: the ledger names its own. */
-function ledgerNames(comp: Composition): string[] {
-  return unique(comp.inputs.concat(comp.sketch.inputs).filter((i: SketchInput): boolean => i.kind === 'text' &&
-    /\b(kids?|child(ren)?|person|people|names?|first|second)\b/i.test(i.label)).map((i: SketchInput): string => i.id))
-}
-
-/** The events the plan put on adding or tapping an entry leave with the list, to the section that takes it; each is said in the trace. */
-function handEntryEvents(comp: Composition, why: string): void {
-  let entryMoment = (id: string): boolean => { let m = comp.moments.get(id) ?? ''; return m === 'entry_added' || m === 'row_button' }
-  let gone = comp.events.filter((e: SketchEvent): boolean => entryMoment(e.id))
-  comp.events = comp.events.filter((e: SketchEvent): boolean => !entryMoment(e.id))
-  for (let e of gone) {
-    comp.moments.delete(e.id)
-    comp.effects.delete(e.id)
-    comp.args.delete(e.id)
-    comp.dropped.push('event "' + e.what + '": ' + why)
-  }
-  // An argument taken from an entry, on an event that stays, keeps the list part: those are left as they were.
-}
-
-function handTapsToLedger(comp: Composition): void {
-  handEntryEvents(comp, 'the points ledger does it')
-  // The ledger names its people, keeps the rewards and what was redeemed, and shows each balance: the plan's inputs for the kids'
-  // names, its second lists of rewards and redemptions and its figures over stars were all drawn again beside it (Chore stars).
-  let names = ledgerNames(comp)
-  comp.inputs = comp.inputs.filter((i: SketchInput): boolean => names.indexOf(i.id) < 0)
-  comp.sketch.inputs = comp.sketch.inputs.filter((i: SketchInput): boolean => names.indexOf(i.id) < 0)
-  for (let id of names) { comp.dropped.push('input "' + id + '": the points ledger names its people') }
-  let ledgers = comp.custom.filter((n: string): boolean => LEDGER_WORDS.test(n) || n.startsWith('a second list of entries'))
-  comp.custom = comp.custom.filter((n: string): boolean => ledgers.indexOf(n) < 0)
-  comp.phoneNeeds = comp.phoneNeeds.filter((n: string): boolean => ledgers.indexOf(n) < 0)
-  comp.unboundNeeds = comp.unboundNeeds.filter((n: string): boolean => ledgers.indexOf(n) < 0)
-  for (let n of ledgers) { comp.claimed.push(n) }
-  // A list of the same tasks as a checklist or a deck of ideas ("pick a chore") beside the ledger is the same list twice.
-  // The blocks of the ready needs are in the order of those needs that have one (screenPlan numbers them so): the one for this need is
-  // taken out at its own place, and the need is left with no block, so no slot points past the blocks.
-  let at = 0
-  for (let i = 0; i < comp.readyKinds.length; i++) {
-    let kind = comp.readyKinds[i]
-    if (kind.length === 0) { continue }
-    if (LEDGER_TAKES.indexOf(kind) < 0 || !LEDGER_WORDS.test(comp.sketch.ready[i] ?? '') || comp.blocks[at] !== kind) { at++; continue }
-    comp.blocks.splice(at, 1)
-    comp.readyKinds[i] = ''
-    comp.dropped.push('"' + comp.sketch.ready[i] + '": the points ledger lists the tasks')
-  }
-}
-
-/** A length that is one of the interval timer's phases, and a count that is its rounds. */
-const PHASE_WORDS: RegExp = /\b(focus|work|break|rest|blocks?|rounds?|intervals?|phases?|sprints?|pomodoros?)\b/i
-const COUNT_WORDS: RegExp = /\b(rounds?|blocks?|sets?|cycles?|reps?|pomodoros?)\b/i
-
-/** What says a length of a phase or a number of rounds: the interval timer's own settings. */
-const ROUND_WORDS: RegExp = /\b(rounds?|blocks?|sets?|cycles?|reps?|intervals?|breaks?|rest|focus|work|phases?|sessions?)\b/i
-
-/**
- * The interval timer sets its own lengths and rounds and shows its phase, its round and the focus time done: the plan's inputs for
- * the same (a select of "Focus block", "Break", a stepper of "Blocks"), the figures worked out from them (total focus time) and a
- * second countdown for the break are its, and drawn beside it they were all there twice (Homework timer on the phone). They leave;
- * what is left of them is claimed by the section and read against the finished screen.
- */
-/** Whether an event's argument is taken from the input `id`. */
-function argReads(comp: Composition, id: string): boolean {
-  let found = false
-  comp.args.forEach((given: Map<string, string>) => { given.forEach((source: string) => { if (source === 'input.' + id) { found = true } }) })
-  return found
-}
-
-function handRoundsToTimer(comp: Composition): void {
-  let sketch = comp.sketch
-  // Only the lengths of a phase and the number of rounds: "Reminder every (minutes)" or "Work hours today" stay.
-  let leaving = sketch.inputs.filter((i: SketchInput): boolean => i.kind !== 'text' && i.kind !== 'toggle' &&
-    ((i.measure === 'seconds' || i.measure === 'minutes' || i.kind === 'choice') ? PHASE_WORDS.test(i.label) : COUNT_WORDS.test(i.label)))
-    .map((i: SketchInput): string => i.id)
-    // Not one an event that stays passes on, or the written section reads: it would read a name nothing defines.
-    .filter((id: string): boolean => !argReads(comp, id) && comp.customReads.indexOf(id) < 0)
-  if (leaving.length === 0) { return }
-  for (let id of leaving) { comp.widgets.delete(id) }
-  sketch.inputs = sketch.inputs.filter((i: SketchInput): boolean => leaving.indexOf(i.id) < 0)
-  comp.inputs = comp.inputs.filter((i: SketchInput): boolean => leaving.indexOf(i.id) < 0)
-  // A figure worked out from one that leaves leaves too ("Total session" from the focus and break totals).
-  let away: string[] = leaving.slice()
-  let reads = (v: SketchValue): boolean => away.some((id: string): boolean => new RegExp('\\b' + id + '\\b').test(v.formula))
-  let gone: SketchValue[] = []
-  let more = true
-  while (more) {
-    more = false
-    for (let v of sketch.values) {
-      if (gone.indexOf(v) < 0 && reads(v)) { gone.push(v); away.push(v.id); more = true }
-    }
-  }
-  sketch.values = sketch.values.filter((v: SketchValue): boolean => gone.indexOf(v) < 0)
-  // Totals of the session worked out from the lengths are the plan's, not the request's: claimed, they came back to be written as
-  // "900s" and "4500s".
-  for (let v of gone) {
-    comp.bindings.delete(v.id)
-    comp.dropped.push('value "' + v.label + '": the interval timer shows its own')
-  }
-  // "Switches to the other phase when a block or a break runs out" is what the timer does.
-  for (let e of sketch.events) {
-    let need = e.what + ' (' + e.when + ')'
-    if (comp.custom.indexOf(need) < 0 || !(ROUND_WORDS.test(need) || /\b(countdown|runs? out|ends?)\b/i.test(e.when))) { continue }
-    comp.custom = comp.custom.filter((n: string): boolean => n !== need)
-    comp.phoneNeeds = comp.phoneNeeds.filter((n: string): boolean => n !== need)
-    comp.unboundNeeds = comp.unboundNeeds.filter((n: string): boolean => n !== need)
-    comp.dropped.push('event "' + e.what + '": the interval timer moves from phase to phase itself')
-  }
-  // The break's countdown is the timer's rest phase: not read against the screen, where Jev did not find a second clock and the
-  // section written for it failed into "Part of this app could not be built".
-  let rounds = sketch.other.filter((o: string): boolean => o.startsWith('a second countdown') || ROUND_WORDS.test(o))
-  sketch.other = sketch.other.filter((o: string): boolean => rounds.indexOf(o) < 0)
-  for (let o of rounds) { comp.dropped.push('"' + o + '": the interval timer\'s rest phase') }
-  for (let id of leaving) { comp.dropped.push('input "' + id + '": the interval timer sets it') }
-}
-
-export function replaceClock(comp: Composition, kind: string = 'timer'): void {
-  if (kind !== 'timer') {
-    let need = comp.sketch.countdown
-    let numbers = planNumbers(comp.sketch)
-    comp.sketch = withoutClock(comp.sketch)
-    comp.countdownFrom = ''
-    comp.blocks.push(kind)
-    comp.replaced.push(new Replaced(kind, need, numbers.length > 0 ? 'starts from the plan\'s numbers: ' + numbers : ''))
-    if (kind === 'interval_timer') { handRoundsToTimer(comp) }
-    comp.claimed.push(need)
-    comp.dropped.push('"' + need + '": a section does it, not a part')
-    return
-  }
-  let need = comp.sketch.countdown
-  // The length the plan fixed goes with the need: the section writes its own presets, and a countdown of two hours that the
-  // section shows as fifteen minutes is not the countdown the request asked for.
-  let source = comp.sketch.constants.find((k: SketchConstant): boolean => k.id === comp.countdownFrom)
-  let length = source === undefined ? '' : lengthWords(source.measure === 'minutes' ? source.value * 60 : source.value)
-  comp.sketch = withoutClock(comp.sketch)
-  comp.countdownFrom = ''
-  comp.blocks.push('timer')
-  comp.replaced.push(new Replaced('timer', need, length.length > 0 ? 'counts down ' + length + ' (its first preset)' : ''))
-  comp.claimed.push(length.length > 0 ? need + ', counting down ' + length : need)
-  comp.dropped.push('"' + need + '": a section does it, not a part')
-}
-
 /**
  * A total of minutes or seconds over the list's entries (the minutes logged, the hours worked) is a quantity, not a time on a
  * clock: shown with its unit ("150 min"), not as 2:30:00, which reads as a time of day and as 0:00 before anything is entered.
@@ -2457,157 +2102,7 @@ function showEntryTotalsAsNumbers(comp: Composition): void {
 }
 
 /** What a value over the entries reads. */
-const ENTRY_OPERANDS: string[] = ['entryCount', 'entryTotal']
-
-/** The values that work from the list's entries, directly or through other values. */
-function valuesOverEntries(comp: Composition): string[] {
-  let out: string[] = []
-  for (let v of comp.sketch.values) {
-    if (comp.bindings.has(v.id) && dependsOn(comp, v.id).some((n: string): boolean => ENTRY_OPERANDS.indexOf(n) >= 0)) { out.push(v.id) }
-  }
-  return out
-}
-
-/**
- * Whether `kind` (a section that keeps the person's entries) may take the list part's place: no event is wired to the part (when
- * an entry is added or tapped, an argument taken from an entry). Values over the entries -- a total, a count -- keep the part,
- * except for `record_log`: it publishes totals, averages, balances and counts for the readers of the catalogue to show, so those
- * values go to them (replaceList).
- */
-export function canReplaceList(comp: Composition, kind: string, takesTaps: boolean = false): boolean {
-  if (comp.sketch.list === null || LIST_SECTIONS.indexOf(kind) < 0 || comp.blocks.indexOf(kind) >= 0) { return false }
-  let onEntry = false
-  let entryMoment = (id: string): boolean => { let m = comp.moments.get(id) ?? ''; return m === 'entry_added' || m === 'row_button' }
-  // A section that takes the taps on its entries over (takesTaps) takes their events too; an event that stays may still read an entry.
-  comp.moments.forEach((moment: string, id: string) => { if (entryMoment(id) && !takesTaps) { onEntry = true } })
-  comp.args.forEach((given: Map<string, string>, id: string) => {
-    if (takesTaps && entryMoment(id)) { return }
-    given.forEach((source: string) => { if (source.startsWith('entry.')) { onEntry = true } })
-  })
-  return !onEntry && (LIST_PUBLISHERS.indexOf(kind) >= 0 || valuesOverEntries(comp).length === 0)
-}
-
-/**
- * The plan's own numbers, in words, for a section that takes a part's place: the glass of 250 ml and the goal of 2000 ml a water
- * plan set, the 15 minutes of focus and 5 of rest a homework plan set. Without them the section's content was written from the
- * request alone and came out at its defaults (1 ml a tap, no goal: Water reminder on the phone).
- */
-export function planNumbers(sketch: Sketch): string {
-  let out: string[] = []
-  for (let i of sketch.inputs) {
-    if (i.kind === 'text' || i.kind === 'toggle') { continue }
-    let value = i.kind === 'choice' ? (i.options[i.value] !== undefined ? i.options[i.value].label : '') :
-      (i.kind === 'time' || i.measure === 'clock' ? clockWords(i.value) : numberLiteral(i.value) + (i.unit.length > 0 ? ' ' + i.unit : ''))
-    if (value.length > 0) { out.push(i.label + ' ' + value) }
-  }
-  for (let k of sketch.constants) { out.push(k.label + ' ' + numberLiteral(k.value)) }
-  // The reading the request gives is the section's first one (seedFromRequest).
-  if (sketch.list !== null) {
-    for (let f of sketch.list!.fields) { if (!isNaN(f.seed)) { out.push('first reading of ' + f.label + ' ' + numberLiteral(f.seed) + (f.unit.length > 0 ? ' ' + f.unit : '')) } }
-  }
-  return out.join('; ')
-}
-
-function clockWords(minutes: number): string {
-  let h = Math.floor(minutes / 60) % 24
-  let m = Math.round(minutes % 60)
-  return (h < 10 ? '0' : '') + h.toString() + ':' + (m < 10 ? '0' : '') + m.toString()
-}
-
-/**
- * The section takes the list part's place. The values over the entries leave the plan as needs the catalogue is asked about
- * (AgentAlign.ets offers the readers of what the section publishes first), and a written section otherwise.
- */
-export function replaceList(comp: Composition, kind: string): void {
-  let need = comp.sketch.list!.label
-  let numbers = kind === 'record_log' ? '' : planNumbers(comp.sketch)
-  let leaving = valuesOverEntries(comp)
-  let gone: SketchValue[] = comp.sketch.values.filter((v: SketchValue): boolean => leaving.indexOf(v.id) >= 0)
-  let worked: SketchValue[] = gone.filter((v: SketchValue): boolean => workedByPlan(comp.sketch, v))
-  comp.sketch = withList(comp.sketch, null)
-  comp.sketch.values = comp.sketch.values.filter((v: SketchValue): boolean => leaving.indexOf(v.id) < 0)
-  for (let v of gone) {
-    comp.bindings.delete(v.id)
-    let shown = 'shows ' + v.label + (v.means.length > 0 ? ': ' + v.means : '')
-    // A section that shows its own figures over the entries (today's total toward the goal, doses taken) is said to show this one,
-    // and the finished screen is read for it; one it does not show goes back to be written. Beside record_log the readers show it.
-    if (kind !== 'record_log') { comp.claimed.push(shown) }
-    else if (customEnabled) {
-      comp.custom.push(shown)
-      if (worked.indexOf(v) >= 0) { comp.workedNeeds.push(shown) }
-    } else { comp.unbound.push(shown) }
-    comp.dropped.push('value "' + v.label + '": left to what the section that keeps the entries publishes')
-  }
-  comp.blocks.push(kind)
-  comp.replaced.push(new Replaced(kind, need, numbers.length > 0 ? 'starts from the plan\'s numbers: ' + numbers : ''))
-  // Not a claim for the finished screen to be read against: the pick was a question about this very list, and reading the screen
-  // for "keeps expenses" asks the same thing again (and wrote a section for what the log already does).
-  comp.dropped.push('"' + need + '": a section does it, not a part')
-}
-
-/** Sections that show figures written for them, and the reader of a record_log that shows the same thing from the records. */
-const LOG_READERS: Map<string, string> = new Map<string, string>([['bar_chart', 'series_chart'], ['data_table', 'breakdown_table']])
-
-/**
- * A chart or table beside a log of records shows the log. bar_chart and data_table show figures written for them, and they are
- * the only ones a ready need can be given: Shared costs' "a bar chart of what each friend has paid" was drawn from made-up sums
- * (12000, 8500, ...), and its table of who paid what read "Anna $120.00 +$45.00", above a log of no payments and totals of
- * $0.00. With a record_log on the screen each becomes the reader that shows the log's totals per person or category through its
- * ports (series_chart, breakdown_table).
- */
-export function readLogInCharts(comp: Composition): void {
-  if (comp.blocks.indexOf('record_log') < 0) { return }
-  for (let i = 0; i < comp.blocks.length; i++) {
-    let reader = LOG_READERS.get(comp.blocks[i])
-    if (reader === undefined || comp.blocks.indexOf(reader) >= 0) { continue }
-    let written = comp.blocks[i]
-    comp.blocks[i] = reader
-    for (let j = 0; j < comp.readyKinds.length; j++) { if (comp.readyKinds[j] === written) { comp.readyKinds[j] = reader } }
-    comp.dropped.push('the ' + written + ' shows the log of records on the screen, not figures written for it')
-  }
-}
-
-/**
- * A countdown or a list the plan calls for may be a section of the catalogue instead of the part, when Jev says so with the
- * confidence of any other pick and nothing else on the screen needs what the part has (canReplaceClock, canReplaceList). The
- * section takes the part's place in the plan; what the person sets for it is the section's own.
- */
-function chooseSections(comp: Composition, answers: Record<string, Object>): void {
-  // The itinerary marks each stop reached itself: a list of the stops reached beside it is the same thing twice (Shanghai layover:
-  // "Stops reached" with a Stop field and an Add button above the stops, each with its own check).
-  if (comp.blocks.indexOf('itinerary') >= 0 && comp.sketch.list !== null &&
-      /\b(reached|visited|arrived|been)\b/i.test(comp.sketch.list!.label + ' ' + comp.sketch.list!.fields.map((f: ListField): string => f.label).join(' '))) {
-    let wired = false
-    comp.moments.forEach((m: string) => { if (m === 'entry_added' || m === 'row_button') { wired = true } })
-    // Nor while something still reads the entries: an event's argument, a figure ("Stops done" counts them).
-    comp.args.forEach((given: Map<string, string>) => {
-      given.forEach((source: string) => { if (source.startsWith('entry.')) { wired = true } })
-    })
-    if (valuesOverEntries(comp).length > 0) { wired = true }
-    if (!wired) {
-      let label = comp.sketch.list!.label
-      comp.sketch = withList(comp.sketch, null)
-      comp.dropped.push('"' + label + '": the itinerary marks each stop reached')
-    }
-  }
-  let clock = comp.sketch.hasCountdown ? answerOf(answers, 'clock.part', CLOCK_SECTIONS, comp.answers, READY_ABOVE) : ''
-  if (comp.sketch.hasCountdown) { console.info('VERA-CHOOSE clock.part=' + (clock.length > 0 ? clock : 'part')) }
-  if (clock === 'timer' && canReplaceClock(comp)) { replaceClock(comp) }
-  else if (clock === 'interval_timer' && canTakeRounds(comp)) { replaceClock(comp, 'interval_timer') }
-  if (comp.sketch.list !== null) {
-    let kind = answerOf(answers, 'list.part', LIST_SECTIONS, comp.answers, READY_ABOVE)
-    // Points earned for tasks and spent on rewards are the ledger's whole job, taps on a task or a reward among it: what the plan
-    // wired to those taps is the ledger's, and a checklist of the same tasks beside it is the same list twice (Chore stars).
-    // A reading's status is worked out by the section as each reading is added: what the plan wired to adding one is its. Both are
-    // decided before anything is handed over, so a refusal leaves the composition as it was.
-    let takesTaps = kind === 'points_ledger' || kind === 'reading_status'
-    let can = kind.length > 0 && canReplaceList(comp, kind, takesTaps)
-    if (can && kind === 'points_ledger') { handTapsToLedger(comp) }
-    if (can && kind === 'reading_status') { handEntryEvents(comp, 'the reading section shows the status of each reading') }
-    console.info('VERA-CHOOSE list.part=' + (kind.length > 0 ? kind : 'part') + (kind.length > 0 && !can ? ' (refused: the part is wired to)' : ''))
-    if (can) { replaceList(comp, kind) }
-  }
-}
+const ENTRY_OPERANDS: string[] = ['entryCount', 'entryTotal', 'entry_second_total', 'entry_product_total']
 
 /**
  * The live figures Jev says the screen fetches as they are now go to one live_figure section, in plan order. One it says no to is
@@ -2653,37 +2148,8 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
   }
   let theme = answerOf(answers, 'theme', ['clean', 'soft', 'expressive', 'technical', 'playful'], comp.answers)
   comp.theme = theme.length > 0 ? theme : 'clean'
-  // A ready need is the section Jev names for it, confidently; one it names none for is refused, as an item of other is.
-  let served: string[] = []
-  for (let i = 0; i < sketch.ready.length; i++) {
-    let kind = answerOf(answers, 'ready.' + i.toString(), READY_KINDS, comp.answers, READY_ABOVE)
-    let whoseKey = 'whose.' + i.toString()
-    let abstained = answerAbstained(answers[whoseKey])
-    let own = !abstained && answerOf(answers, whoseKey, ['own'], comp.answers, OWN_RECORDS_ABOVE) === 'own'
-    // All ready kinds supply content. Leave the need open if the selector explicitly could not decide whose data it is.
-    if (abstained) { comp.answers.push(whoseKey + '=abstained'); kind = '' }
-    // Which section a ready need went to, and how sure Jev was of each: the pick is otherwise visible only as its result.
-    console.info('VERA-COMPOSE ready.' + i.toString() + ' "' + sketch.ready[i] + '" -> ' + (kind.length > 0 ? kind : 'none') + ' ' +
-      JSON.stringify(answers['ready.' + i.toString()] ?? null).substring(0, 400))
-    comp.readyKinds.push(own ? '' : kind)
-    if (own && customEnabled) {
-      // Their own records are theirs to enter: a section that keeps what they add, starting empty, and makes up none.
-      comp.custom.push(sketch.ready[i] + ' -- these are the person\'s own: they add, change and remove them; the list starts ' +
-        'empty and the app never makes any up')
-    } else if (own) {
-      comp.unbound.push('the person\'s own records, which no section can make up: ' + sketch.ready[i])
-    } else if (kind.length > 0) {
-      comp.blocks.push(kind)
-      served.push('ready.' + i.toString())
-    } else {
-      if (customEnabled) { comp.custom.push(sketch.ready[i]) } else { comp.unbound.push('no section for: ' + sketch.ready[i]) }
-    }
-  }
-  let realDataAbstained = comp.blocks.length > 0 && answerAbstained(answers['real_data'])
-  if (comp.blocks.length > 0) {
-    if (realDataAbstained) { comp.answers.push('real_data=abstained') }
-    else { comp.realData = answerOf(answers, 'real_data', ['true'], comp.answers, REAL_DATA_ABOVE) === 'true' }
-  }
+  // Ready needs start with the writer; verified layouts may take them over after the parts are bound.
+  for (let need of sketch.ready) { comp.custom.push(need) }
   readLive(comp, answers)
 
   for (let input of sketch.inputs) {
@@ -2732,10 +2198,6 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
 
   // Values nothing could work out, with why: refused, or left out at the end when the sketch added them.
   let failed: Map<string, string> = new Map<string, string>()
-  // A figure a chosen section already shows is that section's (what it holds is said to Jev: FragmentSpec.owns): it leaves,
-  // and an input only it read leaves with it, rather than both being put on the screen beside the section. It is still
-  // worked out here, so a figure that stays and reads it keeps a working binding (dropValues).
-  let shownBySection: string[] = []
   for (let i = 0; i < sketch.values.length; i++) {
     let v = sketch.values[i]
     let keys: string[] = []
@@ -2743,8 +2205,24 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     let binding = new Binding()
     let show = answerOf(answers, 'show.' + v.id, SHOWS, comp.answers)
     binding.show = show.length > 0 ? show : (v.format === 'fraction' ? 'progress' : 'stat')
-    if (comp.blocks.length > 0 && answerOf(answers, 'within.value.' + v.id, served, comp.answers, COVERED_ABOVE).length > 0) {
-      shownBySection.push(v.id)
+    // A field belongs to one row, not to the scalar figure catalogue. Leave it for exact row
+    // validation below (or the writer), even if the selector proposed a plausible scalar instead.
+    if (sketch.list !== null && v.formula.length > 0) {
+      let names = exprTokens(v.formula)
+      if (sketch.list.fields.some((f: ListField): boolean => names.indexOf(f.id) >= 0)) {
+        failed.set(v.id, 'needs a calculation on each record')
+        comp.bindings.set(v.id, binding)
+        continue
+      }
+    }
+    // A named aggregate must pass the original formula, worked example and Jev checks.
+    // Never approximate it with a nearby catalogue expression such as first-field total.
+    if (sketch.list !== null && (/\bentry_(second|product)_total\b/.test(v.formula) ||
+      (v.formula !== 'entryTotal' && /\bentryTotal\b/.test(v.formula)))) {
+      let fault = useWritten(comp, answers, i, binding, resolvedChoice)
+      if (fault.length > 0) { failed.set(v.id, fault) }
+      comp.bindings.set(v.id, binding)
+      continue
     }
     if (keys.length === 0 || keys.length >= MAX_CRITERIA) {
       let why = keys.length === 0 ? 'nothing to work it out from' : 'too many ways to work it out'
@@ -2815,30 +2293,16 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
       comp.countdownFrom = id
       comp.countdownUnit = 'minutes'
     }
+    // Keep the selected duration in the summary. The clock above Start must show time remaining.
+    let length = comp.bindings.get(comp.countdownFrom)
+    if (length !== undefined && length.show === 'hero') { length.show = 'stat' }
   }
 
   let effectIds: string[] = []
   for (let fx of EFFECTS) { effectIds.push(fx.id) }
   let momentIds: string[] = []
   momentsOf(sketch).forEach((_d: string, key: string) => { momentIds.push(key) })
-  // Inputs only an event left to a section reads: what they were for goes with it (a reminder's lead time).
-  let sectionInputs: string[] = []
   for (let e of sketch.events) {
-    let within = answerOf(answers, 'within.event.' + e.id, served, comp.answers, COVERED_ABOVE)
-    if (within.length > 0) {
-      comp.dropped.push('event "' + e.what + '": the section for "' + sketch.ready[Number(within.substring(6))] + '" does it')
-      comp.claimed.push(e.what + ' (' + e.when + ')')
-      let fx = effectOf(answerOf(answers, 'effect.' + e.id, effectIds, []))
-      if (fx !== undefined) {
-        for (let prm of fx.params) {
-          let keys: string[] = []
-          paramSources(sketch, prm).forEach((_d: string, key: string) => { keys.push(key) })
-          let source = answerOf(answers, 'arg.' + e.id + '.' + fx.id + '.' + prm.name, keys, [], ARG_ABOVE)
-          if (source.startsWith('input.')) { sectionInputs.push(source.substring(6)) }
-        }
-      }
-      continue
-    }
     let picked = answerOf(answers, 'effect.' + e.id, effectIds, comp.answers)
     let moment = momentIds.length > 0 ? answerOf(answers, 'moment.' + e.id, momentIds, comp.answers) : ''
     let missing = picked.length === 0 ? 'no effect' : (moment.length === 0 ? 'nothing on the screen marks that moment' : '')
@@ -2887,28 +2351,16 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     }
   }
 
-  chooseSections(comp, answers)
-  readLogInCharts(comp)
-  // An abstention requires grounding only for ready sections that still need generated content. Readers use the log instead.
-  if (realDataAbstained) {
-    comp.realData = comp.blocks.some((k: string): boolean => READY_KINDS.indexOf(k) >= 0)
-  }
-
   // An item of "other" may still be something a part does; only Jev's confident "this part" covers it.
   let partIds: string[] = []
   partsOf(sketch).forEach((_d: string, key: string) => { partIds.push(key) })
   for (let i = 0; i < sketch.other.length; i++) {
-    // An item a section took over when it took a part's place (handRoundsToTimer) is gone from the composition's plan.
-    if (comp.sketch.other.indexOf(sketch.other[i]) < 0) { continue }
     if (isScene(sketch.other[i])) {
       if (customEnabled) { comp.custom.push(sketch.other[i]) } else { comp.unbound.push('not in the vocabulary: ' + sketch.other[i]) }
       continue
     }
-    let within = answerOf(answers, 'within.other.' + i.toString(), served, comp.answers, COVERED_ABOVE)
-    if (within.length > 0) { comp.claimed.push(sketch.other[i]); continue }
-    if (comp.blocks.indexOf('itinerary') >= 0 &&
-        answerOf(answers, 'itinerary.other.' + i.toString(), ['yes'], comp.answers, COVERED_ABOVE) === 'yes') {
-      comp.claimed.push(sketch.other[i])
+    if (!widget) {
+      if (customEnabled) { comp.custom.push(sketch.other[i]) } else { comp.unbound.push('unverified: ' + sketch.other[i]) }
       continue
     }
     let covered = answerOf(answers, 'covers.' + i.toString(), partIds, comp.answers)
@@ -2929,30 +2381,7 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
       if (customEnabled) { comp.custom.push(sketch.other[i]) } else { comp.unbound.push('not in the vocabulary: ' + sketch.other[i]) }
     }
   }
-  // A field of the list that the request did not ask for and nothing reads -- not an argument, not the title
-  // (the first words), not the total (the first number) -- is left out, as an input is.
-  let list = comp.sketch.list
-  if (list !== null) {
-    let used: string[] = []
-    comp.args.forEach((given: Map<string, string>) => {
-      given.forEach((source: string) => { if (source.startsWith('entry.')) { used.push(source.substring(6)) } })
-    })
-    let kept: ListField[] = []
-    for (let f of list.fields) {
-      let shown = f === firstField(list, 'text') || f === firstField(list, 'number')
-      let extra = answerOf(answers, 'asked.field.' + f.id, ['added'], comp.answers, ADDED_ABOVE) === 'added'
-      if (extra && !shown && used.indexOf(f.id) < 0) { comp.dropped.push('field "' + f.label + '": not asked for, and nothing reads it') }
-      else { kept.push(f) }
-    }
-    if (kept.length < list.fields.length) {
-      let trimmed = new SketchList()
-      trimmed.label = list.label
-      trimmed.fields = kept
-      comp.sketch = withList(comp.sketch, trimmed)
-    }
-  }
-  // The time of day that ends the plan's list of places or steps, when one of the figures worked out is it. Before the values
-  // leave and the inputs are read: the itinerary's own times are not it (itineraryShows), nor is the day's start (dayStart).
+  // Choose the deadline before dropping values so its inputs are retained.
   let sure: number = 0
   for (let v of comp.sketch.values) {
     if (v.format !== 'clock' || !comp.bindings.has(v.id)) { continue }
@@ -2962,22 +2391,13 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     // Two that say yes: the surer one.
     if (confidence > sure) { sure = confidence; comp.deadline = v.id }
   }
-  dropValues(comp, answers, failed, served, shownBySection)
+  dropValues(comp, answers, failed)
   // One nothing could work out leaves all the same; the itinerary is then given no deadline rather than a name nothing defines.
   if (comp.deadline.length > 0 && !comp.bindings.has(comp.deadline)) { comp.deadline = '' }
-  // Figures over points the plan could not work out are the ledger's balances, not a section to write.
-  if (comp.replaced.some((r: Replaced): boolean => r.kind === 'points_ledger')) {
-    let figures = comp.custom.filter((n: string): boolean => n.startsWith('the figure "') && LEDGER_WORDS.test(n))
-    comp.custom = comp.custom.filter((n: string): boolean => figures.indexOf(n) < 0)
-    for (let n of figures) { comp.dropped.push(n.substring(0, n.indexOf('":') + 1) + ': the points ledger shows the balances') }
-    // The names may come back with the inputs a figure read; they are still the ledger's.
-    let names = ledgerNames(comp)
-    comp.inputs = comp.inputs.filter((i: SketchInput): boolean => names.indexOf(i.id) < 0)
-    comp.customReads = comp.customReads.filter((id: string): boolean => names.indexOf(id) < 0)
-  }
   // An input nothing reads does nothing. A number the request did not ask for is the sketch's extra and is
   // left out, and the note says so; one it asked for, a switch or words mean the request wants something
   // the parts do not do with it. The day's start time is read by the itinerary (dayStart).
+  let beforeInputs = comp.dropped.length
   let read: string[] = [comp.countdownFrom, dayStart(comp)]
   comp.bindings.forEach((b: Binding) => {
     read.push(b.a)
@@ -2991,10 +2411,6 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     if (read.indexOf(input.id) >= 0 || comp.customReads.indexOf(input.id) >= 0) { comp.inputs.push(input); continue }
     let extra = isNumeric(input.kind) && answerOf(answers, 'asked.' + input.id, ['added'], comp.answers, ADDED_ABOVE) === 'added'
     if (extra) { comp.dropped.push('input "' + input.label + '": not asked for, and nothing reads it') }
-    else if (sectionInputs.indexOf(input.id) >= 0 || answerOf(answers, 'within.input.' + input.id, served, comp.answers, COVERED_ABOVE).length > 0) {
-      comp.dropped.push('input "' + input.label + '": a section does it')
-      if (sectionInputs.indexOf(input.id) < 0) { comp.claimed.push('the person sets ' + input.label) }
-    }
     // What the custom section does may well read it (the dice to roll): it stays, and the section is told it is there.
     else if (comp.custom.length > 0 && keptForCustom(comp, input)) {
       comp.inputs.push(input)
@@ -3003,7 +2419,9 @@ function readCompositionWithStart(body: string, sketch: Sketch, widget: boolean,
     // Nothing on the screen would use it: left out, and the person is told, rather than the screen refused.
     else { comp.dropped.push('input "' + input.label + '": nothing on the screen uses it') }
   }
+  comp.unusedInputCount = comp.dropped.length - beforeInputs
   showEntryTotalsAsNumbers(comp)
+  if (comp.unbound.length === 0) { bindFunctionalLayouts(comp, answers) }
   // Inputs that nothing reads make a form that does nothing: the sketch has lost what they were for.
   if (sketch.values.length === 0 && !sketch.hasCountdown && !sketch.hasStopwatch && sketch.list === null && comp.events.length === 0 &&
       comp.blocks.length === 0 && comp.custom.length === 0) {
@@ -3035,13 +2453,8 @@ export function copiesLive(comp: Composition, b: Binding): string {
   return ''
 }
 
-function dropValues(comp: Composition, answers: Record<string, Object>, failed: Map<string, string>, served: string[],
-                    shownBySection: string[]): void {
+function dropValues(comp: Composition, answers: Record<string, Object>, failed: Map<string, string>): void {
   let sketch = comp.sketch
-  // A figure a section took over when it took a part's place (handRoundsToTimer) is gone from the plan, and with it what failed of it.
-  let taken: string[] = []
-  failed.forEach((_why: string, id: string) => { if (!sketch.values.some((v: SketchValue): boolean => v.id === id)) { taken.push(id) } })
-  for (let id of taken) { failed.delete(id) }
   // A live figure Jev said no to is fetched by nothing (readLive) and has no local to read (inputLocals): a value whose binding
   // reads it -- by the vocabulary's operands as much as by a written formula -- cannot be worked out.
   let unfetched: string[] = sketch.live.filter((l: SketchLive): boolean => !comp.live.some((k: SketchLive): boolean => k.id === l.id))
@@ -3057,22 +2470,10 @@ function dropValues(comp: Composition, answers: Record<string, Object>, failed: 
     if (from !== undefined) { failed.set(v.id, 'reads "' + labelOf(sketch, from) + '", which nothing works out') }
   }
   let leaving: string[] = []
-  // A value a section of the catalogue shows is that section's, and leaves as one not asked for does. The itinerary's own times
-  // leave whether or not a formula was found for them: one that was not would be written beside the itinerary instead.
-  let sections: string[] = []
   let written: string[] = []
-  let itinerary = itineraryShows(comp, answers)
   failed.forEach((_why: string, id: string) => {
     if (answerOf(answers, 'asked.value.' + id, ['added'], comp.answers, ADDED_ABOVE) === 'added') { leaving.push(id) }
-    else if (answerOf(answers, 'within.value.' + id, served, comp.answers, COVERED_ABOVE).length > 0 || itinerary.indexOf(id) >= 0) {
-      leaving.push(id); sections.push(id)
-    }
   })
-  // One a section shows that could be worked out leaves too, unless a figure that stays reads it (the loop below
-  // brings it back, still bound).
-  for (let id of shownBySection.concat(itinerary)) {
-    if (!failed.has(id) && leaving.indexOf(id) < 0) { leaving.push(id); sections.push(id) }
-  }
   // The same figure twice -- the same formula over the same names, drawn the same way -- is shown once: the plan named "goal
   // progress" and "progress" for one fraction and both came out as bars (Water reminder).
   let seen: string[] = []
@@ -3113,6 +2514,20 @@ function dropValues(comp: Composition, answers: Record<string, Object>, failed: 
     changed = kept.length < leaving.length
     leaving = kept
   }
+  // Keep a validated aggregate for downstream formulas without displaying an unrequested intermediate.
+  if (sketch.list !== null) {
+    for (let v of sketch.values) {
+      if (v.formula !== 'entry_product_total' || failed.has(v.id)) { continue }
+      let dependent = sketch.values.some((other: SketchValue): boolean => {
+        let binding = comp.bindings.get(other.id)
+        return binding !== undefined && !failed.has(other.id) && !other.hidden && leaving.indexOf(other.id) < 0 &&
+          (binding.a === v.id || binding.b === v.id || binding.reads.indexOf(v.id) >= 0)
+      })
+      if (dependent && answerOf(answers, 'asked.value.' + v.id, ['added'], comp.answers, ADDED_ABOVE) === 'added') {
+        v.hidden = true
+      }
+    }
+  }
   // A figure nothing can work out, that the request wants, is left to the custom section: the model writes its working
   // and Jev reads it against what the figure means (agent/AgentCustom.ets). Its inputs stay on the screen for it.
   if (customEnabled) {
@@ -3126,7 +2541,6 @@ function dropValues(comp: Composition, answers: Record<string, Object>, failed: 
     }
     failed.forEach((_why: string, id: string) => {
       if (leaving.indexOf(id) >= 0) { return }
-      // A figure a section took over when it took a part's place (handRoundsToTimer) is gone from the plan.
       let found = sketch.values.find((x: SketchValue): boolean => x.id === id)
       if (found === undefined) { return }
       let v: SketchValue = found
@@ -3140,8 +2554,10 @@ function dropValues(comp: Composition, answers: Record<string, Object>, failed: 
         written.push(id)
         return
       }
-      comp.custom.push('the figure "' + v.label + '": ' + v.means + figureForm(v))
-      if (workedByPlan(sketch, v)) { comp.workedNeeds.push(comp.custom[comp.custom.length - 1]) }
+      let need = 'the figure "' + v.label + '": ' + v.means + figureForm(v)
+      comp.custom.push(need)
+      if (workedByPlan(sketch, v)) { comp.workedNeeds.push(need) }
+      comp.recordFigures.set(need, v)
       for (let input of sketch.inputs) { if (new RegExp('\\b' + input.id + '\\b').test(v.formula)) { comp.customReads.push(input.id) } }
       leaving.push(id)
       written.push(id)
@@ -3151,13 +2567,8 @@ function dropValues(comp: Composition, answers: Record<string, Object>, failed: 
     let label = labelOf(sketch, id)
     if (written.indexOf(id) >= 0) { return }
     if (leaving.indexOf(id) < 0) { comp.unbound.push('"' + label + '": ' + why) }
-    else if (sections.indexOf(id) >= 0) { claimShown(comp, label, itinerary.indexOf(id) >= 0) }
     else { comp.dropped.push('value "' + label + '": not asked for, and ' + why) }
   })
-  for (let id of unique(shownBySection.concat(itinerary))) {
-    if (failed.has(id) || leaving.indexOf(id) < 0) { continue }
-    claimShown(comp, labelOf(sketch, id), itinerary.indexOf(id) >= 0)
-  }
   if (leaving.length === 0) { return }
   for (let id of leaving) { comp.bindings.delete(id) }
   let out = withList(sketch, sketch.list)
@@ -3337,27 +2748,6 @@ const ADDED_ABOVE: number = 0.5
  */
 const OTHER_ADDED_ABOVE: number = 0.7
 
-/** A section is a whole part of the screen, so it takes the bar a block takes in the blocks' own pick (SECTION_PICK_ABOVE). Not tuned. */
-export const READY_ABOVE: number = 0.5
-/** The option that is the composer's own part, in the questions that put a part and sections side by side. */
-export const PART: string = 'part'
-/** Sections that keep what the person enters, one entry at a time: the ones a list part may be replaced by. */
-export const LIST_SECTIONS: string[] = ['record_log', 'reminders', 'quick_log', 'dose_schedule', 'due_items', 'points_ledger', 'reading_status']
-
-/**
- * The sections that keep the person's entries and show their own figures over them (totals today, doses taken, items due soon,
- * balances, the latest reading's status): beside them the figures a plan works out over the entries leave for what the section
- * shows (replaceList). `reminders` shows none.
- */
-export const LIST_PUBLISHERS: string[] = ['record_log', 'quick_log', 'dose_schedule', 'due_items', 'points_ledger', 'reading_status']
-
-/** The sections a countdown may be: one countdown of a set time, or work and rest in rounds. */
-export const CLOCK_SECTIONS: string[] = ['timer', 'interval_timer']
-/** The bar the catalogue gives its own needs_real_data question (VeraTemplates.vetoes). */
-const REAL_DATA_ABOVE: number = 0.35
-/** Made-up records in place of the person's own mislead; any lean toward "own" refuses the section. Not tuned. */
-const OWN_RECORDS_ABOVE: number = 0.2
-
 // ---- Assembling the program ----
 
 function quote(s: string): string {
@@ -3403,8 +2793,12 @@ function clockFields(): Field[] {
   return [new Field('elapsedMs', 'number', '0'), new Field('running', 'boolean', 'false'), new Field('finished', 'boolean', 'false')]
 }
 
-function entryFields(list: SketchList): Field[] {
+function entryFields(list: SketchList, editable: boolean): Field[] {
   let fields: Field[] = [new Field('entries', 'LogEntry[]', 'emptyEntries')]
+  if (editable) {
+    fields.push(new Field('editingRow', 'number', '-1'), new Field('recordOffset', 'number', '0'))
+    for (let f of list.fields) { fields.push(new Field('prior_' + f.id, draftType(f), draftInit(f))) }
+  }
   for (let f of list.fields) { fields.push(new Field(draftOf(f), draftType(f), draftInit(f))) }
   // The entry removed last and where it stood, so one tap can put it back (none, or exactly one).
   fields.push(new Field('removedEntries', 'LogEntry[]', 'emptyEntries'))
@@ -3436,6 +2830,7 @@ function draftType(f: ListField): string {
 }
 
 function draftInit(f: ListField): string {
+  if (f.appended && f.kind === 'number') { return '"0"' }
   if (f.kind === 'time') { return numberLiteral(f.value) }
   // A date starts at today: an expiry or a due date typed as words could not be compared with any day (Pantry expiry).
   if (f.kind === 'date') { return 'time.daysSinceEpoch()' }
@@ -3686,7 +3081,7 @@ export function isYesNoFormula(formula: string): boolean {
 }
 
 /** Yes or No for a figure that is a yes or a no, as the text a stat or a row shows. */
-function yesNoText(expr: string): string { return '((' + expr + ') !== 0 ? "Yes" : "No")' }
+function yesNoText(expr: string): string { return 'figure_yes_no(' + expr + ')' }
 
 function statFor(v: SketchValue, expr: string): string {
   if (v.yesNo) { return 'ui.Stat("default", ' + quote(v.label) + ', ' + yesNoText(expr) + ', "", "check")' }
@@ -3930,6 +3325,16 @@ function figureLocals(comp: Composition, upto: number = -1): string[] {
     view.push('  let entryTotal: number = 0;')
     let totalField = firstField(list, 'number')
     if (totalField !== null) { view.push('  for (let e: LogEntry of state.entries) { entryTotal = entryTotal + e.' + totalField.id + '; }') }
+    let numbers = list.fields.filter((f: ListField): boolean => f.kind === 'number')
+    if (numbers.length === 2) {
+      for (let id of ['entry_second_total', 'entry_product_total']) {
+        if (!sketch.values.some((v: SketchValue): boolean => (comp.bindings.get(v.id)?.reads ?? []).indexOf(id) >= 0)) { continue }
+        let term = 'e.' + numbers[1].id
+        if (id === 'entry_product_total') { term = 'e.' + numbers[0].id + ' * ' + term }
+        view.push('  let ' + id + ': number = 0;')
+        view.push('  for (let e: LogEntry of state.entries) { ' + id + ' = ' + id + ' + ' + term + '; }')
+      }
+    }
   }
   for (let i = 0; i < sketch.values.length; i++) {
     if (upto >= 0 && i > upto) { break }
@@ -3951,6 +3356,10 @@ function sectionsRead(comp: Composition): boolean {
 function figuresPart(comp: Composition): FragmentSpec {
   let sketch = comp.sketch
   let functions: string[] = [fn(['function share(a: number, b: number): number {', '  if (b === 0) { return 0; }', '  return a / b;', '}'])]
+  // Vera has no conditional expression. Use a function for the display side of a comparison too.
+  if (sketch.values.some((v: SketchValue): boolean => v.yesNo)) {
+    functions.push(fn(['function figure_yes_no(n: number): string {', '  if (n !== 0) { return "Yes"; }', '  return "No";', '}']))
+  }
   // A written formula's comparison, as 1 or 0; only a program that has one carries it.
   let compares = false
   comp.bindings.forEach((b: Binding) => { if (b.expr.indexOf('whether(') >= 0) { compares = true } })
@@ -4103,37 +3512,6 @@ function inputsPart(comp: Composition, fields: Field[], folding: string[]): Frag
   return spec
 }
 
-/**
- * A value a section shows leaves the plan, and is read against the finished screen -- except the itinerary's own times
- * (itineraryShows). They are read by the plan's names ("shows Lunch at", "shows Walking time", "shows Back at start"), which the
- * itinerary does not use: it says the stops' windows, "Minutes between stops", "Day ends" and "Day length". Not found under the
- * plan's name, each came back to be written as a section of its own beside the stops, a line of text or every stop again, often
- * with a warning above the plan (West Lake, a family day, three runs, a new name each time).
- */
-function claimShown(comp: Composition, label: string, itineraryOwn: boolean): void {
-  if (itineraryOwn) {
-    comp.dropped.push('value "' + label + '": the itinerary\'s own times')
-    return
-  }
-  comp.dropped.push('value "' + label + '": a section shows it')
-  comp.claimed.push('shows ' + label)
-}
-
-/**
- * The figures an itinerary on the screen already shows: on a day of stops, a time of day or a length of time is the itinerary's --
- * it shows each stop's window, when the day ends and how long it takes, worked out from the stops. The plan's own figure for the
- * same thing was worked out another way and disagreed with it (West Lake: "Back by 11:30" under a last stop ending at 17:15, "Day
- * length 150 min" for eight hours of stops). Not the time the stops must be over by (a flight to catch): the itinerary reads that
- * one. They leave as a figure a section shows does, unless a figure that stays reads them (dropValues).
- */
-function itineraryShows(comp: Composition, answers: Record<string, Object>): string[] {
-  if (comp.blocks.indexOf('itinerary') < 0) { return [] }
-  // Only those Jev reads as the itinerary's own (askItinerary): every time on the screen went, "Minutes of sunlight left" with
-  // the rest, reported as shown although the itinerary shows nothing like it (review of #46). And not the deadline it reads.
-  return comp.sketch.values.filter((v: SketchValue): boolean => (v.format === 'clock' || v.format === 'minutes') && v.id !== comp.deadline &&
-    answerOf(answers, 'itinerary.value.' + v.id, ['yes'], comp.answers, COVERED_ABOVE) === 'yes').map((v: SketchValue): string => v.id)
-}
-
 /** The time of day the plan's own example gives for the deadline (comp.deadline); NaN when there is none. */
 function deadlineExample(comp: Composition): number {
   if (comp.deadline.length === 0) { return NaN }
@@ -4170,9 +3548,177 @@ function summaryPart(comp: Composition, figs: Figures): FragmentSpec {
 }
 
 /** The list the person keeps adding to: the form, adding and removing an entry, the answer of the phone for each, and the entries. */
+/** Bound operands before arithmetic. Even the product of two bounds, summed over the VM array limit, is finite. */
+function validRecordNumber(at: string): string {
+  let n = 'strings.toNumber(' + at + ', 0)'
+  let bound = '9007199254740991'
+  return n + ' === strings.toNumber(' + at + ', 1) && ' + n + ' >= -' + bound + ' && ' + n + ' <= ' + bound
+}
+
+function recordOptions(list: SketchList): RecordOptions {
+  let options = new RecordOptions()
+  for (let f of list.fields) {
+    options.ids.push(f.id)
+    options.labels.push(f.label)
+    options.kinds.push(f.kind)
+  }
+  return options
+}
+
+export function addRecordCapabilities(questions: Record<string, Object>, list: SketchList, needs: string[]): void {
+  addCapabilities(questions, recordOptions(list), needs)
+}
+
+function recordExtras(layout: RecordLayout): Field[] {
+  let fields: Field[] = []
+  if (layout.details) { fields.push(new Field('recOpen', 'number', '-1')) }
+  if (layout.group) { fields.push(new Field('recPage', 'number', '0')) }
+  if (layout.adjust) { fields.push(new Field('recChange', 'string', '""')) }
+  if (layout.search.length > 0) { fields.push(new Field('recQuery', 'string', '""')) }
+  return fields
+}
+
+function recordControl(fields: Field[], functions: string[], name: string, field: string, type: string, reset: boolean): void {
+  let values = new Map<string, string>()
+  values.set(field, 'value')
+  if (reset) { values.set('recordOffset', '0') }
+  functions.push(fn(['function ' + name + '(state: AppState, value: ' + type + '): AppState {',
+    '  return ' + changed(fields, values) + ';', '}']))
+}
+
+function adjustment(fields: Field[], functions: string[], form: string[], f: ListField): void {
+  recordControl(fields, functions, 'setAdjustment', 'recChange', 'string', false)
+  let draft = 'state.' + draftOf(f)
+  let valid = validRecordNumber(draft) + ' && ' + validRecordNumber('state.recChange') + ' && strings.toNumber(state.recChange, 0) > 0'
+  let values = new Map<string, string>()
+  values.set(draftOf(f), 'strings.fromNumber(next)')
+  values.set('recChange', '""')
+  functions.push(fn(['function adjustRecord(state: AppState, direction: number): AppState {',
+    '  if (state.editingRow < 0 || !(' + valid + ')) { return state; }',
+    '  let next: number = strings.toNumber(' + draft + ', 0) + direction * strings.toNumber(state.recChange, 0);',
+    '  return ' + changed(fields, values) + ';', '}']))
+  form.push('ui.When(state.editingRow >= 0, ui.TextField("default", ' + quote('Adjust ' + f.label + ' by') +
+    ', state.recChange, "setAdjustment", "number"))')
+  form.push('ui.When(state.editingRow >= 0, ui.ActionBar("end", [ui.Button("secondary", "Subtract", "adjustRecord", -1, ' +
+    valid + '), ui.Button("secondary", "Add amount", "adjustRecord", 1, ' + valid + ')]))')
+}
+
+function recordConstraint(list: SketchList, layout: RecordLayout): string {
+  let tests: string[] = []
+  if (layout.group) {
+    let key = list.fields.find((f: ListField): boolean => f.id === layout.group)!
+    tests.push(draftValue(key) + ' !== ""')
+  }
+  if (layout.settle) {
+    let amount = draftValue(list.fields.find((f: ListField): boolean => f.id === layout.amount)!)
+    // Integer cents, including zero to register a non-payer. Keep the sum exact at the VM array limit.
+    tests.push(amount + ' >= 0 && ' + amount + ' <= 100000000 && math.round(' + amount + ' * 100) / 100 === ' + amount)
+  }
+  if (layout.operation === 'divide') {
+    let denominator = list.fields.filter((f: ListField): boolean => f.kind === 'number')[layout.reverse ? 0 : 1]
+    tests.push('math.abs(' + draftValue(denominator) + ') >= 0.000000000001')
+  }
+  return tests.join(' && ')
+}
+
+function recordPanels(list: SketchList, layout: RecordLayout, fields: Field[], functions: string[], view: string[],
+    form: string[], shown: (f: ListField) => string): void {
+  let field = (id: string): ListField => list.fields.find((f: ListField): boolean => f.id === id)!
+  if (layout.adjust) {
+    // Adjustments change the editing draft. Save and Cancel still own the transaction.
+    let controls: string[] = []
+    adjustment(fields, functions, controls, field(layout.adjust))
+    for (let i = 0; i < controls.length; i++) { form.splice(list.fields.length + i, 0, controls[i]) }
+  }
+  if (layout.details) {
+    recordControl(fields, functions, 'openRecord', 'recOpen', 'number', false)
+    let details: string[] = []
+    for (let f of list.fields) {
+      let value = f.kind === 'toggle' ? 'ui.booleanToString(e.' + f.id + ')' :
+        (f.kind === 'number' ? 'e.typed_' + f.id : shown(f))
+      details.push('ui.Text("body", ' + quote(f.label + ': ') + ' + ' + value + ')')
+    }
+    details.push('ui.Button("secondary", "Close details", "openRecord", -1, true)')
+    view.push('if (state.recOpen >= 0 && state.recOpen < entryCount) {',
+      '  let e: LogEntry = state.entries[state.recOpen];',
+      '  sections.push(ui.Section("content", "Details", "", [' + details.join(', ') + ']));', '}')
+  }
+  if (layout.status) {
+    view.push('let recOn: number = 0;',
+      'for (let recFlag: LogEntry of state.entries) { if (recFlag.' + layout.status + ') { recOn = recOn + 1; } }')
+    form.push('ui.Progress("default", ' + quote(field(layout.status).label + ': ') +
+      ' + ui.numberToString(recOn) + " of " + ui.numberToString(entryCount) + " · Off: " + ui.numberToString(entryCount - recOn), recOn, math.max(1, entryCount))')
+  }
+  if (layout.group) {
+    recordControl(fields, functions, 'summaryPage', 'recPage', 'number', false)
+    let label = layout.amount ? field(layout.amount).label : 'Count'
+    let display = 'ui.numberToString(recAmount)'
+    if (layout.amount) {
+      let amount = field(layout.amount)
+      if (isTime(amount.measure)) {
+        display += ' + ' + quote(amount.measure === 'minutes' ? ' min' : ' s')
+      } else {
+        display = amountText(amount.measure, amount.unit, 'recAmount', amount.decimals)
+      }
+    }
+    let title = layout.settle ? 'Equal split' : label + ' by ' + field(layout.group).label
+    for (let line of recordSummary(layout, quote(title), display)) { view.push(line) }
+  }
+}
+
+function rowExpression(list: SketchList, layout: RecordLayout, row: string): string {
+  let numbers = list.fields.filter((f: ListField): boolean => f.kind === 'number')
+  let binding = new Binding()
+  binding.formula = layout.operation
+  binding.a = row + '.' + numbers[layout.reverse ? 1 : 0].id
+  binding.b = row + '.' + numbers[layout.reverse ? 0 : 1].id
+  return formulaExpr(binding)
+}
+
+function editHandlers(list: SketchList, fields: Field[], functions: string[], extras: Field[]): void {
+  let start = new Map<string, string>()
+  let cancel = new Map<string, string>()
+  start.set('editingRow', 'value')
+  // Preserve the Add form while editing. An active removal can still be undone after Cancel.
+  cancel.set('editingRow', '-1')
+  for (let extra of extras) {
+    if (extra.name === 'recOpen') { start.set(extra.name, '-1') }
+    if (extra.name === 'recChange') { start.set(extra.name, '""') }
+  }
+  for (let f of list.fields) {
+    let source = 'selected.' + f.id
+    start.set('prior_' + f.id, 'state.' + draftOf(f))
+    start.set(draftOf(f), f.kind === 'number' ? 'selected.typed_' + f.id : source)
+    cancel.set(draftOf(f), 'state.prior_' + f.id)
+  }
+  functions.push(fn(['function editRecord(state: AppState, value: number): AppState {',
+    '  if (value < 0 || value >= state.entries.length() || state.editingRow >= 0) { return state; }',
+    '  let selected: LogEntry = state.entries[value];',
+    '  return ' + changed(fields, start) + ';', '}']))
+  functions.push(fn(['function cancelRecord(state: AppState, ignored: number): AppState {',
+    '  return ' + changed(fields, cancel) + ';', '}']))
+  let page = new Map<string, string>()
+  page.set('recordOffset', 'value')
+  functions.push(fn(['function recordPage(state: AppState, value: number): AppState {',
+    '  if (value < 0 || value >= state.entries.length() || state.editingRow >= 0) { return state; }',
+    '  return ' + changed(fields, page) + ';', '}']))
+}
+
 function listPart(comp: Composition, list: SketchList, fields: Field[]): FragmentSpec {
+  let layout = comp.recordLayout
+  let editable = layout !== null
+  let extras = layout !== null ? recordExtras(layout) : []
+  fields = fields.concat(extras)
+  let constraint = layout !== null ? recordConstraint(list, layout) : ''
+  if (layout !== null && layout.group.length > 0) {
+    let room = '(state.editingRow >= 0 || state.entries.length() < ' + SUMMARY_ROWS.toString() + ')'
+    constraint = constraint.length > 0 ? '(' + constraint + ') && ' + room : room
+  }
   let entryClass: string[] = ['@jsonable', 'class LogEntry {']
   for (let f of list.fields) { entryClass.push('  ' + f.id + ': ' + entryType(f) + ';') }
+  if (editable) {
+    for (let f of list.fields) { if (f.kind === 'number') { entryClass.push('  typed_' + f.id + ': string;') } }
+  }
   entryClass.push('  minute: number;')
   let answering = entryAnswerEvent(comp)
   if (answering.length > 0) { entryClass.push('  status: string;') }
@@ -4190,27 +3736,89 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
   added.set('entries', 'out')
   // Adding is the next thing done: a removal can no longer be undone.
   added.set('removedEntries', 'none')
-  // Typed fields empty for the next entry; a time and an on/off keep what was set.
-  for (let f of list.fields) { if (draftType(f) === 'string') { added.set(draftOf(f), '""') } }
+  // Reset typed fields for the next entry; time, date and toggle keep what was set.
+  for (let f of list.fields) {
+    if (draftType(f) === 'string') { added.set(draftOf(f), editable ? draftInit(f) : '""') }
+  }
+  if (editable) {
+    editHandlers(list, fields, functions, extras)
+    if (layout!.details) { added.set('recOpen', '-1') }
+    if (layout!.group) { added.set('recPage', '0') }
+    if (layout!.search.length > 0) { added.set('recQuery', '""') }
+    added.set('editingRow', '-1')
+    added.set('recordOffset', '0')
+  }
   let calls = effectCallsAt(comp, 'entry_added')
   if (comp.events.some((e: SketchEvent): boolean => comp.moments.get(e.id) === 'entry_added' && e.id !== answering)) {
     added.set('effectStatus', '"pending"')
   }
   let add: string[] = ['function addEntry(state: AppState, ignored: number): AppState {']
   // An entry needs its words, or else its number; a list with neither adds one per tap.
-  let required = firstField(list, 'text') ?? firstField(list, 'number')
+  let required = list.fields.find((f: ListField): boolean => !f.appended && f.kind === 'text') ??
+    list.fields.find((f: ListField): boolean => !f.appended && f.kind === 'number') ?? null
   if (required !== null) { add.push('  if (strings.trim(state.' + draftOf(required) + ') === "") { return state; }') }
+  if (constraint.length > 0) { add.push('  if (!(' + constraint + ')) { return state; }') }
   if (callsNeedLocals(comp, 'entry_added')) { for (let l of inputLocals(comp)) { add.push(l) } }
   let members: string[] = []
   for (let f of list.fields) { members.push(f.id + ': ' + draftValue(f)) }
+  if (editable) {
+    for (let f of list.fields) {
+      if (f.kind === 'number') { members.push('typed_' + f.id + ': state.' + draftOf(f)) }
+    }
+  }
   members.push('minute: time.hourOfDay() * 60 + time.minuteOfHour()')
   if (answering.length > 0) { members.push('status: "pending"') }
   add.push('  let none: LogEntry[] = [];')
+  if (editable) {
+    add.push('  if (state.editingRow >= state.entries.length()) { return state; }')
+    for (let f of list.fields) {
+      if (f.kind === 'number') {
+        let at = 'state.' + draftOf(f)
+        add.push('  if (!(' + validRecordNumber(at) + ')) { return state; }')
+      }
+    }
+    add.push('  let originalMinute: number = time.hourOfDay() * 60 + time.minuteOfHour();')
+    add.push('  if (state.editingRow >= 0) { originalMinute = state.entries[state.editingRow].minute; }')
+    members[members.length - 1] = 'minute: originalMinute'
+  }
   add.push('  let entry: LogEntry = {' + members.join(', ') + '};')
   add.push('  let out: LogEntry[] = [];')
-  add.push('  for (let e: LogEntry of state.entries) { out.push(e); }')
-  add.push('  out.push(entry);')
+  let ranked = layout !== null && (layout.order === 'high' || layout.order === 'low')
+  let ordered = layout !== null && !ranked && layout.order.length > 0 ? recordTime(list) : null
+  let restoreOrder = ''
+  if (ordered !== null || ranked) {
+    // The view traverses entries backwards. Keep equal keys in insertion order on screen;
+    // an edit retains its place among ties and moves only if the key changes.
+    let a = ranked ? '(' + rowExpression(list, layout!, 'entry') + ')' : 'entry.' + ordered!.id
+    let b = ranked ? '(' + rowExpression(list, layout!, 'e') + ')' : 'e.' + ordered!.id
+    let cmp = layout!.order === 'earliest' || layout!.order === 'low' ? ' > ' : ' < '
+    // The saved index may be stale after an edit. Use it only to break ties.
+    restoreOrder = a + cmp + b + ' || (' + a + ' === ' + b + ' && i >= state.removedAt)'
+    add.push('  let position: number = 0;', '  let inserted: boolean = false;')
+    add.push('  for (let e: LogEntry of state.entries) {', '    if (position !== state.editingRow) {')
+    add.push('      if (!inserted && (' + a + cmp + b + ' || (' + a +
+      ' === ' + b + ' && position > state.editingRow))) { out.push(entry); inserted = true; }')
+    add.push('      out.push(e);', '    }', '    position = position + 1;', '  }', '  if (!inserted) { out.push(entry); }')
+  } else if (editable) {
+    add.push('  let position: number = 0;')
+    add.push('  for (let e: LogEntry of state.entries) {')
+    add.push('    if (position === state.editingRow) { out.push(entry); } else { out.push(e); }')
+    add.push('    position = position + 1;', '  }', '  if (state.editingRow < 0) { out.push(entry); }')
+  } else {
+    add.push('  for (let e: LogEntry of state.entries) { out.push(e); }')
+    add.push('  out.push(entry);')
+  }
   for (let c of calls) { add.push(c) }
+  if (editable) {
+    let saved = new Map<string, string>()
+    saved.set('entries', 'out')
+    saved.set('editingRow', '-1')
+    if (layout !== null && layout.details) { saved.set('recOpen', '-1') }
+    if (layout !== null && layout.group) { saved.set('recPage', '0') }
+    if (ranked || layout!.search.length > 0) { saved.set('recordOffset', '0') }
+    for (let f of list.fields) { saved.set(draftOf(f), 'state.prior_' + f.id) }
+    add.push('  if (state.editingRow >= 0) { return ' + changed(fields, saved) + '; }')
+  }
   add.push('  return ' + changed(fields, added) + ';')
   add.push('}')
   functions.push(fn(add))
@@ -4274,6 +3882,11 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
   removed.set('entries', 'out')
   removed.set('removedEntries', 'gone')
   removed.set('removedAt', 'value')
+  if (editable) {
+    removed.set('recordOffset', '0')
+    if (layout !== null && layout.details) { removed.set('recOpen', '-1') }
+    if (layout !== null && layout.group) { removed.set('recPage', '0') }
+  }
   functions.push(fn(['function removeEntry(state: AppState, value: number): AppState {',
     '  let out: LogEntry[] = [];',
     '  let gone: LogEntry[] = [];',
@@ -4289,22 +3902,29 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
   restored.set('entries', 'out')
   restored.set('removedEntries', 'none')
   restored.set('removedAt', '-1')
+  if (layout !== null && layout.details) { restored.set('recOpen', '-1') }
+  if (layout !== null && layout.group) { restored.set('recPage', '0') }
   let expired: Map<string, string> = new Map<string, string>()
   expired.set('removedEntries', 'none')
   expired.set('removedAt', '-1')
-  functions.push(fn(['function undoRemove(state: AppState, ignored: number): AppState {',
+  let undo = ['function undoRemove(state: AppState, ignored: number): AppState {',
     '  if (state.removedEntries.length() === 0) { return state; }',
     '  let out: LogEntry[] = [];',
     '  let none: LogEntry[] = [];',
-    '  let i: number = 0;',
-    '  while (i < state.entries.length()) {',
-    '    if (i === state.removedAt) { out.push(state.removedEntries[0]); }',
-    '    out.push(state.entries[i]);',
-    '    i = i + 1;',
-    '  }',
-    '  if (state.removedAt >= state.entries.length()) { out.push(state.removedEntries[0]); }',
-    '  return ' + changed(fields, restored) + ';',
-    '}']))
+    '  let i: number = 0;']
+  if (restoreOrder.length > 0) {
+    undo.push('  let entry: LogEntry = state.removedEntries[0];', '  let inserted: boolean = false;',
+      '  for (let e: LogEntry of state.entries) {',
+      '    if (!inserted && (' + restoreOrder + ')) { out.push(entry); inserted = true; }',
+      '    out.push(e);', '    i = i + 1;', '  }', '  if (!inserted) { out.push(entry); }')
+  } else {
+    undo.push('  while (i < state.entries.length()) {',
+      '    if (i === state.removedAt) { out.push(state.removedEntries[0]); }',
+      '    out.push(state.entries[i]);', '    i = i + 1;', '  }',
+      '  if (state.removedAt >= state.entries.length()) { out.push(state.removedEntries[0]); }')
+  }
+  undo.push('  return ' + changed(fields, restored) + ';', '}')
+  functions.push(fn(undo))
 
   // "Removed / Undo" is for the moment after a removal: it goes by itself, also when the program is opened later.
   functions.push(fn(['function expireUndo(state: AppState, elapsedMs: number): AppState {',
@@ -4323,7 +3943,29 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
   }
   // Add is off until the entry has what addEntry needs, so the tap is never silently ignored.
   let canAdd = required !== null ? 'strings.trim(state.' + draftOf(required) + ') !== ""' : 'true'
-  form.push('ui.ActionBar("end", [ui.Button("primary", "Add", "addEntry", 0, ' + canAdd + ')])')
+  if (constraint.length > 0) { canAdd += ' && ' + constraint }
+  if (layout !== null && layout.group.length > 0) {
+    form.push('ui.When(entryCount >= ' + SUMMARY_ROWS.toString() + ', ui.Text("body", "Limit: ' + SUMMARY_ROWS.toString() +
+      ' records. Edit or remove an existing record before adding another."))')
+  }
+  if (layout !== null && layout.operation === 'divide') {
+    form.push('ui.Text("body", ' + quote(recordNumbers(list)[layout.reverse ? 0 : 1] + ' must not be zero.') + ')')
+  }
+  if (layout !== null && layout.settle) {
+    form.push('ui.Text("body", "Enter each name and an amount from 0 to 100,000,000 with at most two decimal places. Use zero for someone who paid nothing.")')
+  }
+  if (editable) {
+    for (let f of list.fields) {
+      if (f.kind === 'number') {
+        let at = 'state.' + draftOf(f)
+        canAdd += ' && ' + validRecordNumber(at)
+      }
+    }
+    form.push('ui.When(state.editingRow < 0, ui.ActionBar("end", [ui.Button("primary", "Add", "addEntry", 0, ' + canAdd + ')]))')
+    form.push('ui.When(state.editingRow >= 0, ui.ActionBar("end", [ui.Button("secondary", "Cancel", "cancelRecord", 0, true), ui.Button("primary", "Save changes", "addEntry", 0, ' + canAdd + ')]))')
+  } else {
+    form.push('ui.ActionBar("end", [ui.Button("primary", "Add", "addEntry", 0, ' + canAdd + ')])')
+  }
   // Laps are made by the stopwatch's Lap button: there is no form to type one in.
   let laps = hasLaps(comp)
   if (laps) { form = [] }
@@ -4331,6 +3973,7 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
   // unless the row has buttons of its own (row_button events): then it is followed by a bar with them and Remove,
   // two children a row, so at most 10 rows.
   let rowButtons: string[] = []
+  if (editable) { rowButtons.push('ui.Button("secondary", "Edit", "editRecord", i, state.editingRow < 0)') }
   for (let e of comp.events) {
     if (comp.moments.get(e.id) !== 'row_button') { continue }
     rowButtons.push('ui.Button("secondary", ' + quote(effectOf(comp.effects.get(e.id) ?? '')!.button) + ', ' + quote(tapHandler(e.id, 'row_button')) + ', i, true)')
@@ -4351,12 +3994,44 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
     if (f === titleField || f === trailingField) { continue }
     if (f.kind === 'toggle') { flags.push(f) } else { pieces.push(shown(f)) }
   }
+  let suffix = ''
+  if (layout !== null && layout.operation.length > 0) {
+    if (layout.suffixInput.length > 0) { suffix = ' + " " + state.' + layout.suffixInput }
+    if (trailingField !== null) { pieces.push(shown(trailingField)) }
+    let label = layout.rowLabel
+    if (label.length === 0 && layout.operation === 'divide') {
+      let numbers = recordNumbers(list)
+      label = numbers[layout.reverse ? 1 : 0] + ' / ' + numbers[layout.reverse ? 0 : 1]
+    }
+    let prefix = label.length > 0 ? quote(label + ': ') + ' + ' : ''
+    trailing = prefix + 'ui.formatNumber(' + rowExpression(list, layout, 'e') + ', ' + layout.decimals.toString() + ')' + suffix
+  }
   pieces.push('"Added " + ui.clockToString(e.minute)')
   let view: string[] = ['let rows: ui.View[] = [];',
     'let i: number = entryCount - 1;',
     'while (i >= 0 && i > entryCount - ' + (comp.widget ? '5' : (rowButtons.length > 0 ? '11' : '21')) + ') {',
     '  let e: LogEntry = state.entries[i];',
     '  let sub: string = ' + pieces.join(' + " · " + ') + ';']
+  if (editable) {
+    view[1] = 'let i: number = entryCount - 1 - state.recordOffset;'
+    view[2] = 'while (i >= 0 && i > entryCount - state.recordOffset - 11) {'
+  }
+  let searching = layout !== null && layout.search.length > 0
+  if (searching) {
+    recordControl(fields, functions, 'searchRecords', 'recQuery', 'string', true)
+    // Settlement already declares recAt in a nested scope. Vera rejects shadowing in either direction.
+    let cursor = layout!.settle ? 'recSearchAt' : 'recAt'
+    let tests = layout!.search.map((id: string): string => 'strings.contains(strings.toLowerCase(state.entries[' + cursor + '].' + id + '), recNeedle)')
+    view.splice(1, 2, 'let recNeedle: string = strings.toLowerCase(strings.trim(state.recQuery));',
+      'let recMatches: number[] = [];', 'let ' + cursor + ': number = 0;',
+      'while (' + cursor + ' < entryCount) {',
+      '  if (recNeedle === "" || ' + tests.join(' || ') + ') { recMatches.push(' + cursor + '); }',
+      '  ' + cursor + ' = ' + cursor + ' + 1;', '}',
+      'let recFound: number = recMatches.length();',
+      'let recCursor: number = recFound - 1 - state.recordOffset;',
+      'while (recCursor >= 0 && recCursor > recFound - state.recordOffset - 11) {',
+      '  let i: number = recMatches[recCursor];')
+  }
   for (let f of flags) { view.push('  if (e.' + f.id + ') { sub = ' + quote(f.label + ' · ') + ' + sub; }') }
   if (answering.length > 0) {
     let done = effectOf(comp.effects.get(answering) ?? '')!.done
@@ -4367,16 +4042,27 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
     view.push('  sub = note + " · " + sub;')
   }
   if (rowButtons.length > 0) {
-    view.push('  rows.push(ui.ListItem("default", ' + title + ', sub, ' + trailing + ', "", 0, false, ""));')
-    view.push('  rows.push(ui.ActionBar("end", [' + rowButtons.join(', ') + ', ui.Button("secondary", "Remove", "removeEntry", i, true)]));')
+    view.push('  rows.push(ui.ListItem("default", ' + title + ', sub, ' + trailing + ', ' +
+      (layout !== null && layout.details ? '"openRecord", i, state.editingRow < 0, ""' : '"", 0, false, ""') + '));')
+    let removable = editable ? 'state.editingRow < 0' : 'true'
+    view.push('  rows.push(ui.ActionBar("end", [' + rowButtons.join(', ') + ', ui.Button("secondary", "Remove", "removeEntry", i, ' + removable + ')]));')
   } else {
     // A row and an action bar with one button are drawn as one row with the button at its end.
     view.push('  rows.push(ui.ListItem("default", ' + title + ', sub, ' + trailing + ', "", 0, false, ""));')
     view.push('  rows.push(ui.ActionBar("end", [ui.Button("secondary", "Remove", "removeEntry", i, true)]));')
   }
-  view.push('  i = i - 1;')
+  view.push(searching ? '  recCursor = recCursor - 1;' : '  i = i - 1;')
   view.push('}')
-  let listNodes: string[] = ['ui.SectionHeader("default", ' + quote(list.label) + ', "Newest first", ui.numberToString(entryCount))',
+  if (layout !== null) { recordPanels(list, layout, fields, functions, view, form, shown) }
+  if (layout !== null && layout.total) {
+    view.push('let rowSum: number = 0;')
+    view.push('for (let item: LogEntry of state.entries) { rowSum = rowSum + (' + rowExpression(list, layout, 'item') + '); }')
+    form.push('ui.Stat("default", "Total", ui.formatNumber(rowSum, ' + layout.decimals.toString() + ')' + suffix + ', "", "chart")')
+  }
+  let ordering = ordered === null ? 'Newest first' : ordered.label + (layout!.order === 'earliest' ? ': earliest first' : ': latest first')
+  if (ranked) { ordering = layout!.order === 'high' ? 'Highest result first' : 'Lowest result first' }
+  if (layout !== null && layout.details) { ordering += ' · Tap a row for details' }
+  let listNodes: string[] = ['ui.SectionHeader("default", ' + quote(list.label) + ', ' + quote(ordering) + ', ui.numberToString(entryCount))',
     'ui.When(entryCount === 0, ui.EmptyState("default", "Nothing added yet", ' +
     quote(laps ? 'Start the stopwatch and tap Lap.' : (form.length > 1 ? 'Fill in the fields above and tap Add.' : 'Tap Add to add one.')) + ', "", "", "list"))',
     'ui.When(entryCount > 0, ui.ListGroup("default", "", rows))',
@@ -4384,6 +4070,18 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
     // The interval moves with the number of entries: a second removal while the first Undo shows must start the six seconds again,
     // and a ticker that is running is left alone unless its interval changed (VeraPreview.reconcileTimers).
     'ui.Ticker("default", "undoClock", 6000 + state.entries.length() % 7, state.removedEntries.length() > 0, "expireUndo")']
+  if (editable) {
+    listNodes[3] = 'ui.When(state.editingRow < 0 && state.removedEntries.length() > 0, ui.Snackbar("default", "Removed", "Undo", "undoRemove"))'
+    listNodes[4] = 'ui.Ticker("default", "undoClock", 6000 + state.entries.length() % 7, state.editingRow < 0 && state.removedEntries.length() > 0, "expireUndo")'
+    listNodes.push('ui.When(entryCount > 10, ui.ActionBar("end", [ui.Button("secondary", "Newer", "recordPage", state.recordOffset - 10, state.editingRow < 0 && state.recordOffset > 0), ui.Button("secondary", "Older", "recordPage", state.recordOffset + 10, state.editingRow < 0 && state.recordOffset + 10 < entryCount)]))')
+  }
+  if (searching) {
+    let labels = list.fields.filter((f: ListField): boolean => layout!.search.indexOf(f.id) >= 0).map((f: ListField): string => f.label)
+    listNodes[2] = 'ui.When(recFound > 0, ui.ListGroup("default", "", rows))'
+    listNodes[5] = listNodes[5].replace(/entryCount/g, 'recFound')
+    listNodes.splice(1, 0, 'ui.TextField("default", ' + quote('Search ' + labels.join(', ')) + ', state.recQuery, "searchRecords")',
+      'ui.Text("body", "Matches: " + ui.numberToString(recFound))')
+  }
   if (comp.widget) {
     for (let node of form.concat(listNodes)) { view.push('sets.push(' + node + ');') }
   } else {
@@ -4391,7 +4089,7 @@ function listPart(comp: Composition, list: SketchList, fields: Field[]): Fragmen
     view.push('sections.push(ui.Section("content", "", "", [' + listNodes.join(', ') + ']));')
   }
   let init = '  let emptyEntries: LogEntry[] = [];'
-  let fieldsInit = entryFields(list)
+  let fieldsInit = entryFields(list, editable).concat(extras)
   if (list.fields.some((f: ListField): boolean => !isNaN(f.seed))) {
     // The entry the request names: its number, the rest as an empty form would leave them, stamped now.
     let seeded: string[] = []
@@ -4493,7 +4191,7 @@ export function compositionParts(comp: Composition): FragmentSpec[] {
   let sketch = comp.sketch
   let fields: Field[] = inputFields(comp)
   if (hasClock(sketch)) { fields = fields.concat(clockFields()) }
-  if (sketch.list !== null) { fields = fields.concat(entryFields(sketch.list)) }
+  if (sketch.list !== null) { fields = fields.concat(entryFields(sketch.list, comp.recordLayout !== null)) }
   fields = fields.concat(effectFields(comp))
   let figs = figuresOf(comp)
   let parts: FragmentSpec[] = []
@@ -4508,13 +4206,16 @@ export function compositionParts(comp: Composition): FragmentSpec[] {
   if (comp.widget) { parts.push(widgetPart()) }
   // One view block for the whole composition, as a catalogue block has one: the figures every part draws from stay
   // inside it, out of the way of any other block on the same screen.
+  // Array declarations and the empty widget wrapper alone would add a blank Overview tab.
+  let drawsWidget = parts.some((p: FragmentSpec): boolean =>
+    p.kind !== 'figures' && p.kind !== 'widget' && p.viewBlock.length > 0)
   let view: string[] = ['{']
   for (let p of parts) {
     for (let line of p.viewBlock.split('\n')) { if (line.length > 0) { view.push('  ' + line) } }
     p.viewBlock = ''
   }
   view.push('}')
-  let screen = part('screen', [], [], view)
+  let screen = part('screen', [], [], !comp.widget || drawsWidget ? view : [])
   screen.tab = 'Overview'
   parts.push(screen)
   let settings = settingsPart(folding)
@@ -4584,7 +4285,7 @@ export function partsContract(comp: Composition): PartsContract {
  * could not be written they have nothing to do, and are left off.
  */
 export function inputsOnlyForCustom(comp: Composition): string[] {
-  let read: string[] = [comp.countdownFrom]
+  let read: string[] = [comp.countdownFrom, comp.recordLayout?.suffixInput ?? '', comp.recordLayout?.roster ?? '']
   comp.bindings.forEach((b: Binding) => {
     read.push(b.a)
     read.push(b.b)
@@ -4652,6 +4353,16 @@ export function screenPlan(comp: Composition, blockValues: Map<string, string>[]
   plan.globals.set('__SUPPORTING__', inQuotes(sketch.subtitle))
   // A clock says what a timed screen is about; a list icon says nothing about the subject, so a screen with only a list gets none.
   plan.globals.set('__HEADER_ICON__', hasClock(sketch) ? 'clock' : '')
+  // The writer fills the hole later. Only a live interaction can precede a calculated result.
+  // Keep the rule with the plan so previously saved screens keep their order.
+  if (!comp.widget && comp.custom.length > 0 && comp.blocks.length === 0 && comp.events.length === 0) {
+    let result = sketch.values.some((v: SketchValue): boolean => !v.hidden && comp.bindings.has(v.id))
+    if (sketch.hasCountdown && !result && sketch.list === null) {
+      plan.globals.set('__CONTROLS_FIRST__', 'duration')
+    } else if (!hasClock(sketch) && (result || comp.inputs.length > 0 || sketch.list !== null)) {
+      plan.globals.set('__CONTROLS_FIRST__', result ? 'live' : 'direct')
+    }
+  }
 
   for (let input of comp.inputs) { plan.state.push(new StateItem(input.id, 'input', inputType(input), input.label)) }
   for (let k of sketch.constants) { plan.state.push(new StateItem(k.id, 'constant', 'number', k.label)) }
@@ -4659,7 +4370,7 @@ export function screenPlan(comp: Composition, blockValues: Map<string, string>[]
   if (hasClock(sketch)) { plan.state.push(new StateItem('clock', 'clock', 'number', sketch.hasCountdown ? sketch.countdown : sketch.stopwatch)) }
   if (sketch.list !== null) { plan.state.push(new StateItem('entries', 'list', 'LogEntry[]', sketch.list.label)) }
 
-  // The composer's parts, then the catalogue's sections, then the custom section: the order they are on the screen in.
+  // Keep component numbers stable even when a view goes first.
   let parts = compositionParts(comp)
   for (let p of parts) { plan.components.push(new PlanComponent(FILL_PART, p, new Map<string, string>())) }
   let blocks = compositionBlocks(comp)
@@ -4717,15 +4428,7 @@ export function screenPlan(comp: Composition, blockValues: Map<string, string>[]
     add(slot, FILL_EFFECT, partAt('effects'), comp.effects.get(e.id) ?? '')
   }
   let block = parts.length
-  for (let i = 0; i < comp.readyKinds.length; i++) {
-    if (comp.readyKinds[i].length === 0) { continue }
-    let slot = new PlanSlot('ready.' + i.toString(), sketch.ready[i])
-    // The section chosen may be a reader put in its place (readLogInCharts).
-    slot.accepts = unique(READY_KINDS.concat([comp.readyKinds[i]]))
-    add(slot, FILL_BLOCK, block++)
-  }
-  // The live figures' section comes after the ready needs' blocks and before the sections that took a part's place (readLive runs
-  // before chooseSections), so it has a slot of its own here, or every slot after it points one section too early.
+  // The live block comes before any layouts added after the parts are bound.
   if (comp.blocks.indexOf(LIVE_KIND) >= 0) {
     let slot = new PlanSlot('live', 'fetches ' + comp.live.map((l: SketchLive): string => l.label).join(', ') + ' as they are now')
     slot.accepts = [LIVE_KIND]
@@ -4961,34 +4664,153 @@ export type SketchAsk = (system: string, user: string, onText: (soFar: string) =
 /** Asks Jev: request body -> response body, '' when there was none. */
 export type JevAsk = (body: string) => Promise<string>
 
+/** Bind a row formula only if its operands, arithmetic and worked example agree. Never consume prose as a formula. */
+function bindRecordFigures(comp: Composition, list: SketchList, layout: RecordLayout): void {
+  if (layout.operation.length === 0) { return }
+  let fields = list.fields.filter((f: ListField): boolean => f.kind === 'number')
+  let a = fields[layout.reverse ? 1 : 0].id
+  let b = fields[layout.reverse ? 0 : 1].id
+  let op = layout.operation === 'divide' ? '/' : layout.operation === 'multiply' ? '*' : (layout.operation === 'add' ? '+' : '-')
+  let row = -1
+  for (let i = 0; i < comp.custom.length; i++) {
+    let v = comp.recordFigures.get(comp.custom[i])
+    if (v === undefined || v.hidden || v.yesNo || !isFinite(v.result) || (v.format !== 'money' && v.format !== 'plain')) { continue }
+    let x = v.given.get(a), y = v.given.get(b)
+    if (x === undefined || y === undefined || !isFinite(x) || !isFinite(y)) { continue }
+    if (op === '/' && Math.abs(y) < 1e-12) { continue }
+    let parsed = parseFormula(a + op + b, [a, b])
+    if (parsed.node === null) { continue }
+    let got = evalFormula(parsed.node, v.given)
+    if (!isFinite(got) || Math.abs(got - v.result) > 0.000001) { continue }
+    let formula = v.formula.replace(/\s/g, '')
+    // entryTotal always sums the first numeric field. A computed sum is not interchangeable.
+    if ((layout.covered[i] !== 'result' && layout.covered[i] !== 'rank') || (formula !== a + op + b && (op === '-' || op === '/' || formula !== b + op + a))) { continue }
+    // A literal unit is not a reference to a same-named editable setting.
+    if (v.unit.length > 0 || layout.suffix) { continue }
+    if (v.decimals > 10 || (v.decimals >= 0 && !Number.isInteger(v.decimals))) { continue }
+    row = i
+    layout.rowLabel = v.label
+    layout.decimals = v.decimals >= 0 ? v.decimals : (v.format === 'money' ? 2 : -1)
+    break
+  }
+  if (row < 0) { return }
+  comp.custom = comp.custom.filter((_need: string, index: number): boolean => index !== row)
+}
+
+function offerRecords(sketch: Sketch, widget: boolean): boolean {
+  return !widget && sketch.list !== null && sketch.list.fields.length > 0 && !hasClock(sketch) && sketch.events.length === 0
+}
+
+function recordTime(list: SketchList): ListField | null {
+  let times = list.fields.filter((f: ListField): boolean => f.kind === 'time' || f.kind === 'date')
+  return times.length === 1 ? times[0] : null
+}
+
+function recordNumbers(list: SketchList): string[] {
+  return list.fields.filter((f: ListField): boolean => f.kind === 'number').map((f: ListField): string => f.label)
+}
+
+function recordSuffix(inputs: SketchInput[]): string {
+  return inputs.length === 1 && inputs[0].kind === 'text' ? inputs[0].label : ''
+}
+
+function recordNeeds(s: Sketch): string[] {
+  let needs = s.other.concat(s.values.map((v: SketchValue): string => 'the figure "' + v.label + '": ' + v.means + figureForm(v)))
+  return needs.concat(s.ready)
+}
+
+/** Resolve only the choices offered for the original fields. Composition may have removed or reordered needs. */
+export function bindRecordLayout(comp: Composition, reply: string, offered: string[], fields: string[], suffix: string): void {
+  let s = comp.sketch
+  let list = s.list
+  // An unused scalar input does not change the row schema. All fields and any unit binding
+  // must still match exactly.
+  let incompatible = comp.dropped.length > comp.unusedInputCount
+  if (list === null || comp.widget || comp.provisional || comp.blocks.length > 0 || incompatible ||
+    comp.unbound.length > 0 || comp.unboundNeeds.length > 0 || comp.phoneNeeds.length > 0 || hasClock(s) ||
+    s.events.length > 0 || s.values.some((v: SketchValue): boolean => !comp.bindings.has(v.id)) ||
+    s.inputs.some((x: SketchInput): boolean => x.id === 'editingRow' || x.id === 'rowSum') ||
+    s.values.some((v: SketchValue): boolean => v.id === 'rowSum')) { return }
+  if (list.fields.some((f: ListField): boolean => !isNaN(f.seed) || f.id.startsWith('typed_'))) { return }
+  if (fields.length !== list.fields.length || list.fields.some((f: ListField, i: number): boolean =>
+    fields[i] !== f.id + ':' + f.kind)) { return }
+  let layout = readCapabilities(reply, recordOptions(list), offered.length, suffix.length > 0, recordTime(list) !== null)
+  if (layout === null) { return }
+  // A text input may have been the query supplied by the layout itself. It is not a unit
+  // unless the verified arithmetic actually uses it. Never rebind a selected suffix.
+  if (suffix !== recordSuffix(comp.inputs) && (layout.suffix || layout.search.length === 0)) { return }
+  if (layout.suffix) { layout.suffixInput = comp.inputs[0].id }
+  // All extra handlers use private state. Never overwrite an input with a coincidentally similar name.
+  let reserved = (id: string): boolean => /^rec[A-Z]/.test(id) || id === 'recordOffset' || id.startsWith('prior_')
+  if (comp.inputs.some((input: SketchInput): boolean => reserved(input.id)) ||
+    s.values.some((v: SketchValue): boolean => reserved(v.id)) ||
+    s.constants.some((c: SketchConstant): boolean => reserved(c.id))) { return }
+  if (layout.settle) {
+    // The split choice covers an optional single participant count. An ambiguous
+    // roster or missing input stays with the writer rather than dividing by payers.
+    let numeric = comp.inputs.filter((input: SketchInput): boolean => isNumeric(input.kind))
+    if (s.inputs.some((input: SketchInput): boolean => isNumeric(input.kind) &&
+      !numeric.some((kept: SketchInput): boolean => kept.id === input.id))) { return }
+    if (numeric.length > 1 || (numeric.length === 1 && numeric[0].kind !== 'count' && numeric[0].measure !== 'count')) { return }
+    if (numeric.length === 1) { layout.roster = numeric[0].id }
+  }
+  let votes = layout.covered
+  if (layout.search.length > 0) {
+    // A scalar placeholder for a filtered count is not the answer. The list computes its
+    // count from the visible matches. Keep downstream arithmetic and unrelated values intact.
+    for (let v of s.values) {
+      let need = 'the figure "' + v.label + '": ' + v.means + figureForm(v)
+      let index = offered.indexOf(need)
+      if (index < 0 || offered.lastIndexOf(need) !== index || votes[index] !== 'search' ||
+        (v.formula !== '0' && v.formula !== 'entryCount') || v.hidden) { continue }
+      let used = false
+      comp.bindings.forEach((b: Binding) => {
+        if (b.a === v.id || b.b === v.id || b.reads.indexOf(v.id) >= 0) { used = true }
+      })
+      if (!used) { v.hidden = true; comp.claimed.push(v.label + ': ' + v.means) }
+    }
+  }
+  layout.covered = []
+  for (let need of comp.custom) {
+    let at = offered.indexOf(need)
+    let vote = at >= 0 && offered.lastIndexOf(need) === at ? votes[at] : ''
+    layout.covered.push(vote)
+    if (vote.length > 0 && s.other.indexOf(need) >= 0 && !comp.recordFigures.has(need) && !isScene(need)) {
+      layout.claims.push(need)
+    }
+  }
+  // A product used as an intermediate is not another statistic. Never show a second aggregate
+  // beside a planned figure unless a separate obligation explicitly requests the row sum.
+  let alreadyShown = layout.operation === 'multiply' && s.values.some((v: SketchValue): boolean =>
+    !v.hidden && v.formula === 'entry_product_total' && comp.bindings.get(v.id)?.formula === 'written')
+  if (alreadyShown || ((s.values.length > 0 || comp.recordFigures.size > 0) &&
+    !comp.custom.some((need: string, i: number): boolean => layout!.claims.indexOf(need) >= 0 &&
+      layout!.covered[i] === 'total'))) { layout.total = false }
+  comp.recordLayout = layout
+  bindRecordFigures(comp, list, layout)
+  let features: string[] = [layout.operation || layout.order || 'editable']
+  if (layout.operation && layout.order) { features.push(layout.order) }
+  if (layout.group) { features.push(layout.settle ? 'split' : 'group') }
+  if (layout.adjust) { features.push('adjust') }
+  if (layout.details) { features.push('details') }
+  if (layout.search.length > 0) { features.push('search') }
+  if (layout.status) { features.push('status') }
+  comp.answers.push('record.layout=' + features.join('+') + ',remaining=' + comp.custom.length.toString())
+}
+
 /**
  * Runs between the plan and Jev's choices with the plan: text that settles what the plan left open (the person's answers),
  * for the plan to be drawn again with, or '' to go on with the plan as it is.
  */
 export type PlanReview = (sketch: Sketch) => Promise<string>
 
-/**
- * Jev's choices for a plan already drawn, and the composition read from them. `pre` are answers given before this call (the
- * needs plan's choices of a section or a part, NeedsChoose.ets): they are put into Jev's body and the questions they answer
- * are named in `settled`, so Jev is not asked them twice.
- */
+/** Read Jev's choices for a plan already drawn and bind supported layouts. */
 export async function composeFromSketch(result: ComposeResult, prompt: string, sketch: Sketch, askChoices: JevAsk,
-    widget: boolean = false, pre: Record<string, Object> | null = null, settled: string[] = [],
-    cancellation?: OperationCancellation, finishSettings?: FinishRequestSettings): Promise<ComposeResult> {
+    widget: boolean = false, cancellation?: OperationCancellation, finishSettings?: FinishRequestSettings): Promise<ComposeResult> {
   throwIfCancelled(cancellation)
   result.parsed = sketch
   let started = Date.now()
-  let chosen: Map<string, string> = new Map<string, string>()
-  if (pre !== null) {
-    for (let i = 0; i < sketch.ready.length; i++) {
-      let answer = pre![('ready.' + i.toString())]
-      if (answer !== undefined && answer !== null && typeof answer === 'object') {
-        let kind = (answer as Record<string, Object>)['choice']
-        if (typeof kind === 'string') { chosen.set('ready.' + i.toString(), kind as string) }
-      }
-    }
-  }
-  let request = buildComposeRequest(prompt, sketch, widget, settled, chosen)
+  let request = buildComposeRequest(prompt, sketch, widget)
   throwIfCancelled(cancellation)
   let body = await askChoices(request)
   throwIfCancelled(cancellation)
@@ -5004,8 +4826,12 @@ export async function composeFromSketch(result: ComposeResult, prompt: string, s
     result.note = 'Jev did not answer twice'
     return result
   }
-  if (pre !== null) { body = withAnswers(body, pre!) }
+  let records = offerRecords(sketch, widget)
+  let offered = records ? recordNeeds(sketch) : []
+  let fields = records ? sketch.list!.fields.map((f: ListField): string => f.id + ':' + f.kind) : []
+  let suffix = records ? recordSuffix(sketch.inputs) : ''
   let comp = readCompositionWithStart(body, sketch, widget, finishSettings)
+  if (records) { bindRecordLayout(comp, body, offered, fields, suffix) }
   result.answers = comp.answers
   if (comp.unbound.length > 0) {
     result.note = 'unbound: ' + comp.unbound.join('; ')
@@ -5023,19 +4849,4 @@ export async function composeFromSketch(result: ComposeResult, prompt: string, s
     (comp.custom.length > 0 ? ', custom: ' + comp.custom.join('; ') : '') +
     (comp.dropped.length > 0 ? '; left out: ' + comp.dropped.join('; ') : '')
   return result
-}
-
-/** Jev's body with more answers in it, which win over any of the same name. */
-function withAnswers(body: string, more: Record<string, Object>): string {
-  try {
-    let parsed = JSON.parse(body) as Record<string, Object>
-    let answers: Record<string, Object> = {}
-    let found = parsed['answers']
-    if (found !== null && found !== undefined) { answers = found as Record<string, Object> }
-    Object.keys(more).forEach((key: string) => { answers[key] = more[key] })
-    parsed['answers'] = answers
-    return JSON.stringify(parsed)
-  } catch (_e) {
-    return body
-  }
 }

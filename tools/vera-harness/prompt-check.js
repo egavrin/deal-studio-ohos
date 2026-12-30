@@ -257,8 +257,8 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
   // The route and the trace are swapped per check: tpl.build answers buildScreen, traces collects trace().
   const tpl={build:async()=>{throw Error('No template build set')}},traces=[],runLogs=[];
   const route=load(path.join(base,'agent','VeraBuildRoute.ets')),agent=load(path.join(base,'agent','VeraAgent.ets')),agentHost=load(path.join(base,'agent','AgentHost.ets'));
-  // side.selectUi answers selectUiForPrompt and side.edit answers editComposition.
-  const side={compose:false,selectUi:async()=>null,edit:async()=>{throw Error('No structural edit set')},
+  // side.selectUi answers selectUiForPrompt and side.editLayout answers the resolved-layout editor.
+  const side={compose:false,selectUi:async()=>null,editLayout:async()=>{throw Error('No layout edit set')},
     editProgram:async()=>{throw Error('No program edit set')},askJev:async()=>''};
   function notBuilt(){return Object.assign(new route.RouteOutcome(),{kind:route.OUTCOME_NOT_BUILT,reason:'test'});}
   async function settle(c){for(let i=0;i<5;i++)await new Promise(r=>setTimeout(r,0));if(c.pending)await c.pending;}
@@ -269,11 +269,14 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     const controller=preview.statements.find(node=>ts.isClassDeclaration(node)&&node.name.text==='VeraPreviewController');
     assert(controller,'Preview controller class');
     const prefix=icons.slice(0,icons.indexOf('@Component')).replace(/^import .*$/gm,'').replace(/^export /gm,'')+'\n'+src.slice(0,src.indexOf('@Component')).replace(/^import .*$/gm,'');
-    const code=prefix+'\n'+controller.getText(preview).replace(/^export /,'')+'\nclass Controller { saveIcon = DEFAULT_APP_ICON; previewController = new VeraPreviewController(); '+['beginOperation','resetRunMetrics','startFresh','startNew','openWhole','setFullscreen','aboutToDisappear','hostContext','callModel','runAttempt','doRefine','traceEnd','closeRun','doGenerate','tryRoute','traceAgent','showAgent','settleQuestion','askPerson','startAttemptOne','tryStructuralEdit','confirmScreenRemovals','screensKept','refineWithModel','refineByEdits','stopGeneration','originLabel','metricWork','beginMetricAttempt','recordWriterInvocation','recordSideInvocation','markMetricsPartial','writeRunLog','finishMetrics','acceptRequest','copyMetrics','modelRequestHistory','prepareRequest','currentBase','hasResult','doSave','confirmName','cancelName','afterSave','close','commitSave','keepWidget','versionCount','isSaved'].map(n=>method(src,n)).join('\n')+' } module.exports=Controller;';
+    const code=prefix+'\n'+controller.getText(preview).replace(/^export /,'')+'\nclass Controller { saveIcon = DEFAULT_APP_ICON; previewController = new VeraPreviewController(); '+['beginOperation','resetRunMetrics','startFresh','startNew','openWhole','setFullscreen','aboutToDisappear','hostContext','callModel','runAttempt','doRefine','traceEnd','closeRun','doGenerate','tryRoute','traceAgent','showAgent','settleQuestion','askPerson','startAttemptOne','tryStructuralEdit','confirmScreenRemovals','appElapsed','finishRemovalWait','screensKept','refineWithModel','refineByEdits','stopGeneration','originLabel','metricWork','beginMetricAttempt','recordWriterInvocation','recordSideInvocation','markMetricsPartial','writeRunLog','finishMetrics','failRefinement','editSurface','makeWidgetAlone','runCompileMs','runLlmMs','acceptRequest','copyMetrics','modelRequestHistory','prepareRequest','currentBase','hasResult','doSave','confirmName','cancelName','afterSave','close','commitSave','keepWidget','versionCount','isSaved'].map(n=>method(src,n)).join('\n')+' } module.exports=Controller;';
     const compiled=ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});
     assert.equal((compiled.diagnostics||[]).filter(d=>d.category===ts.DiagnosticCategory.Error).length,0,'Extracted generation controller syntax');
     const versions=[],projects=[],toasts=[],scrollEdges=[];
     const globals={...load(path.join(base,'SelectorMetrics.ets')),
+      ...load(path.join(base,'RunStages.ets')),
+      WIDGET_ASK:'Widget: ',editSurfaceProgram:async()=>{throw Error('surface failure')},writeWidget:async()=>{throw Error('widget failure')},
+      ...load(path.join(base,'RunBreakdown.ets')), ...load(path.join(base,'RunOutcome.ets')), ...load(path.join(base,'RunFeatures.ets')),
       RunLogRecord:load(path.join(base,'VeraRunLog.ets')).RunLogRecord,appendRunLog:(_dir,rec)=>runLogs.push(rec),AppRouteParams:load(path.join(base,'AppNavigation.ets')).AppRouteParams,
       ...load(path.join(base,'AppName.ets')),withoutWidgetRequests:load(path.join(base,'ProjectText.ets')).withoutWidgetRequests,
       veraStateStamp:load(path.join(base,'VeraStateStamp.ets')).veraStateStamp,hasWidgetFunction:load(path.join(base,'WidgetStatus.ets')).hasWidgetFunction,refreshProjectListForms:()=>{},
@@ -283,14 +286,15 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
         getVersion:(projectId,versionId)=>versions.find(version=>version.projectId===projectId&&version.id===versionId)||null},
       animateTo:(options,update)=>update(),Curve:{EaseInOut:0},Edge:{Top:'top'},ensureCapabilities:async()=>{},logStep:()=>{},logMark:()=>{},trace:(name,fields)=>{traces.push({name,fields});},
       OperationController,throwIfCancelled,http,ModelGateway,ModelSettings,surfaceRouteEnabled:()=>false,refineEditEnabled:()=>false,drawsSurface:()=>false,
-      composeEnabled:()=>side.compose,composePlanEnabled:()=>false,templateSelectEnabled:()=>true,
-      buildScreen:(...a)=>tpl.build(...a),RouteRequest:route.RouteRequest,OUTCOME_AGENT:route.OUTCOME_AGENT,OUTCOME_CANCELLED:route.OUTCOME_CANCELLED,
+      composeEnabled:()=>side.compose,askSelector:()=>assert.fail('Unexpected selector call'),templateSelectEnabled:()=>true,
+      buildScreen:(...a)=>tpl.build(...a),RouteRequest:route.RouteRequest,RouteOutcome:route.RouteOutcome,OUTCOME_NOT_BUILT:route.OUTCOME_NOT_BUILT,OUTCOME_AGENT:route.OUTCOME_AGENT,OUTCOME_CANCELLED:route.OUTCOME_CANCELLED,
       AgentRequest:agent.AgentRequest,appAgentHost:(status,preview,cancelled,language,surfaceGuide,cancellation)=>Object.assign(new agentHost.AgentHost(),{status,preview,language,surfaceGuide,cancellation,cancelled:()=>cancelled()||cancellation.isCancelled(),askJev:body=>side.askJev(body,cancellation)}),traceCompile:()=>{},...(({addStage,appMs,yourMs,WHO_MODEL,WHO_PHONE})=>({addStage,appMs,yourMs,WHO_MODEL,WHO_PHONE}))(load(path.join(base,'RunStages.ets'))),...(({serviceNotes,serviceTrouble,resetServiceHealth})=>({serviceNotes,serviceTrouble,resetServiceHealth}))(load(path.join(base,'ServiceHealth.ets'))),...(({toolCalls,resetToolLog})=>({toolCalls,resetToolLog}))(load(path.join(base,'ToolLog.ets'))),settings,deepseek:deep.deepseek,
       GenerationRequest:codegen.GenerationRequest,CodeGenHarness,ToolLoopResult,ToolLoopObserver,ModelInvocation,ModelPricing:pricingMod.ModelPricing,ModelRates:pricingMod.ModelRates,RunTelemetry:telemetryMod.RunTelemetry,compileVeraSource:compiler.compileVeraSource,CompileError:compiler.CompileError,appUsesWidgetError:compiler.appUsesWidgetError,
       repairPrompt:repairMod.repairPrompt,applyRepair:repairMod.applyRepair,smokeRun:load(path.join(base,'VeraSmoke.ets')).smokeRun,
       spliceWidget:compiler.spliceWidget,carryWidget:compiler.carryWidget,widgetRepairNote:load(path.join(base,'VeraWidgetRefine.ets')).widgetRepairNote,validateWidgetOffMain:load(path.join(base,'agent/WidgetCheckTask.ets')).validateWidgetOffMain,
       selectUiForPrompt:(...a)=>side.selectUi(...a),describeCatalogForPrompt:()=>'',UI_TOOL_NOTE:'',
-      compositionFromJson:j=>j.length>0?{}:null,compositionToJson:()=>'EDITED-RECORD',editComposition:(...a)=>side.edit(...a),selectEdit:()=>null,editProgram:(...a)=>side.editProgram(...a),
+      compositionFromJson:load(path.join(base,'VeraComposition.ets')).compositionFromJson,compositionToJson:()=>'EDITED-RECORD',
+      editLayout:(...a)=>side.editLayout(...a),editProgram:(...a)=>side.editProgram(...a),
       VersionMetrics:class{constructor(){Object.assign(this,{provider:'',model:'',elapsedMs:0,runs:0,attempts:0,inputTokens:-1,cacheHitTokens:-1,outputTokens:-1,estimatedUsd:-1,partial:true});}},
       ...(({appRefinementNote,refinementKept,removedAppScreens,smokeRefinement,sourceScreenIds})=>({appRefinementNote,refinementKept,removedAppScreens,smokeRefinement,sourceScreenIds}))(load(path.join(base,'VeraAppRefine.ets'))),
       localModelConfig:{release:{rewrites:false}},rewriteProgram:async()=>{throw Error('No local rewrite expected')},
@@ -302,9 +306,10 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     c.previewController.attach(async()=>'');
     const host={filesDir:'/fixture',resourceManager:{}};
     c.getUIContext=()=>({getHostContext:()=>host,animateTo:(options,update)=>update(),getPromptAction:()=>({showToast:toast=>toasts.push(toast)})});
-    Object.assign(c,{resourcesLoaded:true,runOnOpen:false,projectId:'',baseVersionId:'',baseVersionNumber:0,nextVersionNumber:1,savedVbc2:'',naming:false,saveName:'',iconsOpen:false,leaveAfterSave:false,closing:false,pendingBase:null,acceptedBase:null,versions,projects,toasts,scrollEdges,scroller:{scrollEdge:edge=>scrollEdges.push(edge)},pathStack:{pop(){}},activeOperation:new OperationController(),pageLife:new OperationController(),skillText:'',promptTemplate:skill,surfaceGuide:'',liveState:'',stages:[],sideCalls:[],disposed:false,keyboardWindow:null,lastRequest:'',questionText:'',questionOptions:[],questionFallback:0,answerQuestion:null,attempt:1,systemPrompt:skill,uiSelected:[],previousSource:'',failedSource:'',
-      attempts:[],compiledVbc2:'',cancelRequested:false,completionBase:'',completionBaseVbc2:'',completionComposition:'',compositionJson:'',templateKinds:[],modelWrote:false,runId:0,prompt:'',refinePrompt:'',repairByEdit:true,genStartTime:Date.now(),generatedSource:'',generating:true,
-      snapshotRequestId:0,snapshotting:false,
+    Object.assign(c,{recordBench:'',layoutStateActive:false,layoutPreviewId:0,resourcesLoaded:true,runOnOpen:false,projectId:'',baseVersionId:'',baseVersionNumber:0,nextVersionNumber:1,savedVbc2:'',naming:false,saveName:'',iconsOpen:false,leaveAfterSave:false,closing:false,pendingBase:null,acceptedBase:null,versions,projects,toasts,scrollEdges,scroller:{scrollEdge:edge=>scrollEdges.push(edge)},pathStack:{pop(){}},activeOperation:new OperationController(),pageLife:new OperationController(),skillText:'',promptTemplate:skill,surfaceGuide:'',liveState:'',stages:[],sideCalls:[],disposed:false,keyboardWindow:null,lastRequest:'',questionText:'',questionOptions:[],questionFallback:0,answerQuestion:null,attempt:1,systemPrompt:skill,uiSelected:[],previousSource:'',failedSource:'',
+      attempts:[],compiledVbc2:'',cancelRequested:false,completionBase:'',completionBaseVbc2:'',completionComposition:'',compositionJson:'',templateKinds:[],modelWrote:false,runId:0,prompt:'',refinePrompt:'',carriedState:'',repairByEdit:true,genStartTime:Date.now(),generatedSource:'',generating:true,
+      snapshotRequestId:0,snapshotting:false,previewVbc2:'',
+      metricHistory:[],metricRoute:'',metricSelection:-1,metricHistoryAtStart:0,questionWaitStarted:null,questionWaitMs:0,removalWaitStarted:0,removalWaitMs:0,metricFeatures:[],
       telemetry:new telemetryMod.RunTelemetry(new pricingMod.ModelPricing('', '')),metricRunId:-1,metricPendingRuns:new Set(),metricStaleRuns:new Set(),runGateway:newGateway(),
       requestHistory:'',pendingHistory:'',pendingRequest:'',acceptedRequest:'',acceptedComposition:'',acceptedOrigin:'',acceptedMetrics:null,compiledSource:'',totalMs:0,baseError:''});
     c.addToProgram=()=>{};c.currentRun=()=>null;c.startRun=()=>{};
@@ -379,6 +384,7 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
         assert.deepEqual({...c.program},{runs:0,attempts:0,ms:0,llmMs:0,compileMs:0,inputTokens:0,cacheHitTokens:0,outputTokens:0});
         assert.deepEqual({...c.telemetry.totals},{provider:'',model:'',elapsedMs:0,runs:0,attempts:0,inputTokens:-1,cacheHitTokens:-1,outputTokens:-1,estimatedUsd:-1,partial:true});
         assert.equal(c.metricRunId,-1);assert.equal(c.baseVersionNumber,0);assert.equal(c.nextVersionNumber,1);assert.equal(c.tab,'preview');
+        assert.deepEqual(c.metricHistory,[]);
         assert.equal(c.activeOperation,owner);assert.equal(owner.isCancelled(),false);assert.equal(c.runId,run);
       }
       assert.equal(starts,2);assert.equal(resets,2);assert.deepEqual(c.scrollEdges,['top','top']);
@@ -571,23 +577,32 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     assert.notEqual(c.compiledSource,example);assert.equal(c.attempts.length,0);assert.equal(c.generating,true);
     return {staleRunIgnored:true};
   });
-  await runAsync('Generate screen ignores a stopped structural edit after a new Generate',async()=>{
-    reset();const c=page();c.compositionJson='{"blocks":1}';let finishOld;
-    side.edit=()=>new Promise(r=>{finishOld=r;});
-    const old=c.tryStructuralEdit('add a chart');stopThenGenerate(c);
-    finishOld({applied:true,note:'n',source:'EDITED',vbc2:'v',composition:{kinds:()=>['chart']},invocations:[]});await old;
+  const layoutRecord=JSON.stringify({v:3,recipe:'fixture',blocks:[{kind:'checklist'}]});
+  await runAsync('Generate refines a saved legacy record without selecting a layout',async()=>{
+    reset();const c=page();c.generating=false;c.compiledSource=example;
+    c.compositionJson=JSON.stringify({v:1,blocks:[{kind:'checklist'}]});
+    side.editLayout=()=>assert.fail('Legacy record must not reach the layout editor');
+    responses.push(example);await c.tryStructuralEdit('Change the amount to 30.');await c.pending;
+    assert.equal(requests.length,1);assert.equal(requests[0].messages[1].content,example);
+    assert.equal(c.compiled,true);return {sourcePreserved:true};
+  });
+  await runAsync('Generate screen ignores a stopped layout edit after a new Generate',async()=>{
+    reset();const c=page();c.compositionJson=layoutRecord;let finishOld;
+    side.editLayout=()=>new Promise(r=>{finishOld=r;});
+    const old=c.tryStructuralEdit('enable editing');stopThenGenerate(c);
+    finishOld({applied:true,note:'n',source:'EDITED',vbc2:'v',composition:{kinds:()=>['chart']}});await old;
     assert.notEqual(c.compiledSource,'EDITED');assert.equal(c.generating,true);
     return {staleRunIgnored:true};
   });
-  await runAsync('Generate stale structural edit cancellation is swallowed after Stop or a new owner',async()=>{
+  await runAsync('Generate stale layout edit cancellation is swallowed after Stop or a new owner',async()=>{
     for(const restart of [false,true]){
-      reset();const c=page();c.compositionJson='{"blocks":1}';let rejectOld,owner;
-      side.edit=(_ask,_record,_select,operation)=>{owner=operation;return new Promise((_,reject)=>{rejectOld=reject;});};
-      const old=c.tryStructuralEdit('add a chart');assert.equal(owner,c.activeOperation);
+      reset();const c=page();c.compositionJson=layoutRecord;let rejectOld,owner;
+      side.editLayout=(_ask,_record,_source,_snapshot,_select,operation)=>{owner=operation;return new Promise((_,reject)=>{rejectOld=reject;});};
+      const old=c.tryStructuralEdit('enable editing');assert.equal(owner,c.activeOperation);
       if(restart)stopThenGenerate(c);else c.stopGeneration();
-      const snapshot=[c.status,c.generating,c.runId,c.compiledSource,c.lastTemplatePick];
+      const snapshot=[c.status,c.generating,c.runId,c.compiledSource,c.metricReason,c.metricHistory.length];
       assert.equal(owner.isCancelled(),true);rejectOld(cancellationError());await promptly(old);
-      assert.deepEqual([c.status,c.generating,c.runId,c.compiledSource,c.lastTemplatePick],snapshot);
+      assert.deepEqual([c.status,c.generating,c.runId,c.compiledSource,c.metricReason,c.metricHistory.length],snapshot);
       if(restart)assert.notEqual(c.activeOperation,owner);
     }
     return {cancelledRejectionsSwallowed:2,newRunUntouched:true};
@@ -757,6 +772,7 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     }
     c.finishMetrics(c.runId);c.finishMetrics(c.runId);
     const rec=runLogs.at(-1);
+    assert.equal(c.metricHistory.length,1);assert.equal(c.metricHistory[0],rec);
     assert.equal(rec.writerCalls,1);assert.equal(rec.modelCalls,3);assert.equal(rec.localSelectorCalls,2);
     assert.equal(rec.selectorHttpRequests,0);assert.equal(rec.selectorMs,25);
     assert.equal(rec.inputTokens,100,'local inference adds no cloud tokens');
@@ -772,6 +788,109 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     assert.equal(next.selectorHttpRequests,1);assert.equal(next.estimatedUsd,-1,'unknown is not free');
     assert.equal(rec.selectorCalls.length,2,'next run does not rewrite prior record');
     return {allSelectorMs:rec.selectorMs,localCalls:2,httpRequests:0,doubleCounted:false,unknownCost:true};
+  });
+  await runAsync('Metrics: stopping at a planner question excludes both closed and open waits',async()=>{
+    const st=load(path.join(base,'RunStages.ets'));
+    reset();const c=page();let now=1000;
+    await patched([[Date,'now',()=>now]],async()=>{
+      c.prepareRequest('Make a log');c.runId++;c.beginOperation();c.genStartTime=now;
+      const question={text:'Which unit?',options:['kg','lb'],fallback:0};
+      now=1200;const first=c.askPerson(question,c.runId,c.activeOperation);
+      now=1700;c.settleQuestion(1);assert.equal(await promptly(first),1);
+      now=2000;const second=c.askPerson(question,c.runId,c.activeOperation);
+      now=5000;c.stopGeneration();assert.equal(await promptly(second),null);
+      const stopped=runLogs.at(-1);
+      assert.equal(stopped.breakdown.route,'Cancelled');
+      assert.equal(stopped.elapsedMs,500,'200 ms before the first prompt and 300 ms between prompts');
+      assert.equal(st.yourMs(c.stages),3500);
+      c.prepareRequest('Start again');c.runId++;c.beginOperation();c.resetRunMetrics();c.genStartTime=now;
+      now=5080;c.finishMetrics(c.runId);
+      assert.equal(runLogs.at(-1).elapsedMs,80,'no wait carries into the next request');
+    });
+    return {elapsedMs:500,excludedMs:3500,nextElapsedMs:80};
+  });
+  await runAsync('Metrics: screen-removal wait survives a rewrite and resets for the next request',async()=>{
+    const st=load(path.join(base,'RunStages.ets'));
+    reset();const c=page();let now=1000, answer;
+    const context=c.getUIContext();
+    c.getUIContext=()=>({...context,getPromptAction:()=>({showDialog:()=>new Promise(resolve=>{answer=resolve;})})});
+    await patched([[Date,'now',()=>now]],async()=>{
+      c.prepareRequest('Rename the app');c.runId++;c.beginOperation();c.genStartTime=now;
+      now=1200;const ask=c.confirmScreenRemovals(['notes']);
+      now=4200;answer({index:0});assert.deepEqual(await ask,[]);
+      c.resetRunMetrics(); // The targeted edit falls back to a whole rewrite of the same request.
+      now=4700;c.finishMetrics(c.runId);
+      assert.equal(runLogs.at(-1).elapsedMs,700);
+      assert.equal(st.yourMs(c.stages),3000);
+      c.prepareRequest('Remove notes');c.runId++;c.beginOperation();c.resetRunMetrics();c.genStartTime=now;
+      now=4780;const open=c.confirmScreenRemovals(['notes']);
+      now=5000;c.stopGeneration();
+      assert.equal(runLogs.at(-1).elapsedMs,80,'only the current request wait is excluded');
+      assert.equal(st.yourMs(c.stages),220);
+      answer({index:1});assert.deepEqual(await open,[],'a late confirmation cannot approve a stopped request');
+      assert.equal(st.yourMs(c.stages),220);
+    });
+    return {elapsedMs:700,excludedMs:3000,stoppedElapsedMs:80};
+  });
+  await runAsync('Metrics: an answered planner prompt is counted only once when agent stages arrive',async()=>{
+    const st=load(path.join(base,'RunStages.ets'));
+    reset();const c=page();let now=1000;
+    await patched([[Date,'now',()=>now],[tpl,'build',async(_request,host)=>{
+      now=1300;
+      const answer=host.ask({text:'Which unit?',options:['kg','lb'],fallback:0});
+      now=1800;c.settleQuestion(1);assert.equal(await answer,1);
+      now=1850; // The agent resumed later than the tap.
+      const outcome=notBuilt();
+      outcome.agent=new agent.AgentResult();
+      outcome.agent.stages=[new st.Stage('Your answers',st.WHO_YOU,550)];
+      now=2200;return outcome;
+    }]],async()=>{
+      c.prepareRequest('Make a log');c.runId++;c.beginOperation();c.genStartTime=now;
+      await c.tryRoute('Make a log',new route.RouteRequest(),c.activeOperation);
+      assert.equal(runLogs.at(-1).elapsedMs,700);
+      assert.equal(st.yourMs(c.stages),500);
+    });
+    return {elapsedMs:700,excludedMs:500};
+  });
+  await runAsync('Metrics: persisting a request omits global tool calls but keeps device work',async()=>{
+    const st=load(path.join(base,'RunStages.ets')),tools=load(path.join(base,'ToolLog.ets'));
+    reset();const c=page();c.prepareRequest('Build a log');c.runId++;c.resetRunMetrics();
+    try{
+      tools.noteTool('web_search','Independent Chat lookup',250,false,'test fixture');
+      c.stages=[new st.Stage('Rebuild layout',st.WHO_PHONE,14)];
+      c.finishMetrics(c.runId);
+      assert.equal(c.tools.length,1,'the shared entry is present at finalization');
+      assert.deepEqual(runLogs.at(-1).breakdown.groups.map(group=>[group.label,group.ms]),[['On device',14]]);
+    }finally{tools.resetToolLog();}
+    return {persistedGlobalTools:false,onDeviceMs:14};
+  });
+  await runAsync('Metrics: plan-only generation, structural edit and cancelled replacement stay distinct',async()=>{
+    const metrics=load(path.join(base,'SelectorMetrics.ets')),st=load(path.join(base,'RunStages.ets'));
+    reset();const c=page();
+    const start=ask=>{c.prepareRequest(ask);c.runId++;c.beginOperation();c.resetRunMetrics();c.genStartTime=Date.now()-2000;};
+    start('Make a log');
+    const planCall=Object.assign(new ModelInvocation(),{purpose:'Plan of needs',model:'deepseek-flash'});
+    Object.assign(planCall.usage,{inputTokens:123,cachedTokens:10,outputTokens:20});
+    Object.assign(planCall.timings,{sentAt:100,endAt:450});
+    c.recordSideInvocation(c.runId,planCall);
+    c.questionWaitMs=1500;c.compiled=true;c.acceptRequest('Assembled');
+    const first=runLogs.at(-1);
+    assert.equal(first.writerCalls,0);assert.equal(first.modelCalls,1);assert.equal(first.breakdown.groups[0].label,'Planner');
+    assert(first.elapsedMs>=500&&first.elapsedMs<1500);assert.equal(first.breakdown.route,'Assembled');
+    start('Add search');
+    const call=metrics.beginSelectorCall('typesafe','jev-latest','{}',c.activeOperation);
+    Object.assign(call,{ms:441,finished:true,ok:true,requests:1,answered:2,inputTokens:1100,cacheHitTokens:0,outputTokens:2,estimatedUsd:0.0000462});
+    c.stages=[new st.Stage('Rebuild layout',st.WHO_PHONE,14)];c.metricPreserved=true;c.acceptRequest('Structural edit');
+    const edit=runLogs.at(-1);assert.equal(edit.writerCalls,0);assert.equal(edit.breakdown.writerOutput,0);
+    assert.equal(edit.breakdown.preserved,true);assert.equal(edit.breakdown.route,'Structural edit');
+    assert.deepEqual(edit.breakdown.groups.map(x=>[x.label,x.ms]),[['Selector',441],['On device',14]]);
+    assert.equal(edit.modelCalls,1);assert.equal(edit.inputTokens,1100);assert.equal(edit.compiled,true);
+    start('Cancelled change');c.generating=true;c.stopGeneration();
+    assert.equal(runLogs.at(-1).compiled,false);assert.equal(runLogs.at(-1).breakdown.preserved,false);
+    assert.deepEqual(c.metricHistory.map(x=>x.breakdown.route),['Assembled','Structural edit','Cancelled']);
+    assert.equal(c.metricHistory[0].prompt,'Make a log');assert.equal(c.metricHistory[1].modelCalls,1);
+    c.startNew();assert.deepEqual(c.metricHistory,[]);
+    return {planningWriterCalls:first.writerCalls,selectorOnly:edit.selectorHttpRequests,historyIsolated:true};
   });
   // PR #70 review: a run that plans in the cloud and writes on the phone is priced, and named, per call.
   await runAsync('Generate metrics price a cloud plan in a run written on the phone, and call the run mixed',async()=>{
@@ -812,19 +931,35 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     const out={};
     for(const [choice,kept] of [[0,false],[1,true]]){
       reset();const c=page();c.compiledSource=two;c.compiledVbc2=compiler.compileVeraSource(two).vbc2;c.prepareRequest('Rename the title');
-      let dialogs=0;
-      c.getUIContext=()=>({getHostContext:()=>({filesDir:'/fixture'}),animateTo:(o,u)=>u(),getPromptAction:()=>({showToast(){},async showDialog(){dialogs++;return {index:choice};}})});
-      await patched([[settings,'useLocalModel',()=>true],
-        [side,'editProgram',async()=>({source:one,vbc2:compiler.compileVeraSource(one).vbc2,edits:0,failed:'',cannot:''})]],
+      let dialogs=0,now=1000;
+      c.getUIContext=()=>({getHostContext:()=>({filesDir:'/fixture'}),animateTo:(o,u)=>u(),getPromptAction:()=>({
+        showToast(){},async showDialog(){dialogs++;now+=9000;return {index:choice};}})});
+      await patched([[Date,'now',()=>now],[settings,'useLocalModel',()=>true],
+        [side,'editProgram',async()=>{now+=400;return {source:one,vbc2:compiler.compileVeraSource(one).vbc2,edits:0,failed:'',cannot:''};}]],
         ()=>c.refineByEdits('Rename the title'));
       assert.equal(dialogs,1,'the person is asked once');
       if(kept){
-        assert.equal(c.compiledSource,one,'an allowed removal is kept');assert.match(c.status,/^Changed/);
+        assert.equal(c.compiledSource,one,'an allowed removal is kept');
+        assert.match(c.status,/^Changed in 0\.4 s/);
+        assert.equal(runLogs.at(-1).elapsedMs,400);
       }else{
         assert.equal(c.compiledSource,two,'a refused removal leaves the program as it was');
         assert.match(c.status,/^Not changed: .*(Missing planned screen|AppTheme)/);
       }
       out[kept?'allowed':'refused']=c.status.slice(0,60);
+    }
+    // Waiting for permission is neither compiler time nor model time. Use a virtual 9 s dialog.
+    {
+      reset();const c=page();c.previousSource=two;c.compiledSource=two;c.compiledVbc2=compiler.compileVeraSource(two).vbc2;
+      c.prepareRequest('Drop notes');c.runId++;c.genStartTime=Date.now();responses.push(one);
+      let now=c.genStartTime;
+      c.getUIContext=()=>({getHostContext:()=>({filesDir:'/fixture'}),animateTo:(o,u)=>u(),getPromptAction:()=>({
+        async showDialog(){now+=9000;return {index:1};}})});
+      await patched([[Date,'now',()=>now]],()=>c.runAttempt('Drop notes','',c.activeOperation));
+      assert.equal(c.compiledSource,one.trim());
+      assert.equal(c.runCompileMs(),0);
+      assert.equal(c.metricHistory[0].elapsedMs,0);
+      assert.equal(c.stages.find(s=>s.who==='You').ms,9000);
     }
     // A model that hands the program back as it was has not made the change: the next way is tried, and no "Changed".
     {
@@ -836,6 +971,26 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
       out.unchanged=c.status;
     }
     return out;
+  });
+  await runAsync('Refinement rejections keep the preview and close each failed request once',async()=>{
+    for(const method of ['refineByEdits','editSurface','makeWidgetAlone']){
+      reset();const c=page();c.compiled=true;c.compiledSource=example;c.compiledVbc2=compiler.compileVeraSource(example).vbc2;
+      const preview=c.previewController;c.makeWidget=method==='makeWidgetAlone';
+      await c[method]('Change the title');
+      assert.equal(c.generating,false);assert.equal(c.compiledSource,example);assert.equal(c.previewController,preview);
+      assert.equal(c.metricHistory.length,1);assert.equal(c.metricHistory[0].breakdown.route,'Failed');
+      assert.equal(c.metricHistory[0].compiled,false);assert.equal(c.metricRunId,-1);
+      c.failRefinement(c.runId,Error('late duplicate'));
+      assert.equal(c.metricHistory.length,1);
+    }
+    return {rejections:3};
+  });
+  await runAsync('Terminal failure does not count compilation twice',async()=>{
+    reset();const c=page();c.prepareRequest('Retry');c.runId++;
+    c.attempts=[{compileMs:93,genMs:250,attempt:1,failLayer:'compile'}];
+    c.traceEnd('compile');c.finishMetrics(c.runId);
+    assert.equal(c.metricHistory[0].breakdown.groups.find(g=>g.label==='On device').ms,93);
+    return {onDevice:93};
   });
   await runAsync('Generate refinement counts its selector call once',async()=>{
     const metrics=load(path.join(base,'SelectorMetrics.ets'));
@@ -854,6 +1009,8 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     assert.equal(c.status,'Change unavailable');
     const rec=runLogs.at(-1);
     assert.equal(rec.writerCalls,0);
+    assert.equal(rec.breakdown.route,'Failed');
+    assert.equal(rec.compiled,false);
     assert.equal(rec.localSelectorCalls,1);
     assert.equal(rec.modelCalls,1);
     return {writerCalls:0,localSelectorCalls:1,modelCalls:1};
@@ -877,6 +1034,19 @@ run('Parser recovery: every syntax error in one compile, without cascades',()=>{
     reset();responses.push(lookup,example);const c=page();await c.runAttempt('An editable amount log.','');
     assert.equal(c.compiled,true);assert.equal(requests.length,2);assertUniform();
     assert(requests[1].messages.some(m=>m.role==='tool'));return {requests:2,toolResultDelivered:true};
+  });
+  await runAsync('The log counts a dispatched follow-up even if no GenerateResult comes back',async()=>{
+    reset();responses.push(lookup);
+    const c=page();c.prepareRequest('Look up a function');c.runId++;
+    await c.runAttempt('Look up a function',''); // the second mocked transport rejects: no second response
+    assert.equal(requests.length,2);
+    assert.equal(c.generating,false);
+    assert.equal(c.metricHistory.length,1);
+    const rec=c.metricHistory[0];
+    assert.equal(rec.breakdown.route,'Failed');assert.equal(rec.writerCalls,2);assert.equal(rec.modelCalls,2);
+    assert.equal(rec.breakdown.groups.find(g=>g.label==='Writer').calls,2);
+    assert.equal(rec.breakdown.costKnown,false);
+    return {dispatched:requests.length,writerCalls:rec.writerCalls};
   });
   await runAsync('Widget forced final tool round retains uniform settings',async()=>{
     reset();responses.push(lookup,lookup,lookup,lookup,example);

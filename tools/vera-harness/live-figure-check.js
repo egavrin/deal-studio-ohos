@@ -265,10 +265,8 @@ function planParse() {
   // A fourth is left out quietly (Metrics), not handed to the written section, which can fetch nothing either.
   assert.deepEqual(sketch.liveCut, ['D'])
   assert.ok(!sketch.other.some(o => /D/.test(o)))
-  assert.match(np.NEEDS_PROMPT, /"type": "live"/)
-  // Its place or thing is fixed in its query, never an input; today's forecast is live too.
-  assert.match(np.NEEDS_PROMPT, /never an input the person types or changes/)
-  assert.match(np.NEEDS_PROMPT, /Today\\?'s forecast \(the high, the chance of rain\) is live too/)
+  assert.match(np.NEEDS_PROMPT, /"type":\s*"live"/)
+  assert.match(np.NEEDS_PROMPT, /changing real-world numbers fetched from a fixed source, not manually supplied values/)
   assert.match(c.describeSketch(sketch), /shows "Bitcoin price" as it is now, fetched from the internet/)
 }
 
@@ -332,27 +330,11 @@ async function agentYes() {
   const screen = screenOf(run.vm, run.state)
   assert.match(screen, /100000/, 'the holdings value reads the live price: ' + screen)
   assert.match(screen, /\$50,000\.00/)
-  // The composition record rebuilds with the host's call in it.
-  assert.ok(r.record !== null, 'a composition record is kept')
-  // The live section cannot be taken away while a formula reads it.
+  // A saved record preserves both the host's call and the part that reads it.
   const cm = loadVera('VeraComposition')
-  const selector = loadVera('harness/model/DecisionModel')
-  let selectorReply = ''
-  selector.askSelector = async () => selectorReply
-  const editAnswer = (op, target) => JSON.stringify({answers: {
-    'edit.op': {choice: op, confidence: 0.9}, 'edit.target': {choice: target, confidence: 0.9}}})
-  const select = reply => { selectorReply = reply; return (request, record, cancellation) => cm.selectEdit(request, record, '', cancellation) }
-  const refused = await cm.editComposition('Remove the live section', r.record, select(editAnswer(cm.OP_REMOVE, LIVE_KIND)), undefined, null)
-  assert.equal(refused.applied, false)
-  assert.match(refused.note, /cannot be applied/, 'the live section is selected but removing it would break the holdings formula')
-  // The same live section can be removed beside a literal part that does not read it.
-  const noReader = r.record.copy()
-  const inputs = noReader.blocks.find(block => block.kind === 'inputs')
-  assert.ok(inputs?.literal, 'the independent inputs part is literal')
-  noReader.blocks = [inputs, noReader.blocks.find(block => block.kind === LIVE_KIND)]
-  const removed = await cm.editComposition('Remove the live section', noReader, select(editAnswer(cm.OP_REMOVE, LIVE_KIND)), undefined, null)
-  assert.equal(removed.applied, true, removed.note)
-  assert.deepEqual(removed.composition.kinds(), ['inputs'])
+  assert.ok(r.record !== null, 'a composition record is kept')
+  const back = cm.compositionFromJson(cm.compositionToJson(r.record))
+  assert.ok(back && cm.rebuilds(back, r.source))
 }
 
 async function agentNo() {

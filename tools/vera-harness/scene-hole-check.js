@@ -1,6 +1,6 @@
 // A scene as one block of a screen the agent builds: the classifier answers whole, part or none; a part goes to the agent
 // with its scene, which the plan of needs makes a need of its own; the scene skips the parts' and the catalogue's questions
-// and Align, and goes to the section hole, whose writer is shown the scene guide and whose section is played before it is
+// and goes to the section hole, whose writer is shown the scene guide and whose section is played before it is
 // served -- fingers on the surface, then each button pressed. A fake model stands in for DeepSeek.
 'use strict'
 const assert = require('node:assert/strict')
@@ -16,7 +16,6 @@ const {sceneNote} = loadVera('NeedsChoose')
 const S = loadVera('agent/AgentSurface')
 const {SCENE_EXAMPLE, SCENE_GUIDE, SCENE_TOKENS} = loadVera('agent/AgentScene')
 const {CustomRequest, writeSection, parseSection} = loadVera('agent/AgentCustom')
-const {alignCandidates, alignReaderCandidates} = loadVera('agent/AgentAlign')
 
 const fixture = (...p) => fs.readFileSync(path.join(__dirname, 'compose', ...p), 'utf8')
 const comp = c.readComposition(fixture('tip', 'jev-answer.json'), c.parseSketch(fixture('tip', 'sketch.json')))
@@ -48,7 +47,7 @@ const program = section => c.assembleProgram(comp, [], section)
   const sketch = N.sketchFrom(plan)
   assert.equal(sketch.other.length, 2)
   assert.ok(c.isScene(sketch.other[0]) && !c.isScene(sketch.other[1]))
-  assert.match(N.NEEDS_PROMPT, /"type": "scene"/)
+  assert.match(N.NEEDS_PROMPT, /"type":s*"scene"/)
   // When the route was told nothing is drawn, the plan's scenes are built as ordinary needs (a coin flip that asked for
   // no animation came back from the plan as a tumbling coin).
   const told = N.parseNeedsPlan(JSON.stringify({title: 'Coin', needs: [{type: 'scene', what: 'a coin that tumbles', from: 'coin flip'}]}))
@@ -56,13 +55,14 @@ const program = section => c.assembleProgram(comp, [], section)
   assert.equal(told.needs[0].type, 'other')
   assert.ok(!N.sketchFrom(told).other.some(n => c.isScene(n)))
 
-  // The composer asks Jev nothing about a scene and sends it to the written section; Align never offers it a section.
+  // The composer asks Jev nothing about a scene and sends it to the written section.
   const questions = JSON.parse(c.buildComposeRequest('roulette', sketch)).questions
   assert.ok(!('covers.0' in questions) && !('asked.other.0' in questions), 'no question about the scene')
-  assert.ok('covers.1' in questions, 'the other item is still asked about')
+  assert.ok(!('functional.need.0' in questions) && 'functional.need.1' in questions, 'only the non-scene need gets layout choices')
   const composed = c.readComposition(JSON.stringify({answers: {}}), sketch)
   assert.ok(composed.custom.some(n => c.isScene(n)), 'the scene is for the written section: ' + composed.custom)
-  assert.ok(!alignCandidates(composed).some(n => c.isScene(n)) && !alignReaderCandidates(composed).some(n => c.isScene(n)))
+  const sceneSlots = c.screenPlan(composed).toWrite().filter(s => c.isScene(s.need))
+  assert.deepEqual(sceneSlots.map(s => s.need), [sketch.other[0]])
 
   // The guide's own example is a section that composes into a program, passes the smoke run and plays.
   const example = parseSection(SCENE_EXAMPLE)
